@@ -188,7 +188,7 @@ async fn the_senders_own_tab_is_left_out(app: Application) -> laravel::Result<()
         .start()
         .await?;
 
-    app.post(&format!(
+    app.post(format!(
         "/api/chat/conversations/{}/messages",
         conversation.id
     ))
@@ -212,7 +212,7 @@ async fn a_malformed_socket_id_is_refused_before_anything_changes(
         .start()
         .await?;
 
-    app.post(&format!(
+    app.post(format!(
         "/api/chat/conversations/{}/messages",
         conversation.id
     ))

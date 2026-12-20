@@ -7,7 +7,9 @@ use musonza_chat::events::{ConversationStarted, ParticipantsJoined, Participants
 use musonza_chat::{ChatError, Conversation, NewConversation};
 
 #[laravel::test(app = common::create)]
-async fn a_group_conversation_starts_with_its_participants(_app: Application) -> laravel::Result<()> {
+async fn a_group_conversation_starts_with_its_participants(
+    _app: Application,
+) -> laravel::Result<()> {
     let events = event::fake();
 
     let conversation = NewConversation::group([user(1), user(2), user(3)])
@@ -19,7 +21,12 @@ async fn a_group_conversation_starts_with_its_participants(_app: Application) ->
     assert!(conversation.private);
     assert!(!conversation.is_direct());
 
-    let who: Vec<_> = conversation.participants().await?.iter().map(|p| p.who()).collect();
+    let who: Vec<_> = conversation
+        .participants()
+        .await?
+        .iter()
+        .map(|p| p.who())
+        .collect();
     assert_eq!(who, [user(1), user(2), user(3)]);
 
     events.assert_dispatched::<ConversationStarted>();
@@ -30,7 +37,9 @@ async fn a_group_conversation_starts_with_its_participants(_app: Application) ->
 
 #[laravel::test(app = common::create)]
 async fn duplicate_participants_are_added_once(_app: Application) -> laravel::Result<()> {
-    let conversation = NewConversation::group([user(1), user(2), user(1)]).start().await?;
+    let conversation = NewConversation::group([user(1), user(2), user(1)])
+        .start()
+        .await?;
 
     assert_eq!(conversation.participants().await?.len(), 2);
 
@@ -47,7 +56,10 @@ async fn an_empty_conversation_is_rejected(_app: Application) -> laravel::Result
         .await
         .expect_err("no participants");
 
-    assert!(matches!(error.downcast_ref::<ChatError>(), Some(ChatError::NoParticipants)));
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::NoParticipants)
+    ));
 
     Ok(())
 }
@@ -70,7 +82,9 @@ async fn there_is_one_direct_conversation_per_pair(_app: Application) -> laravel
         other => panic!("unexpected error: {other:?}"),
     }
 
-    let found = Conversation::between(&user(2), &user(1)).await?.expect("found");
+    let found = Conversation::between(&user(2), &user(1))
+        .await?
+        .expect("found");
     assert_eq!(found.id, first.id);
 
     let again = Conversation::find_or_start_direct(&user(1), &user(2)).await?;
@@ -82,8 +96,13 @@ async fn there_is_one_direct_conversation_per_pair(_app: Application) -> laravel
 }
 
 #[laravel::test(app = common::create)]
-async fn a_direct_conversation_needs_two_different_people(_app: Application) -> laravel::Result<()> {
-    let error = NewConversation::direct(&user(1), &user(1)).start().await.expect_err("same person");
+async fn a_direct_conversation_needs_two_different_people(
+    _app: Application,
+) -> laravel::Result<()> {
+    let error = NewConversation::direct(&user(1), &user(1))
+        .start()
+        .await
+        .expect_err("same person");
 
     assert!(matches!(
         error.downcast_ref::<ChatError>(),
@@ -97,7 +116,10 @@ async fn a_direct_conversation_needs_two_different_people(_app: Application) -> 
 async fn direct_conversations_keep_their_two_members(_app: Application) -> laravel::Result<()> {
     let conversation = NewConversation::direct(&user(1), &user(2)).start().await?;
 
-    let error = conversation.add_participants(&[user(3)]).await.expect_err("fixed");
+    let error = conversation
+        .add_participants(&[user(3)])
+        .await
+        .expect_err("fixed");
     assert!(matches!(
         error.downcast_ref::<ChatError>(),
         Some(ChatError::DirectConversationIsFixed)
@@ -109,7 +131,9 @@ async fn direct_conversations_keep_their_two_members(_app: Application) -> larav
 #[laravel::test(app = common::create)]
 async fn removing_a_participant_keeps_their_messages(_app: Application) -> laravel::Result<()> {
     let events = event::fake();
-    let mut conversation = NewConversation::group([user(1), user(2), user(3)]).start().await?;
+    let mut conversation = NewConversation::group([user(1), user(2), user(3)])
+        .start()
+        .await?;
 
     let message = conversation.send(&user(3), "Bye all").await?;
     conversation.remove_participants(&[user(3)]).await?;
@@ -117,7 +141,9 @@ async fn removing_a_participant_keeps_their_messages(_app: Application) -> larav
     assert!(!conversation.has_participant(&user(3)).await?);
     events.assert_dispatched_where::<ParticipantsLeft>(|e| e.participants == [user(3)]);
 
-    let messages = conversation.messages_for(&user(1), Default::default()).await?;
+    let messages = conversation
+        .messages_for(&user(1), Default::default())
+        .await?;
     assert_eq!(messages[0].id, message.id);
     assert_eq!(messages[0].sender(), user(3));
 
@@ -126,10 +152,21 @@ async fn removing_a_participant_keeps_their_messages(_app: Application) -> larav
 
 #[laravel::test(app = common::create)]
 async fn public_conversations_are_listed(_app: Application) -> laravel::Result<()> {
-    let public = NewConversation::group([user(1)]).name("Lobby").public().start().await?;
-    NewConversation::group([user(1)]).name("Secret").start().await?;
+    let public = NewConversation::group([user(1)])
+        .name("Lobby")
+        .public()
+        .start()
+        .await?;
+    NewConversation::group([user(1)])
+        .name("Secret")
+        .start()
+        .await?;
 
-    let listed: Vec<i64> = Conversation::public(10).await?.iter().map(|c| c.id).collect();
+    let listed: Vec<i64> = Conversation::public(10)
+        .await?
+        .iter()
+        .map(|c| c.id)
+        .collect();
 
     assert!(listed.contains(&public.id));
     assert_eq!(listed.len(), 1);

@@ -44,7 +44,10 @@ pub fn conversation_channel(id: i64) -> laravel::Result<Channel> {
 /// letters, digits, `_` and `-`.
 pub fn participant_channel(who: &ParticipantRef) -> Option<Channel> {
     let valid = !who.kind.is_empty()
-        && who.kind.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+        && who
+            .kind
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
 
     valid
         .then(|| Channel::private(format!("chat.participants.{}.{}", who.kind, who.id)).ok())

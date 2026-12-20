@@ -7,7 +7,10 @@ use laravel::testing::prelude::*;
 use musonza_chat::{ChatServiceProvider, Messageable, ParticipantRef};
 
 pub fn configure() -> ApplicationBuilder {
-    let url = format!("sqlite://{}/chat.sqlite?mode=rwc", env!("CARGO_TARGET_TMPDIR"));
+    let url = format!(
+        "sqlite://{}/chat.sqlite?mode=rwc",
+        env!("CARGO_TARGET_TMPDIR")
+    );
 
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))

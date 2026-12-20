@@ -9,7 +9,11 @@ pub struct OutgoingMessage {
 
 impl OutgoingMessage {
     pub fn text(body: impl Into<String>) -> Self {
-        Self { kind: "text".into(), body: body.into(), data: None }
+        Self {
+            kind: "text".into(),
+            body: body.into(),
+            data: None,
+        }
     }
 
     pub fn kind(mut self, kind: impl Into<String>) -> Self {

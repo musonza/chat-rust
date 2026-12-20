@@ -5,7 +5,8 @@ use laravel::auth::Authenticate;
 use laravel::broadcast::{self, Channels};
 use laravel::testing::prelude::*;
 use musonza_chat::events::{
-    MessageReactionAdded, MessageReactionRemoved, MessageSent, MessagesRead, ParticipantsJoined, ParticipantsLeft,
+    MessageReactionAdded, MessageReactionRemoved, MessageSent, MessagesRead, ParticipantsJoined,
+    ParticipantsLeft,
 };
 use musonza_chat::{Message, Messageable, NewConversation};
 use serde_json::json;
@@ -27,15 +28,17 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
         })
         .with_routing(|routing, _| {
             routing.api(|route| {
-                route.middleware(Authenticate::via::<HeaderGuard>()).group(|route| {
-                    route.prefix("/chat").group(|route| {
-                        musonza_chat::http::routes::<User>(route);
-                    });
+                route
+                    .middleware(Authenticate::via::<HeaderGuard>())
+                    .group(|route| {
+                        route.prefix("/chat").group(|route| {
+                            musonza_chat::http::routes::<User>(route);
+                        });
 
-                    let mut channels = Channels::default();
-                    musonza_chat::broadcasting::channels::<User>(&mut channels);
-                    route.post("/broadcasting/auth", channels);
-                });
+                        let mut channels = Channels::default();
+                        musonza_chat::broadcasting::channels::<User>(&mut channels);
+                        route.post("/broadcasting/auth", channels);
+                    });
             });
         })
 }
@@ -107,18 +110,21 @@ async fn reading_sends_one_receipt_per_new_position(_app: Application) -> larave
     broadcasts.assert_broadcasted_times::<MessagesRead>(1);
     broadcasts.assert_broadcasted_where::<MessagesRead>(|b| {
         b.channels == [format!("private-chat.conversations.{}", conversation.id)]
-            && b.payload == json!({
-                "conversation_id": conversation.id,
-                "by": { "kind": "user", "id": 2 },
-                "last_read_message_id": last.id,
-            })
+            && b.payload
+                == json!({
+                    "conversation_id": conversation.id,
+                    "by": { "kind": "user", "id": 2 },
+                    "last_read_message_id": last.id,
+                })
     });
 
     Ok(())
 }
 
 #[laravel::test(app = create)]
-async fn joining_and_leaving_reach_each_members_own_channel(_app: Application) -> laravel::Result<()> {
+async fn joining_and_leaving_reach_each_members_own_channel(
+    _app: Application,
+) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
     let conversation = NewConversation::group([user(1), user(2)]).start().await?;
     let channel = format!("private-chat.conversations.{}", conversation.id);
@@ -182,12 +188,15 @@ async fn the_senders_own_tab_is_left_out(app: Application) -> laravel::Result<()
         .start()
         .await?;
 
-    app.post(&format!("/api/chat/conversations/{}/messages", conversation.id))
-        .acting_as(&ALICE)
-        .header("x-socket-id", "123.456")
-        .json(json!({ "body": "Hi Bob" }))
-        .await
-        .assert_created();
+    app.post(&format!(
+        "/api/chat/conversations/{}/messages",
+        conversation.id
+    ))
+    .acting_as(&ALICE)
+    .header("x-socket-id", "123.456")
+    .json(json!({ "body": "Hi Bob" }))
+    .await
+    .assert_created();
 
     broadcasts.assert_broadcasted_where::<MessageSent>(|b| b.socket.as_deref() == Some("123.456"));
 
@@ -195,18 +204,23 @@ async fn the_senders_own_tab_is_left_out(app: Application) -> laravel::Result<()
 }
 
 #[laravel::test(app = create)]
-async fn a_malformed_socket_id_is_refused_before_anything_changes(app: Application) -> laravel::Result<()> {
+async fn a_malformed_socket_id_is_refused_before_anything_changes(
+    app: Application,
+) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
         .start()
         .await?;
 
-    app.post(&format!("/api/chat/conversations/{}/messages", conversation.id))
-        .acting_as(&ALICE)
-        .header("x-socket-id", "not-a-socket")
-        .json(json!({ "body": "Hi Bob" }))
-        .await
-        .assert_status(400);
+    app.post(&format!(
+        "/api/chat/conversations/{}/messages",
+        conversation.id
+    ))
+    .acting_as(&ALICE)
+    .header("x-socket-id", "not-a-socket")
+    .json(json!({ "body": "Hi Bob" }))
+    .await
+    .assert_status(400);
 
     assert_eq!(Message::query().count().await?, 0);
 
@@ -232,10 +246,19 @@ async fn only_members_may_listen_to_a_conversation(app: Application) -> laravel:
 
     assert_eq!(subscribe(&app, &ALICE, &channel).await, 200);
     assert_eq!(subscribe(&app, &MALLORY, &channel).await, 403);
-    assert_eq!(subscribe(&app, &ALICE, "private-chat.conversations.999").await, 403);
+    assert_eq!(
+        subscribe(&app, &ALICE, "private-chat.conversations.999").await,
+        403
+    );
 
-    conversation.remove_participants(&[BOB.participant_ref()]).await?;
-    assert_eq!(subscribe(&app, &BOB, &channel).await, 403, "a former member can't listen again");
+    conversation
+        .remove_participants(&[BOB.participant_ref()])
+        .await?;
+    assert_eq!(
+        subscribe(&app, &BOB, &channel).await,
+        403,
+        "a former member can't listen again"
+    );
 
     Ok(())
 }
@@ -249,9 +272,22 @@ async fn only_the_participant_may_listen_to_their_own_channel(app: Application) 
         .json(json!({ "socket_id": "123.456", "channel_name": "private-chat.participants.user.1" }))
         .await;
     granted.assert_ok();
-    assert!(granted.json()["auth"].as_str().is_some_and(|auth| auth.starts_with("chat-key:")));
+    assert!(
+        granted.json()["auth"]
+            .as_str()
+            .is_some_and(|auth| auth.starts_with("chat-key:"))
+    );
 
-    assert_eq!(subscribe(&app, &ALICE, "private-chat.participants.user.1").await, 200);
-    assert_eq!(subscribe(&app, &MALLORY, "private-chat.participants.user.1").await, 403);
-    assert_eq!(subscribe(&app, &ALICE, "private-chat.participants.team.1").await, 403);
+    assert_eq!(
+        subscribe(&app, &ALICE, "private-chat.participants.user.1").await,
+        200
+    );
+    assert_eq!(
+        subscribe(&app, &MALLORY, "private-chat.participants.user.1").await,
+        403
+    );
+    assert_eq!(
+        subscribe(&app, &ALICE, "private-chat.participants.team.1").await,
+        403
+    );
 }

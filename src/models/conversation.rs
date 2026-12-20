@@ -31,17 +31,26 @@ pub struct MessagePage {
 
 impl Default for MessagePage {
     fn default() -> Self {
-        Self { before: None, limit: 25 }
+        Self {
+            before: None,
+            limit: 25,
+        }
     }
 }
 
 impl MessagePage {
     pub fn latest(limit: u64) -> Self {
-        Self { before: None, limit }
+        Self {
+            before: None,
+            limit,
+        }
     }
 
     pub fn before(message_id: i64, limit: u64) -> Self {
-        Self { before: Some(message_id), limit }
+        Self {
+            before: Some(message_id),
+            limit,
+        }
     }
 }
 
@@ -112,7 +121,11 @@ impl Conversation {
         let added = db::transaction(async |_| self.insert_participants(people).await).await?;
 
         if !added.is_empty() {
-            dispatch(ParticipantsJoined { conversation_id: self.id, participants: added }).await?;
+            dispatch(ParticipantsJoined {
+                conversation_id: self.id,
+                participants: added,
+            })
+            .await?;
         }
 
         Ok(())
@@ -167,7 +180,11 @@ impl Conversation {
         }
 
         if !removed.is_empty() {
-            dispatch(ParticipantsLeft { conversation_id: self.id, participants: removed }).await?;
+            dispatch(ParticipantsLeft {
+                conversation_id: self.id,
+                participants: removed,
+            })
+            .await?;
         }
 
         Ok(())
@@ -226,7 +243,10 @@ impl Conversation {
         }
 
         let mut participant = self.require_participation(target).await?;
-        update!(participant { role: role.as_str() }).await?;
+        update!(participant {
+            role: role.as_str()
+        })
+        .await?;
 
         Ok(participant)
     }
@@ -266,7 +286,10 @@ impl Conversation {
             })
             .await?;
 
-            update!(participant { last_read_message_id: sent.id }).await?;
+            update!(participant {
+                last_read_message_id: sent.id
+            })
+            .await?;
 
             Ok(sent)
         })
@@ -335,9 +358,14 @@ impl Conversation {
         let mut participant = self.require_participation(who).await?;
 
         if let Some(last) = self.last_message_id
-            && participant.last_read_message_id.is_none_or(|read| read < last)
+            && participant
+                .last_read_message_id
+                .is_none_or(|read| read < last)
         {
-            update!(participant { last_read_message_id: last }).await?;
+            update!(participant {
+                last_read_message_id: last
+            })
+            .await?;
 
             dispatch(MessagesRead {
                 conversation_id: self.id,
@@ -371,7 +399,10 @@ impl Conversation {
         let mut participant = self.require_participation(who).await?;
 
         if participant.archived_at.is_none() {
-            update!(participant { archived_at: laravel::now() }).await?;
+            update!(participant {
+                archived_at: laravel::now()
+            })
+            .await?;
         }
 
         Ok(())
@@ -381,7 +412,10 @@ impl Conversation {
         let mut participant = self.require_participation(who).await?;
 
         if participant.archived_at.is_some() {
-            update!(participant { archived_at: None::<Timestamp> }).await?;
+            update!(participant {
+                archived_at: None::<Timestamp>
+            })
+            .await?;
         }
 
         Ok(())

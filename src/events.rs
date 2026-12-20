@@ -18,7 +18,10 @@ fn broadcasting_enabled() -> bool {
 }
 
 /// A conversation's channel, plus the personal channel of each of `people`.
-fn conversation_and_people(conversation_id: i64, people: &[ParticipantRef]) -> laravel::Result<Vec<Channel>> {
+fn conversation_and_people(
+    conversation_id: i64,
+    people: &[ParticipantRef],
+) -> laravel::Result<Vec<Channel>> {
     let mut channels = vec![conversation_channel(conversation_id)?];
     channels.extend(people.iter().filter_map(participant_channel));
 

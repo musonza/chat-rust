@@ -14,7 +14,10 @@ pub struct ParticipantRef {
 
 impl ParticipantRef {
     pub fn new(kind: impl Into<String>, id: i64) -> Self {
-        Self { kind: kind.into(), id }
+        Self {
+            kind: kind.into(),
+            id,
+        }
     }
 
     /// A stable string form, such as `user:42`.

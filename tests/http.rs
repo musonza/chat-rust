@@ -61,9 +61,12 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
         })
         .with_routing(|routing, _| {
             routing.api(|route| {
-                route.prefix("/chat").middleware(Authenticate::via::<HeaderGuard>()).group(|route| {
-                    musonza_chat::http::routes::<User>(route);
-                });
+                route
+                    .prefix("/chat")
+                    .middleware(Authenticate::via::<HeaderGuard>())
+                    .group(|route| {
+                        musonza_chat::http::routes::<User>(route);
+                    });
             });
         })
 }
@@ -79,7 +82,9 @@ fn id_of(body: &Value) -> i64 {
 
 #[laravel::test(app = create)]
 async fn guests_are_turned_away(app: Application) {
-    app.get("/api/chat/conversations").await.assert_unauthorized();
+    app.get("/api/chat/conversations")
+        .await
+        .assert_unauthorized();
 }
 
 #[laravel::test(app = create)]
@@ -147,7 +152,10 @@ async fn messages_flow_through_the_api(app: Application) -> laravel::Result<()> 
         .assert_json_path("0.unread_count", 3);
 
     // Cursor paging, newest first.
-    let page = app.get(format!("{base}/messages?limit=2")).acting_as(&BOB).await;
+    let page = app
+        .get(format!("{base}/messages?limit=2"))
+        .acting_as(&BOB)
+        .await;
     page.assert_ok()
         .assert_json_count_at("", 2)
         .assert_json_path("0.body", "Three")
@@ -160,8 +168,14 @@ async fn messages_flow_through_the_api(app: Application) -> laravel::Result<()> 
         .assert_json_count_at("", 1)
         .assert_json_path("0.body", "One");
 
-    app.post(format!("{base}/read")).acting_as(&BOB).await.assert_no_content();
-    app.get(&base).acting_as(&BOB).await.assert_json_path("unread_count", 0);
+    app.post(format!("{base}/read"))
+        .acting_as(&BOB)
+        .await
+        .assert_no_content();
+    app.get(&base)
+        .acting_as(&BOB)
+        .await
+        .assert_json_path("unread_count", 0);
 
     Ok(())
 }
@@ -174,7 +188,10 @@ async fn strangers_cannot_see_or_post(app: Application) -> laravel::Result<()> {
     let base = format!("/api/chat/conversations/{}", conversation.id);
 
     app.get(&base).acting_as(&MALLORY).await.assert_not_found();
-    app.get(format!("{base}/messages")).acting_as(&MALLORY).await.assert_not_found();
+    app.get(format!("{base}/messages"))
+        .acting_as(&MALLORY)
+        .await
+        .assert_not_found();
     app.post(format!("{base}/messages"))
         .acting_as(&MALLORY)
         .json(json!({ "body": "Let me in" }))
@@ -212,7 +229,10 @@ async fn members_manage_the_group(app: Application) -> laravel::Result<()> {
         .assert_json_path("name", "Renamed");
 
     // Bob leaves.
-    app.delete(format!("{base}/participants/2")).acting_as(&BOB).await.assert_no_content();
+    app.delete(format!("{base}/participants/2"))
+        .acting_as(&BOB)
+        .await
+        .assert_no_content();
     app.get(&base).acting_as(&BOB).await.assert_not_found();
 
     Ok(())
@@ -220,25 +240,47 @@ async fn members_manage_the_group(app: Application) -> laravel::Result<()> {
 
 #[laravel::test(app = create)]
 async fn archive_and_clear(app: Application) -> laravel::Result<()> {
-    let mut conversation = NewConversation::direct(&ALICE.participant_ref(), &BOB.participant_ref())
-        .start()
-        .await?;
+    let mut conversation =
+        NewConversation::direct(&ALICE.participant_ref(), &BOB.participant_ref())
+            .start()
+            .await?;
     conversation.send(&ALICE, "Hi").await?;
     let base = format!("/api/chat/conversations/{}", conversation.id);
 
-    app.post(format!("{base}/archive")).acting_as(&BOB).await.assert_no_content();
-    app.get("/api/chat/conversations").acting_as(&BOB).await.assert_json_count_at("", 0);
+    app.post(format!("{base}/archive"))
+        .acting_as(&BOB)
+        .await
+        .assert_no_content();
+    app.get("/api/chat/conversations")
+        .acting_as(&BOB)
+        .await
+        .assert_json_count_at("", 0);
     app.get("/api/chat/conversations?archived=true")
         .acting_as(&BOB)
         .await
         .assert_json_count_at("", 1);
 
-    app.delete(format!("{base}/archive")).acting_as(&BOB).await.assert_no_content();
-    app.get("/api/chat/conversations").acting_as(&BOB).await.assert_json_count_at("", 1);
+    app.delete(format!("{base}/archive"))
+        .acting_as(&BOB)
+        .await
+        .assert_no_content();
+    app.get("/api/chat/conversations")
+        .acting_as(&BOB)
+        .await
+        .assert_json_count_at("", 1);
 
-    app.post(format!("{base}/clear")).acting_as(&BOB).await.assert_no_content();
-    app.get(format!("{base}/messages")).acting_as(&BOB).await.assert_json_count_at("", 0);
-    app.get(format!("{base}/messages")).acting_as(&ALICE).await.assert_json_count_at("", 1);
+    app.post(format!("{base}/clear"))
+        .acting_as(&BOB)
+        .await
+        .assert_no_content();
+    app.get(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .await
+        .assert_json_count_at("", 0);
+    app.get(format!("{base}/messages"))
+        .acting_as(&ALICE)
+        .await
+        .assert_json_count_at("", 1);
 
     Ok(())
 }
@@ -253,7 +295,10 @@ async fn reactions_through_the_api(app: Application) -> laravel::Result<()> {
     .start()
     .await?;
     let message = conversation.send(&ALICE, "Ship it?").await?;
-    let base = format!("/api/chat/conversations/{}/messages/{}", conversation.id, message.id);
+    let base = format!(
+        "/api/chat/conversations/{}/messages/{}",
+        conversation.id, message.id
+    );
 
     app.post(format!("{base}/reactions"))
         .acting_as(&BOB)
@@ -281,7 +326,9 @@ async fn reactions_through_the_api(app: Application) -> laravel::Result<()> {
     assert!(!message.has_reacted(&BOB, None).await?);
 
     // A message id from another conversation is not found here.
-    let mut other = NewConversation::group([ALICE.participant_ref()]).start().await?;
+    let mut other = NewConversation::group([ALICE.participant_ref()])
+        .start()
+        .await?;
     let elsewhere = other.send(&ALICE, "Elsewhere").await?;
     app.post(format!(
         "/api/chat/conversations/{}/messages/{}/reactions",
@@ -302,16 +349,26 @@ async fn members_cannot_remove_others_by_default(app: Application) {
         .acting_as(&ALICE)
         .json(json!({ "participant_ids": [2, 3] }))
         .await;
-    created.assert_created().assert_json_path("participants.0.role", "admin");
+    created
+        .assert_created()
+        .assert_json_path("participants.0.role", "admin");
     let base = format!("/api/chat/conversations/{}", id_of(&created.json()));
 
-    app.delete(format!("{base}/participants/2")).acting_as(&ALICE).await.assert_forbidden();
-    app.delete(format!("{base}/participants/3")).acting_as(&CAROL).await.assert_no_content();
+    app.delete(format!("{base}/participants/2"))
+        .acting_as(&ALICE)
+        .await
+        .assert_forbidden();
+    app.delete(format!("{base}/participants/3"))
+        .acting_as(&CAROL)
+        .await
+        .assert_no_content();
 }
 
 #[laravel::test]
 async fn admins_can_remove_when_configured() {
-    let app = configure().with_envs([("CHAT_MEMBER_REMOVAL", "admins")]).create();
+    let app = configure()
+        .with_envs([("CHAT_MEMBER_REMOVAL", "admins")])
+        .create();
 
     let created = app
         .post("/api/chat/conversations")
@@ -320,7 +377,10 @@ async fn admins_can_remove_when_configured() {
         .await;
     let base = format!("/api/chat/conversations/{}", id_of(&created.json()));
 
-    app.delete(format!("{base}/participants/3")).acting_as(&BOB).await.assert_forbidden();
+    app.delete(format!("{base}/participants/3"))
+        .acting_as(&BOB)
+        .await
+        .assert_forbidden();
 
     app.put(format!("{base}/participants/2/role"))
         .acting_as(&BOB)
@@ -335,5 +395,8 @@ async fn admins_can_remove_when_configured() {
         .assert_ok()
         .assert_json_path("role", "admin");
 
-    app.delete(format!("{base}/participants/3")).acting_as(&BOB).await.assert_no_content();
+    app.delete(format!("{base}/participants/3"))
+        .acting_as(&BOB)
+        .await
+        .assert_no_content();
 }

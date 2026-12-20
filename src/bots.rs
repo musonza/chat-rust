@@ -75,7 +75,10 @@ pub trait Bot: Send + Sync + 'static {
     /// The bot's answer, sent from the bot once this returns. `None` sends
     /// nothing. This runs in a queued job; an error fails the job, and the
     /// queue retries it.
-    fn reply(&self, turn: BotTurn) -> impl Future<Output = laravel::Result<Option<OutgoingMessage>>> + Send;
+    fn reply(
+        &self,
+        turn: BotTurn,
+    ) -> impl Future<Output = laravel::Result<Option<OutgoingMessage>>> + Send;
 }
 
 /// The message a bot is deciding whether to answer.
@@ -219,7 +222,10 @@ impl RegistersBots for Registrar {
 
 /// Queues a reply from each bot in the conversation that wants to answer.
 /// A message from a bot never wakes a bot, so two bots can't talk in a loop.
-pub(crate) async fn on_message_sent(event: Event<MessageSent>, bots: Inject<Bots>) -> laravel::Result<()> {
+pub(crate) async fn on_message_sent(
+    event: Event<MessageSent>,
+    bots: Inject<Bots>,
+) -> laravel::Result<()> {
     if bots.is_empty() || bots.is_bot(&event.sender) {
         return Ok(());
     }
@@ -228,7 +234,10 @@ pub(crate) async fn on_message_sent(event: Event<MessageSent>, bots: Inject<Bots
         .filter(Participant::conversation_id.eq(event.conversation_id))
         .get()
         .await?;
-    let present: Vec<_> = members.iter().filter_map(|member| bots.find(&member.who())).collect();
+    let present: Vec<_> = members
+        .iter()
+        .filter_map(|member| bots.find(&member.who()))
+        .collect();
 
     if present.is_empty() {
         return Ok(());
@@ -289,7 +298,10 @@ impl ReplyAsBot {
         };
 
         let mut history = conversation
-            .messages_for(&self.bot, MessagePage::before(message.id, bot.history_limit()))
+            .messages_for(
+                &self.bot,
+                MessagePage::before(message.id, bot.history_limit()),
+            )
             .await?;
         history.reverse();
 

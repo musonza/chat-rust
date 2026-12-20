@@ -73,7 +73,9 @@ async fn admins_can_remove_when_allowed(_app: Application) -> laravel::Result<()
 
 #[laravel::test(app = common::create)]
 async fn any_member_keeps_the_php_behavior(_app: Application) -> laravel::Result<()> {
-    let conversation = NewConversation::group([user(1), user(2), user(3)]).start().await?;
+    let conversation = NewConversation::group([user(1), user(2), user(3)])
+        .start()
+        .await?;
 
     conversation
         .remove_participant_as(&user(2), &user(3), MemberRemoval::AnyMember)
@@ -90,10 +92,16 @@ async fn only_admins_change_roles(_app: Application) -> laravel::Result<()> {
         .start()
         .await?;
 
-    let error = error_of(conversation.set_role_as(&user(2), &user(3), Role::Admin).await);
+    let error = error_of(
+        conversation
+            .set_role_as(&user(2), &user(3), Role::Admin)
+            .await,
+    );
     assert_eq!(error, "NotAnAdmin");
 
-    let promoted = conversation.set_role_as(&user(1), &user(2), Role::Admin).await?;
+    let promoted = conversation
+        .set_role_as(&user(1), &user(2), Role::Admin)
+        .await?;
     assert!(promoted.is_admin());
 
     conversation

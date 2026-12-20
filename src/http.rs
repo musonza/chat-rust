@@ -25,8 +25,9 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::{
-    ChatConfig, ChatError, Conversation, InboxEntry, InboxOptions, Message, MessagePage, Messageable,
-    NewConversation, OutgoingMessage, Participant, ParticipantRef, ReactionSummary, Role, inbox,
+    ChatConfig, ChatError, Conversation, InboxEntry, InboxOptions, Message, MessagePage,
+    Messageable, NewConversation, OutgoingMessage, Participant, ParticipantRef, ReactionSummary,
+    Role, inbox,
 };
 
 /// Registers the chat routes for the user type `U`.
@@ -39,7 +40,10 @@ where
     route.get("/conversations/{conversation}", show::<U>);
     route.patch("/conversations/{conversation}", update_conversation::<U>);
 
-    route.post("/conversations/{conversation}/participants", add_participants::<U>);
+    route.post(
+        "/conversations/{conversation}/participants",
+        add_participants::<U>,
+    );
     route.delete(
         "/conversations/{conversation}/participants/{participant}",
         remove_participant::<U>,
@@ -186,14 +190,23 @@ async fn message_in(conversation: &Conversation, id: i64) -> laravel::Result<Mes
 }
 
 fn same_kind(me: &ParticipantRef, ids: &[i64]) -> Vec<ParticipantRef> {
-    ids.iter().map(|id| ParticipantRef::new(me.kind.clone(), *id)).collect()
+    ids.iter()
+        .map(|id| ParticipantRef::new(me.kind.clone(), *id))
+        .collect()
 }
 
-async fn view(conversation: Conversation, me: &ParticipantRef) -> laravel::Result<ConversationView> {
+async fn view(
+    conversation: Conversation,
+    me: &ParticipantRef,
+) -> laravel::Result<ConversationView> {
     let participants = conversation.participants().await?;
     let unread_count = conversation.unread_count(me).await?;
 
-    Ok(ConversationView { conversation, participants, unread_count })
+    Ok(ConversationView {
+        conversation,
+        participants,
+        unread_count,
+    })
 }
 
 // ---------------------------------------------------------------- handlers
@@ -203,7 +216,10 @@ pub async fn index<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Query(query): Query<InboxQuery>,
 ) -> laravel::Result<Json<Vec<InboxEntry>>> {
-    let options = InboxOptions { archived: query.archived, limit: query.limit };
+    let options = InboxOptions {
+        archived: query.archived,
+        limit: query.limit,
+    };
 
     Ok(Json(inbox(&user, options).await?))
 }
@@ -286,7 +302,9 @@ pub async fn add_participants<U: Authenticatable + Messageable>(
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
 
-    conversation.add_participants(&same_kind(&me, &input.participant_ids)).await?;
+    conversation
+        .add_participants(&same_kind(&me, &input.participant_ids))
+        .await?;
 
     Ok(Json(view(conversation, &me).await?))
 }
@@ -303,7 +321,9 @@ pub async fn remove_participant<U: Authenticatable + Messageable>(
     let conversation = conversation_for(id, &me).await?;
     let target = ParticipantRef::new(me.kind.clone(), participant_id);
 
-    conversation.remove_participant_as(&me, &target, config.removal()?).await?;
+    conversation
+        .remove_participant_as(&me, &target, config.removal()?)
+        .await?;
 
     Ok(NoContent)
 }
@@ -319,7 +339,9 @@ pub async fn set_role<U: Authenticatable + Messageable>(
     let conversation = conversation_for(id, &me).await?;
     let target = ParticipantRef::new(me.kind.clone(), participant_id);
 
-    Ok(Json(conversation.set_role_as(&me, &target, input.role).await?))
+    Ok(Json(
+        conversation.set_role_as(&me, &target, input.role).await?,
+    ))
 }
 
 /// `GET /conversations/{conversation}/messages?before=&limit=`: newest first,
@@ -332,7 +354,10 @@ pub async fn messages<U: Authenticatable + Messageable>(
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
 
-    let page = MessagePage { before: query.before, limit: query.limit };
+    let page = MessagePage {
+        before: query.before,
+        limit: query.limit,
+    };
     let messages = conversation.messages_for(&me, page).await?;
 
     let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
@@ -368,7 +393,10 @@ pub async fn send<U: Authenticatable + Messageable>(
 
     let message = conversation.send(&me, outgoing).await?;
 
-    Ok(Created(MessageView { message, reactions: Vec::new() }))
+    Ok(Created(MessageView {
+        message,
+        reactions: Vec::new(),
+    }))
 }
 
 /// `POST /conversations/{conversation}/read`

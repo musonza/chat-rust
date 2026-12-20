@@ -7,8 +7,8 @@ use laravel::foundation::Application;
 use laravel::queue;
 use musonza_chat::bots::ReplyAsBot;
 use musonza_chat::{
-    Bot, BotTurn, Bots, Conversation, MessagePage, NewConversation, OutgoingMessage, ParticipantRef,
-    RegistersBots, TranscriptLine,
+    Bot, BotTurn, Bots, Conversation, MessagePage, NewConversation, OutgoingMessage,
+    ParticipantRef, RegistersBots, TranscriptLine,
 };
 
 fn echo_ref() -> ParticipantRef {
@@ -58,7 +58,9 @@ impl Bot for Parrot {
     }
 
     async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
-        Ok(Some(OutgoingMessage::text(format!("squawk {}", turn.message.body)).kind("bot")))
+        Ok(Some(
+            OutgoingMessage::text(format!("squawk {}", turn.message.body)).kind("bot"),
+        ))
     }
 }
 
@@ -74,8 +76,13 @@ fn app() -> Application {
     app_with(Echo::default())
 }
 
-async fn bodies(conversation: &Conversation, viewer: &ParticipantRef) -> laravel::Result<Vec<String>> {
-    let mut messages = conversation.messages_for(viewer, MessagePage::latest(50)).await?;
+async fn bodies(
+    conversation: &Conversation,
+    viewer: &ParticipantRef,
+) -> laravel::Result<Vec<String>> {
+    let mut messages = conversation
+        .messages_for(viewer, MessagePage::latest(50))
+        .await?;
     messages.reverse();
 
     Ok(messages.into_iter().map(|message| message.body).collect())
@@ -97,7 +104,9 @@ async fn a_bot_answers_direct_messages(app: Application) -> laravel::Result<()> 
 
 #[laravel::test(app = app)]
 async fn in_groups_a_bot_answers_only_when_mentioned(_app: Application) -> laravel::Result<()> {
-    let mut team = NewConversation::group([user(1), user(2), echo_ref()]).start().await?;
+    let mut team = NewConversation::group([user(1), user(2), echo_ref()])
+        .start()
+        .await?;
 
     team.send(&user(1), "Morning all").await?;
     team.send(&user(2), "@echoes is not a mention").await?;
@@ -105,7 +114,12 @@ async fn in_groups_a_bot_answers_only_when_mentioned(_app: Application) -> larav
 
     assert_eq!(
         bodies(&team, &user(1)).await?,
-        ["Morning all", "@echoes is not a mention", "Hey @Echo, you there?", "echo: Hey @Echo, you there?"]
+        [
+            "Morning all",
+            "@echoes is not a mention",
+            "Hey @Echo, you there?",
+            "echo: Hey @Echo, you there?"
+        ]
     );
 
     Ok(())
@@ -115,7 +129,9 @@ async fn in_groups_a_bot_answers_only_when_mentioned(_app: Application) -> larav
 async fn bots_never_answer_bots(_app: Application) -> laravel::Result<()> {
     // Parrot answers everything and Echo is mentioned in Parrot's reply, yet
     // neither answers the other.
-    let mut room = NewConversation::group([user(1), echo_ref(), parrot_ref()]).start().await?;
+    let mut room = NewConversation::group([user(1), echo_ref(), parrot_ref()])
+        .start()
+        .await?;
 
     room.send(&user(1), "@echo hi").await?;
 
@@ -158,12 +174,20 @@ async fn the_turn_carries_recent_history_oldest_first(_app: Application) -> lara
     }
 
     let seen = RECORDER.seen.lock().unwrap().clone();
-    let last: Vec<_> = seen[2].iter().map(|line| (line.from_bot, line.body.as_str())).collect();
+    let last: Vec<_> = seen[2]
+        .iter()
+        .map(|line| (line.from_bot, line.body.as_str()))
+        .collect();
 
     // History is capped at 3 messages, then the message being answered.
     assert_eq!(
         last,
-        [(true, "echo: one"), (false, "two"), (true, "echo: two"), (false, "three")]
+        [
+            (true, "echo: one"),
+            (false, "two"),
+            (true, "echo: two"),
+            (false, "three")
+        ]
     );
     assert_eq!(seen[2][3].sender, user(1));
 
@@ -177,7 +201,9 @@ async fn replies_go_through_the_queue(_app: Application) -> laravel::Result<()> 
 
     let message = dm.send(&user(1), "Queued?").await?;
 
-    jobs.assert_pushed_where::<ReplyAsBot>(|job| job.message_id == message.id && job.bot == echo_ref());
+    jobs.assert_pushed_where::<ReplyAsBot>(|job| {
+        job.message_id == message.id && job.bot == echo_ref()
+    });
     assert_eq!(bodies(&dm, &user(1)).await?, ["Queued?"]);
 
     Ok(())

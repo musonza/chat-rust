@@ -1,0 +1,324 @@
+use laravel::db;
+use laravel::model::{create, model, update};
+use laravel::time::Timestamp;
+
+use crate::events::{MessageSent, ParticipantsJoined, ParticipantsLeft};
+use crate::models::{Message, Participant};
+use crate::{ChatError, Messageable, OutgoingMessage, ParticipantRef};
+
+#[model(table = "chat_conversations")]
+pub struct Conversation {
+    pub id: i64,
+    pub name: Option<String>,
+    #[default]
+    pub private: bool,
+    /// Set only on direct conversations; see [`Conversation::direct_key_for`].
+    pub direct_key: Option<String>,
+    pub data: Option<serde_json::Value>,
+    pub last_message_id: Option<i64>,
+    pub last_message_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// Which messages to load: the newest `limit`, or the `limit` before a message.
+#[derive(Clone, Copy, Debug)]
+pub struct MessagePage {
+    pub before: Option<i64>,
+    pub limit: u64,
+}
+
+impl Default for MessagePage {
+    fn default() -> Self {
+        Self { before: None, limit: 25 }
+    }
+}
+
+impl MessagePage {
+    pub fn latest(limit: u64) -> Self {
+        Self { before: None, limit }
+    }
+
+    pub fn before(message_id: i64, limit: u64) -> Self {
+        Self { before: Some(message_id), limit }
+    }
+}
+
+impl Conversation {
+    pub fn is_direct(&self) -> bool {
+        self.direct_key.is_some()
+    }
+
+    /// The key that identifies the direct conversation between two
+    /// participants, the same whichever order they are given in.
+    pub fn direct_key_for(a: &ParticipantRef, b: &ParticipantRef) -> String {
+        let (first, second) = if a <= b { (a, b) } else { (b, a) };
+
+        format!("{}|{}", first.key(), second.key())
+    }
+
+    /// The direct conversation between two participants, if there is one.
+    /// One indexed lookup, rather than intersecting both members' conversations.
+    pub async fn between(
+        a: &impl Messageable,
+        b: &impl Messageable,
+    ) -> laravel::Result<Option<Conversation>> {
+        let key = Self::direct_key_for(&a.participant_ref(), &b.participant_ref());
+
+        Conversation::first_where(Conversation::direct_key.eq(key)).await
+    }
+
+    /// Everyone in the conversation, in the order they joined.
+    pub async fn participants(&self) -> laravel::Result<Vec<Participant>> {
+        Participant::query()
+            .filter(Participant::conversation_id.eq(self.id))
+            .order_by(Participant::id)
+            .get()
+            .await
+    }
+
+    /// `who`'s membership of this conversation, if they are in it.
+    pub async fn participation(
+        &self,
+        who: &impl Messageable,
+    ) -> laravel::Result<Option<Participant>> {
+        Participant::query()
+            .filter(Participant::conversation_id.eq(self.id) & Participant::of(who))
+            .first()
+            .await
+    }
+
+    async fn require_participation(&self, who: &impl Messageable) -> laravel::Result<Participant> {
+        match self.participation(who).await? {
+            Some(participant) => Ok(participant),
+            None => Err(ChatError::NotAParticipant(who.participant_ref().key()).into()),
+        }
+    }
+
+    pub async fn has_participant(&self, who: &impl Messageable) -> laravel::Result<bool> {
+        Participant::query()
+            .filter(Participant::conversation_id.eq(self.id) & Participant::of(who))
+            .exists()
+            .await
+    }
+
+    /// Adds participants to a group conversation. Anyone already in it is skipped.
+    pub async fn add_participants(&self, people: &[ParticipantRef]) -> laravel::Result<()> {
+        if self.is_direct() {
+            return Err(ChatError::DirectConversationIsFixed.into());
+        }
+
+        let added = db::transaction(async |_| self.insert_participants(people).await).await?;
+
+        if !added.is_empty() {
+            ParticipantsJoined { conversation_id: self.id, participants: added }
+                .dispatch()
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    /// Inserts the given participants that are not already members, and
+    /// returns the ones it inserted. New members start with everything
+    /// sent so far marked as read.
+    pub(crate) async fn insert_participants(
+        &self,
+        people: &[ParticipantRef],
+    ) -> laravel::Result<Vec<ParticipantRef>> {
+        let mut added = Vec::new();
+
+        for who in people {
+            if added.contains(who) || self.has_participant(who).await? {
+                continue;
+            }
+
+            create!(Participant {
+                conversation_id: self.id,
+                messageable_type: who.kind.as_str(),
+                messageable_id: who.id,
+                last_read_message_id: self.last_message_id,
+            })
+            .await?;
+
+            added.push(who.clone());
+        }
+
+        Ok(added)
+    }
+
+    /// Removes participants from a group conversation. Their messages stay,
+    /// still attributed to them.
+    pub async fn remove_participants(&self, people: &[ParticipantRef]) -> laravel::Result<()> {
+        if self.is_direct() {
+            return Err(ChatError::DirectConversationIsFixed.into());
+        }
+
+        let mut removed = Vec::new();
+
+        for who in people {
+            let deleted = Participant::query()
+                .filter(Participant::conversation_id.eq(self.id) & Participant::of(who))
+                .delete()
+                .await?;
+
+            if deleted > 0 {
+                removed.push(who.clone());
+            }
+        }
+
+        if !removed.is_empty() {
+            ParticipantsLeft { conversation_id: self.id, participants: removed }
+                .dispatch()
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    /// Sends a message from `from`, who must be a participant.
+    ///
+    /// This writes one message row, whatever the size of the conversation.
+    /// The sender's own read position moves past their message.
+    pub async fn send(
+        &mut self,
+        from: &impl Messageable,
+        message: impl Into<OutgoingMessage>,
+    ) -> laravel::Result<Message> {
+        let message = message.into();
+
+        if message.body.trim().is_empty() {
+            return Err(ChatError::EmptyMessage.into());
+        }
+
+        let sender = from.participant_ref();
+        let mut participant = self.require_participation(&sender).await?;
+
+        let sent = db::transaction(async |_| {
+            let sent = create!(Message {
+                conversation_id: self.id,
+                sender_type: sender.kind.as_str(),
+                sender_id: sender.id,
+                kind: message.kind.as_str(),
+                body: message.body.as_str(),
+                data: message.data.clone(),
+            })
+            .await?;
+
+            update!(self {
+                last_message_id: sent.id,
+                last_message_at: sent.created_at,
+            })
+            .await?;
+
+            update!(participant { last_read_message_id: sent.id }).await?;
+
+            Ok(sent)
+        })
+        .await?;
+
+        MessageSent {
+            conversation_id: self.id,
+            message_id: sent.id,
+            sender,
+        }
+        .dispatch()
+        .await?;
+
+        Ok(sent)
+    }
+
+    /// The messages `who` can see, newest first. Messages from before they
+    /// cleared the conversation are left out.
+    pub async fn messages_for(
+        &self,
+        who: &impl Messageable,
+        page: MessagePage,
+    ) -> laravel::Result<Vec<Message>> {
+        let participant = self.require_participation(who).await?;
+
+        let mut condition = Message::conversation_id.eq(self.id)
+            & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0));
+
+        if let Some(before) = page.before {
+            condition = condition & Message::id.lt(before);
+        }
+
+        Message::query()
+            .filter(condition)
+            .order_by(Message::id.desc())
+            .limit(page.limit)
+            .get()
+            .await
+    }
+
+    /// How many messages from others `who` has not read yet.
+    pub async fn unread_count(&self, who: &impl Messageable) -> laravel::Result<u64> {
+        let participant = self.require_participation(who).await?;
+        let me = participant.who();
+
+        let after = participant
+            .last_read_message_id
+            .unwrap_or(0)
+            .max(participant.cleared_through_message_id.unwrap_or(0));
+
+        let count = Message::query()
+            .filter(
+                Message::conversation_id.eq(self.id)
+                    & Message::id.gt(after)
+                    & !(Message::sender_type.eq(me.kind) & Message::sender_id.eq(me.id)),
+            )
+            .count()
+            .await?;
+
+        Ok(count as u64)
+    }
+
+    /// Marks everything in the conversation as read for `who`.
+    pub async fn mark_read(&self, who: &impl Messageable) -> laravel::Result<()> {
+        let mut participant = self.require_participation(who).await?;
+
+        if let Some(last) = self.last_message_id {
+            update!(participant { last_read_message_id: last }).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Hides the conversation's history so far from `who`, and marks it read.
+    /// Other participants still see every message.
+    pub async fn clear(&self, who: &impl Messageable) -> laravel::Result<()> {
+        let mut participant = self.require_participation(who).await?;
+
+        if let Some(last) = self.last_message_id {
+            update!(participant {
+                last_read_message_id: last,
+                cleared_through_message_id: last,
+            })
+            .await?;
+        }
+
+        Ok(())
+    }
+
+    /// Moves the conversation out of `who`'s inbox, until they unarchive it.
+    pub async fn archive(&self, who: &impl Messageable) -> laravel::Result<()> {
+        let mut participant = self.require_participation(who).await?;
+
+        if participant.archived_at.is_none() {
+            update!(participant { archived_at: laravel::now() }).await?;
+        }
+
+        Ok(())
+    }
+
+    pub async fn unarchive(&self, who: &impl Messageable) -> laravel::Result<()> {
+        let mut participant = self.require_participation(who).await?;
+
+        if participant.archived_at.is_some() {
+            update!(participant { archived_at: None::<Timestamp> }).await?;
+        }
+
+        Ok(())
+    }
+}

@@ -1,0 +1,29 @@
+use laravel::db::Transaction;
+
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("chat_participants", |table| {
+            table.id();
+            table
+                .foreign_id("conversation_id")
+                .references("chat_conversations")
+                .cascade_on_delete();
+            table.string("messageable_type");
+            table.big_integer("messageable_id");
+            // Read state is a watermark, not one row per message per reader.
+            table.big_integer("last_read_message_id").nullable();
+            // "Clear conversation" hides everything up to this message for this participant.
+            table.big_integer("cleared_through_message_id").nullable();
+            table.timestamp("archived_at").nullable();
+            table.json("settings").nullable();
+            table.timestamps();
+
+            table
+                .unique(["conversation_id", "messageable_type", "messageable_id"])
+                .name("chat_participants_member_unique");
+            table
+                .index(["messageable_type", "messageable_id", "archived_at"])
+                .name("chat_participants_inbox_index");
+        })
+        .await
+}

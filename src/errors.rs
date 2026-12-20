@@ -1,0 +1,30 @@
+use laravel::errors::Status;
+
+/// Errors the chat package returns. Each carries its HTTP status, so a
+/// handler can return it with `?` and the client gets a fitting response.
+#[derive(Debug, thiserror::Error, Status)]
+pub enum ChatError {
+    #[error("A conversation needs at least one participant.")]
+    #[status(422)]
+    NoParticipants,
+
+    #[error("A direct conversation needs exactly two different participants.")]
+    #[status(422)]
+    InvalidDirectParticipants,
+
+    #[error("A direct conversation between these participants already exists.")]
+    #[status(409)]
+    DirectConversationExists { conversation_id: i64 },
+
+    #[error("Participants can't be added to or removed from a direct conversation.")]
+    #[status(422)]
+    DirectConversationIsFixed,
+
+    #[error("`{0}` is not a participant in this conversation.")]
+    #[status(403)]
+    NotAParticipant(String),
+
+    #[error("A message body can't be empty.")]
+    #[status(422)]
+    EmptyMessage,
+}

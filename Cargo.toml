@@ -1,0 +1,17 @@
+[package]
+name = "musonza-chat"
+version = "0.1.0"
+edition = "2024"
+description = "Conversations, participants and messages for Laravel for Rust apps."
+license = "MIT"
+repository = "https://github.com/musonza/chat"
+include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md", "LICENSE"]
+
+[dependencies]
+laravel-rust = { version = "0.4", default-features = false, features = ["database"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite"] }

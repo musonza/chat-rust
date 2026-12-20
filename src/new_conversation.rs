@@ -1,0 +1,165 @@
+use laravel::db;
+use laravel::model::create;
+
+use crate::events::{ConversationStarted, ParticipantsJoined};
+use crate::{ChatError, Conversation, Messageable, ParticipantRef};
+
+/// Starts a conversation:
+///
+/// ```ignore
+/// let group = NewConversation::group([&alice, &bob, &carol]).name("Trip").start().await?;
+/// let dm = NewConversation::direct(&alice, &bob).start().await?;
+/// ```
+#[derive(Clone, Debug)]
+pub struct NewConversation {
+    participants: Vec<ParticipantRef>,
+    direct: bool,
+    private: bool,
+    name: Option<String>,
+    data: Option<serde_json::Value>,
+}
+
+impl NewConversation {
+    /// A group conversation, which can gain and lose members later.
+    pub fn group<I, M>(participants: I) -> Self
+    where
+        I: IntoIterator<Item = M>,
+        M: Messageable,
+    {
+        Self {
+            participants: participants.into_iter().map(|p| p.participant_ref()).collect(),
+            direct: false,
+            private: true,
+            name: None,
+            data: None,
+        }
+    }
+
+    /// A direct conversation between exactly two participants. There can be
+    /// only one per pair, which the database enforces.
+    pub fn direct(a: &impl Messageable, b: &impl Messageable) -> Self {
+        Self {
+            participants: vec![a.participant_ref(), b.participant_ref()],
+            direct: true,
+            private: true,
+            name: None,
+            data: None,
+        }
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Makes the conversation public, so it is listed by [`Conversation::public`].
+    pub fn public(mut self) -> Self {
+        self.private = false;
+        self
+    }
+
+    pub fn data(mut self, data: serde_json::Value) -> Self {
+        self.data = Some(data);
+        self
+    }
+
+    pub async fn start(self) -> laravel::Result<Conversation> {
+        let mut people = self.participants.clone();
+        people.sort();
+        people.dedup();
+
+        if people.is_empty() {
+            return Err(ChatError::NoParticipants.into());
+        }
+
+        let direct_key = if self.direct {
+            if people.len() != 2 {
+                return Err(ChatError::InvalidDirectParticipants.into());
+            }
+
+            let key = Conversation::direct_key_for(&people[0], &people[1]);
+
+            if let Some(existing) = Conversation::first_where(Conversation::direct_key.eq(&key)).await? {
+                return Err(ChatError::DirectConversationExists { conversation_id: existing.id }.into());
+            }
+
+            Some(key)
+        } else {
+            None
+        };
+
+        let result = db::transaction(async |_| {
+            let conversation = create!(Conversation {
+                name: self.name.clone(),
+                private: self.private,
+                direct_key: direct_key.clone(),
+                data: self.data.clone(),
+            })
+            .await?;
+
+            // Keep the order the caller gave, without duplicates.
+            let mut ordered: Vec<ParticipantRef> = Vec::new();
+            for who in &self.participants {
+                if !ordered.contains(who) {
+                    ordered.push(who.clone());
+                }
+            }
+
+            conversation.insert_participants(&ordered).await?;
+
+            Ok((conversation, ordered))
+        })
+        .await;
+
+        let (conversation, added) = match result {
+            Ok(done) => done,
+            // Another request created the same direct conversation first.
+            Err(error) if direct_key.is_some() && db::is_unique_violation(&error) => {
+                let key = direct_key.unwrap();
+                let existing = Conversation::first_where(Conversation::direct_key.eq(key)).await?;
+                let conversation_id = existing.map(|c| c.id).unwrap_or_default();
+
+                return Err(ChatError::DirectConversationExists { conversation_id }.into());
+            }
+            Err(error) => return Err(error),
+        };
+
+        ConversationStarted { conversation_id: conversation.id }.dispatch().await?;
+        ParticipantsJoined { conversation_id: conversation.id, participants: added }
+            .dispatch()
+            .await?;
+
+        Ok(conversation)
+    }
+}
+
+impl Conversation {
+    /// The direct conversation between two participants, started if needed.
+    pub async fn find_or_start_direct(
+        a: &impl Messageable,
+        b: &impl Messageable,
+    ) -> laravel::Result<Conversation> {
+        if let Some(existing) = Conversation::between(a, b).await? {
+            return Ok(existing);
+        }
+
+        match NewConversation::direct(a, b).start().await {
+            Ok(conversation) => Ok(conversation),
+            Err(error) => match Conversation::between(a, b).await? {
+                Some(existing) => Ok(existing),
+                None => Err(error),
+            },
+        }
+    }
+
+    /// Public conversations, newest activity first.
+    pub async fn public(limit: u64) -> laravel::Result<Vec<Conversation>> {
+        Conversation::query()
+            .filter(Conversation::private.eq(false))
+            .order_by(Conversation::last_message_at.desc())
+            .order_by(Conversation::id.desc())
+            .limit(limit)
+            .get()
+            .await
+    }
+}

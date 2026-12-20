@@ -1,0 +1,23 @@
+use laravel::db::Transaction;
+
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("chat_messages", |table| {
+            table.id();
+            table
+                .foreign_id("conversation_id")
+                .references("chat_conversations")
+                .cascade_on_delete();
+            // The sender is stored directly, so a message keeps its author
+            // after the author leaves the conversation.
+            table.string("sender_type");
+            table.big_integer("sender_id");
+            table.string("type").default("text");
+            table.text("body");
+            table.json("data").nullable();
+            table.timestamps();
+
+            table.index(["conversation_id", "id"]).name("chat_messages_timeline_index");
+        })
+        .await
+}

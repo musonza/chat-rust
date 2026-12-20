@@ -2,7 +2,7 @@ use laravel::db::Condition;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-use crate::{Messageable, ParticipantRef};
+use crate::{Messageable, ParticipantRef, Role};
 
 /// One member's place in one conversation, with their own read position,
 /// cleared history and archive state.
@@ -12,6 +12,8 @@ pub struct Participant {
     pub conversation_id: i64,
     pub messageable_type: String,
     pub messageable_id: i64,
+    #[default]
+    pub role: String,
     pub last_read_message_id: Option<i64>,
     pub cleared_through_message_id: Option<i64>,
     pub archived_at: Option<Timestamp>,
@@ -23,6 +25,10 @@ pub struct Participant {
 impl Participant {
     pub fn who(&self) -> ParticipantRef {
         ParticipantRef::new(self.messageable_type.clone(), self.messageable_id)
+    }
+
+    pub fn is_admin(&self) -> bool {
+        self.role == Role::Admin.as_str()
     }
 
     pub fn is_archived(&self) -> bool {

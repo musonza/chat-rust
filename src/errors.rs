@@ -28,6 +28,14 @@ pub enum ChatError {
     #[status(422)]
     InvalidReaction,
 
+    #[error("You can't remove other members from this conversation.")]
+    #[status(403)]
+    NotAllowedToRemove,
+
+    #[error("Only admins can change roles in this conversation.")]
+    #[status(403)]
+    NotAnAdmin,
+
     #[error("A message body can't be empty.")]
     #[status(422)]
     EmptyMessage,

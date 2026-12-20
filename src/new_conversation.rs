@@ -2,7 +2,7 @@ use laravel::db;
 use laravel::model::create;
 
 use crate::events::{ConversationStarted, ParticipantsJoined};
-use crate::{ChatError, Conversation, Messageable, ParticipantRef};
+use crate::{ChatError, Conversation, Messageable, ParticipantRef, Role};
 
 /// Starts a conversation:
 ///
@@ -17,6 +17,7 @@ pub struct NewConversation {
     private: bool,
     name: Option<String>,
     data: Option<serde_json::Value>,
+    creator: Option<ParticipantRef>,
 }
 
 impl NewConversation {
@@ -32,6 +33,7 @@ impl NewConversation {
             private: true,
             name: None,
             data: None,
+            creator: None,
         }
     }
 
@@ -44,7 +46,21 @@ impl NewConversation {
             private: true,
             name: None,
             data: None,
+            creator: None,
         }
+    }
+
+    /// Who starts the conversation. They are added if missing, and become
+    /// its first admin in a group.
+    pub fn created_by(mut self, who: &impl Messageable) -> Self {
+        let who = who.participant_ref();
+
+        if !self.participants.contains(&who) {
+            self.participants.insert(0, who.clone());
+        }
+
+        self.creator = Some(who);
+        self
     }
 
     pub fn name(mut self, name: impl Into<String>) -> Self {
@@ -106,6 +122,10 @@ impl NewConversation {
             }
 
             conversation.insert_participants(&ordered).await?;
+
+            if let (Some(creator), false) = (&self.creator, self.direct) {
+                conversation.set_role_unchecked(creator, Role::Admin).await?;
+            }
 
             Ok((conversation, ordered))
         })

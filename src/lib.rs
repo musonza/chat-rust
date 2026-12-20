@@ -10,6 +10,7 @@
 //! let inbox = musonza_chat::inbox(&bob, InboxOptions::default()).await?;
 //! ```
 
+mod config;
 mod errors;
 pub mod http;
 pub mod events;
@@ -19,9 +20,11 @@ mod new_conversation;
 mod outgoing;
 mod participant_ref;
 
-use laravel::container::Registrar;
+use laravel::config::{Config, Env};
+use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 
+pub use config::{ChatConfig, MemberRemoval, Role};
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
 pub use models::MessagePage;
@@ -32,11 +35,23 @@ pub use participant_ref::{Messageable, ParticipantRef};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
-/// Adds the chat tables to the application's migrations.
+/// Adds the chat tables to the application's migrations and reads
+/// [`ChatConfig`] from the environment.
 pub struct ChatServiceProvider;
 
 impl ServiceProvider for ChatServiceProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        config.discover(env!("CARGO_CRATE_NAME"), env);
+    }
+
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
+    }
+
+    /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value.
+    async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        app.config().section::<ChatConfig>().removal()?;
+
+        Ok(())
     }
 }

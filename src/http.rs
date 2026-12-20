@@ -18,14 +18,15 @@
 //! Participant ids in request bodies are ids of the same user type.
 
 use laravel::auth::{Authenticatable, Authenticated};
+use laravel::config::Section;
 use laravel::http::{Created, NoContent};
 use laravel::model::update;
 use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::{
-    ChatError, Conversation, InboxEntry, InboxOptions, Message, MessagePage, Messageable,
-    NewConversation, OutgoingMessage, Participant, ParticipantRef, ReactionSummary, inbox,
+    ChatConfig, ChatError, Conversation, InboxEntry, InboxOptions, Message, MessagePage, Messageable,
+    NewConversation, OutgoingMessage, Participant, ParticipantRef, ReactionSummary, Role, inbox,
 };
 
 /// Registers the chat routes for the user type `U`.
@@ -42,6 +43,10 @@ where
     route.delete(
         "/conversations/{conversation}/participants/{participant}",
         remove_participant::<U>,
+    );
+    route.put(
+        "/conversations/{conversation}/participants/{participant}/role",
+        set_role::<U>,
     );
 
     route.get("/conversations/{conversation}/messages", messages::<U>);
@@ -102,6 +107,12 @@ pub struct UpdateConversation {
 pub struct AddParticipants {
     #[validate(required, max_items(500))]
     pub participant_ids: Vec<i64>,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct SetRole {
+    pub role: Role,
 }
 
 #[laravel::query]
@@ -220,10 +231,7 @@ pub async fn store<U: Authenticatable + Messageable>(
         return Ok(Created(view(conversation, &me).await?).into_response());
     }
 
-    let mut people = vec![me.clone()];
-    people.extend(others);
-
-    let mut new = NewConversation::group(people);
+    let mut new = NewConversation::group(others).created_by(&me);
     if let Some(name) = input.name {
         new = new.name(name);
     }
@@ -283,20 +291,35 @@ pub async fn add_participants<U: Authenticatable + Messageable>(
     Ok(Json(view(conversation, &me).await?))
 }
 
-/// `DELETE /conversations/{conversation}/participants/{participant}`: removes
-/// a member, or leaves when it names the logged-in user.
+/// `DELETE /conversations/{conversation}/participants/{participant}`: leaves
+/// when it names the logged-in user. Removing someone else follows
+/// `CHAT_MEMBER_REMOVAL`.
 pub async fn remove_participant<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, participant_id)): Params<(i64, i64)>,
+    config: Section<ChatConfig>,
 ) -> laravel::Result<NoContent> {
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
+    let target = ParticipantRef::new(me.kind.clone(), participant_id);
 
-    conversation
-        .remove_participants(&[ParticipantRef::new(me.kind.clone(), participant_id)])
-        .await?;
+    conversation.remove_participant_as(&me, &target, config.removal()?).await?;
 
     Ok(NoContent)
+}
+
+/// `PUT /conversations/{conversation}/participants/{participant}/role`:
+/// admins make others admins or members.
+pub async fn set_role<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, participant_id)): Params<(i64, i64)>,
+    Valid(input): Valid<SetRole>,
+) -> laravel::Result<Json<Participant>> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+    let target = ParticipantRef::new(me.kind.clone(), participant_id);
+
+    Ok(Json(conversation.set_role_as(&me, &target, input.role).await?))
 }
 
 /// `GET /conversations/{conversation}/messages?before=&limit=`: newest first,

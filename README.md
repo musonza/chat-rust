@@ -67,6 +67,18 @@ let summary = message.reaction_summary(&bob).await?;        // [{ reaction, coun
 let by_message = Message::reaction_summaries(&ids, &bob).await?; // a whole page in one query
 ```
 
+## Removing members
+
+By default members can only leave a group; nobody can remove someone else. Set `CHAT_MEMBER_REMOVAL` to change that:
+
+| Value | Who can remove another member |
+| --- | --- |
+| `leave_only` (default) | Nobody |
+| `admins` | Admins of the conversation. Whoever starts a group (`NewConversation::created_by`, or the user who calls `POST /conversations`) is its first admin, and admins can promote others |
+| `any_member` | Any member, as in the PHP package |
+
+An unknown value stops the app from booting. In code, `conversation.remove_participant_as(&actor, &target, rule)` applies the rule, while `remove_participants` is unchecked for the app's own trusted code.
+
 ## HTTP routes
 
 A JSON API that acts as the logged-in user. Mount it with your own prefix and authentication:
@@ -88,7 +100,8 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | GET | `/conversations/{id}` | Conversation, participants, unread count |
 | PATCH | `/conversations/{id}` | Rename or replace data |
 | POST | `/conversations/{id}/participants` | Add members (`participant_ids`) |
-| DELETE | `/conversations/{id}/participants/{user_id}` | Remove a member, or leave |
+| DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
+| PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
 | GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions |
 | POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`) |
 | POST | `/conversations/{id}/read` | Mark read |
@@ -118,6 +131,7 @@ Events, dispatched after each change commits: `ConversationStarted`, `Participan
 | Errors | Generic exceptions | Typed `ChatError` with HTTP statuses |
 | Reaction summaries | One query per message | One query for a whole page, with whether the viewer reacted |
 | HTTP routes | Participant passed in the request; no membership checks | Logged-in user only; members only |
+| Removing members | Any member can remove anyone | Leave-only by default; `admins` or `any_member` by config |
 
 ## Not ported yet
 

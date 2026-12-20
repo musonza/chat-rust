@@ -51,6 +51,10 @@ impl RequestGuard for HeaderGuard {
 }
 
 fn create() -> Application {
+    configure().create()
+}
+
+fn configure() -> laravel::foundation::ApplicationBuilder {
     common::configure()
         .with_services(|app| {
             app.instance(HeaderGuard);
@@ -62,7 +66,6 @@ fn create() -> Application {
                 });
             });
         })
-        .create()
 }
 
 const ALICE: User = User { id: 1 };
@@ -290,4 +293,47 @@ async fn reactions_through_the_api(app: Application) -> laravel::Result<()> {
     .assert_not_found();
 
     Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn members_cannot_remove_others_by_default(app: Application) {
+    let created = app
+        .post("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .json(json!({ "participant_ids": [2, 3] }))
+        .await;
+    created.assert_created().assert_json_path("participants.0.role", "admin");
+    let base = format!("/api/chat/conversations/{}", id_of(&created.json()));
+
+    app.delete(format!("{base}/participants/2")).acting_as(&ALICE).await.assert_forbidden();
+    app.delete(format!("{base}/participants/3")).acting_as(&CAROL).await.assert_no_content();
+}
+
+#[laravel::test]
+async fn admins_can_remove_when_configured() {
+    let app = configure().with_envs([("CHAT_MEMBER_REMOVAL", "admins")]).create();
+
+    let created = app
+        .post("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .json(json!({ "participant_ids": [2, 3] }))
+        .await;
+    let base = format!("/api/chat/conversations/{}", id_of(&created.json()));
+
+    app.delete(format!("{base}/participants/3")).acting_as(&BOB).await.assert_forbidden();
+
+    app.put(format!("{base}/participants/2/role"))
+        .acting_as(&BOB)
+        .json(json!({ "role": "admin" }))
+        .await
+        .assert_forbidden();
+
+    app.put(format!("{base}/participants/2/role"))
+        .acting_as(&ALICE)
+        .json(json!({ "role": "admin" }))
+        .await
+        .assert_ok()
+        .assert_json_path("role", "admin");
+
+    app.delete(format!("{base}/participants/3")).acting_as(&BOB).await.assert_no_content();
 }

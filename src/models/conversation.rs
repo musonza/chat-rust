@@ -4,7 +4,7 @@ use laravel::time::Timestamp;
 
 use crate::events::{MessageSent, ParticipantsJoined, ParticipantsLeft};
 use crate::models::{Message, Participant};
-use crate::{ChatError, Messageable, OutgoingMessage, ParticipantRef};
+use crate::{ChatError, MemberRemoval, Messageable, OutgoingMessage, ParticipantRef, Role};
 
 #[model(table = "chat_conversations")]
 pub struct Conversation {
@@ -174,6 +174,64 @@ impl Conversation {
         }
 
         Ok(())
+    }
+
+    /// Removes `target` on behalf of `actor`, following the app's removal
+    /// rule. Removing yourself (leaving) is always allowed.
+    /// [`remove_participants`](Self::remove_participants) skips these checks
+    /// for the app's own trusted code.
+    pub async fn remove_participant_as(
+        &self,
+        actor: &impl Messageable,
+        target: &impl Messageable,
+        rule: MemberRemoval,
+    ) -> laravel::Result<()> {
+        let actor_participant = self.require_participation(actor).await?;
+        let target = target.participant_ref();
+
+        if actor_participant.who() != target {
+            let allowed = match rule {
+                MemberRemoval::LeaveOnly => false,
+                MemberRemoval::Admins => actor_participant.is_admin(),
+                MemberRemoval::AnyMember => true,
+            };
+
+            if !allowed {
+                return Err(ChatError::NotAllowedToRemove.into());
+            }
+        }
+
+        self.remove_participants(&[target]).await
+    }
+
+    /// Changes `target`'s role. Only admins of the conversation may do this.
+    pub async fn set_role_as(
+        &self,
+        actor: &impl Messageable,
+        target: &impl Messageable,
+        role: Role,
+    ) -> laravel::Result<Participant> {
+        if !self.require_participation(actor).await?.is_admin() {
+            return Err(ChatError::NotAnAdmin.into());
+        }
+
+        self.set_role_unchecked(target, role).await
+    }
+
+    /// Changes `target`'s role without checking who asks.
+    pub async fn set_role_unchecked(
+        &self,
+        target: &impl Messageable,
+        role: Role,
+    ) -> laravel::Result<Participant> {
+        if self.is_direct() {
+            return Err(ChatError::DirectConversationIsFixed.into());
+        }
+
+        let mut participant = self.require_participation(target).await?;
+        update!(participant { role: role.as_str() }).await?;
+
+        Ok(participant)
     }
 
     /// Sends a message from `from`, who must be a participant.

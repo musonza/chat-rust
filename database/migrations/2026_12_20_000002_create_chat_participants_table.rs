@@ -10,6 +10,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .cascade_on_delete();
             table.string("messageable_type");
             table.big_integer("messageable_id");
+            // `member` or `admin`. Admins may remove members when the app's
+            // removal rule is `admins`, and may change roles.
+            table.string("role").length(20).default("member");
             // Read state is a watermark, not one row per message per reader.
             table.big_integer("last_read_message_id").nullable();
             // "Clear conversation" hides everything up to this message for this participant.

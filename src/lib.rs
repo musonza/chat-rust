@@ -10,6 +10,8 @@
 //! let inbox = musonza_chat::inbox(&bob, InboxOptions::default()).await?;
 //! ```
 
+pub mod bots;
+pub mod broadcasting;
 mod config;
 mod details;
 mod errors;
@@ -25,6 +27,7 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 
+pub use bots::{Bot, BotTurn, Bots, Incoming, RegistersBots, TranscriptLine};
 pub use config::{ChatConfig, MemberRemoval, Role};
 pub use details::{
     DetailsFn, DetailsFuture, DetailsMap, NoDetails, ParticipantDetails, details_fn,
@@ -33,7 +36,10 @@ pub use details::{
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
 pub use models::MessagePage;
-pub use models::{Conversation, Message, Participant, Reaction, ReactionSummary};
+pub use models::{
+    Conversation, FlaggedMessage, Message, MessageDeletion, MessageFlag, Participant, Reaction,
+    ReactionSummary,
+};
 pub use new_conversation::NewConversation;
 pub use outgoing::OutgoingMessage;
 pub use participant_ref::{Messageable, ParticipantRef};
@@ -55,6 +61,9 @@ impl ServiceProvider for ChatServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
         app.instance_as::<dyn ParticipantDetails>(std::sync::Arc::new(NoDetails));
+        // Bind the bot list even when the application registers no bots.
+        app.builder::<Bots>();
+        app.events().listen(bots::on_message_sent);
     }
 
     /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value, or with

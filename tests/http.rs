@@ -1,56 +1,12 @@
 mod common;
 
-use laravel::auth::{Authenticatable, Authenticate, RequestGuard};
-use laravel::hash::PasswordHash;
+use common::{HeaderGuard, User};
+use laravel::auth::Authenticate;
 use laravel::testing::prelude::*;
 use musonza_chat::{
     DetailsMap, Messageable, NewConversation, ParticipantDetails, ParticipantRef, details_fn,
 };
 use serde_json::{Value, json};
-
-/// A stand-in for an application's user model.
-#[derive(Clone, Debug)]
-pub struct User {
-    pub id: i64,
-}
-
-impl Authenticatable for User {
-    type Id = i64;
-
-    fn auth_id(&self) -> i64 {
-        self.id
-    }
-
-    fn auth_password(&self) -> Option<&PasswordHash> {
-        None
-    }
-
-    fn remember_token(&self) -> Option<&str> {
-        None
-    }
-}
-
-impl Messageable for User {
-    fn participant_ref(&self) -> ParticipantRef {
-        ParticipantRef::new("user", self.id)
-    }
-}
-
-/// Authenticates test requests by an `X-User` header, the way an app's
-/// token guard would.
-#[derive(Clone)]
-pub struct HeaderGuard;
-
-impl RequestGuard for HeaderGuard {
-    type User = User;
-
-    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
-        Ok(request
-            .header("x-user")
-            .and_then(|value| value.parse().ok())
-            .map(|id| User { id }))
-    }
-}
 
 fn create() -> Application {
     configure().create()
@@ -576,6 +532,112 @@ async fn encrypted_messages_read_as_plain_text(app: Application) -> laravel::Res
         .await
         .assert_ok()
         .assert_json_path("0.body", "Secret");
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_user_deletes_a_message_for_themselves(app: Application) -> laravel::Result<()> {
+    let mut conversation =
+        NewConversation::direct(&ALICE.participant_ref(), &BOB.participant_ref())
+            .start()
+            .await?;
+    let message = conversation
+        .send(&ALICE.participant_ref(), "Hi Bob")
+        .await?;
+    let base = format!("/api/chat/conversations/{}", conversation.id);
+    let url = format!("{base}/messages/{}", message.id);
+
+    app.delete(&url).acting_as(&BOB).await.assert_no_content();
+
+    app.get(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .await
+        .assert_json_count_at("", 0);
+    app.get(format!("{base}/messages"))
+        .acting_as(&ALICE)
+        .await
+        .assert_json_count_at("", 1);
+    app.get(&base)
+        .acting_as(&BOB)
+        .await
+        .assert_json_path("unread_count", 0);
+
+    app.post(format!("{url}/restore"))
+        .acting_as(&BOB)
+        .await
+        .assert_no_content();
+    app.get(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .await
+        .assert_json_count_at("", 1);
+
+    app.delete(&url)
+        .acting_as(&MALLORY)
+        .await
+        .assert_not_found();
+    app.delete(format!("{base}/messages/999999"))
+        .acting_as(&BOB)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_user_flags_a_message(app: Application) -> laravel::Result<()> {
+    let mut conversation =
+        NewConversation::direct(&ALICE.participant_ref(), &BOB.participant_ref())
+            .start()
+            .await?;
+    let message = conversation
+        .send(&ALICE.participant_ref(), "Click this link")
+        .await?;
+    let base = format!("/api/chat/conversations/{}", conversation.id);
+    let url = format!("{base}/messages/{}/flag", message.id);
+
+    app.post(&url)
+        .acting_as(&BOB)
+        .json(json!({ "reason": "Phishing" }))
+        .await
+        .assert_no_content();
+
+    app.get(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .await
+        .assert_json_path("0.flagged", true);
+    app.get(format!("{base}/messages"))
+        .acting_as(&ALICE)
+        .await
+        .assert_json_path("0.flagged", false);
+
+    assert_eq!(
+        message.flags().await?[0].reason.as_deref(),
+        Some("Phishing")
+    );
+
+    app.post(&url)
+        .acting_as(&ALICE)
+        .json(json!({}))
+        .await
+        .assert_status(422);
+    app.post(&url)
+        .acting_as(&BOB)
+        .json(json!({ "reason": "x".repeat(501) }))
+        .await
+        .assert_status(422);
+    app.post(&url)
+        .acting_as(&MALLORY)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+
+    app.delete(&url).acting_as(&BOB).await.assert_no_content();
+    assert!(!message.is_flagged().await?);
+
+    // A reason is optional, so the body can be left out.
+    app.post(&url).acting_as(&BOB).await.assert_no_content();
+    assert!(message.is_flagged_by(&BOB.participant_ref()).await?);
 
     Ok(())
 }

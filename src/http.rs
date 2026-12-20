@@ -19,7 +19,7 @@
 
 use laravel::auth::{Authenticatable, Authenticated};
 use laravel::config::Section;
-use laravel::http::{Created, NoContent};
+use laravel::http::{Created, Next, NoContent, Request, Response};
 use laravel::model::update;
 use laravel::prelude::*;
 use std::collections::HashMap;
@@ -34,6 +34,15 @@ use crate::{
 
 /// Registers the chat routes for the user type `U`.
 pub fn routes<U>(route: &mut Router)
+where
+    U: Authenticatable + Messageable,
+{
+    route.middleware(check_socket_id).group(|route| {
+        register::<U>(route);
+    });
+}
+
+fn register<U>(route: &mut Router)
 where
     U: Authenticatable + Messageable,
 {
@@ -71,6 +80,39 @@ where
         "/conversations/{conversation}/messages/{message}/reactions/{reaction}",
         unreact::<U>,
     );
+
+    route.delete(
+        "/conversations/{conversation}/messages/{message}",
+        delete_message::<U>,
+    );
+    route.post(
+        "/conversations/{conversation}/messages/{message}/restore",
+        restore_message::<U>,
+    );
+    route.post(
+        "/conversations/{conversation}/messages/{message}/flag",
+        flag::<U>,
+    );
+    route.delete(
+        "/conversations/{conversation}/messages/{message}/flag",
+        unflag::<U>,
+    );
+}
+
+/// Refuses a malformed `X-Socket-ID` header with a 400 before the request
+/// changes anything. Broadcasts leave out the tab that header names.
+#[laravel::http::middleware]
+async fn check_socket_id(request: Request, next: Next) -> laravel::Result<Response> {
+    if let Some(socket) = request.header("x-socket-id")
+        && !crate::broadcasting::valid_socket_id(socket)
+    {
+        return Err(laravel::abort_with(
+            400,
+            "X-Socket-ID must have the form `digits.digits`.",
+        ));
+    }
+
+    Ok(next.run(request).await)
 }
 
 // ---------------------------------------------------------------- inputs
@@ -147,6 +189,14 @@ pub struct StoreReaction {
     pub reaction: String,
 }
 
+#[laravel::input]
+#[validate(anyone)]
+pub struct FlagMessage {
+    #[serde(default)]
+    #[validate(max_length(500))]
+    pub reason: Option<String>,
+}
+
 // ---------------------------------------------------------------- outputs
 
 /// A participant with what the app's [`ParticipantDetails`](crate::ParticipantDetails)
@@ -181,6 +231,8 @@ pub struct MessageView {
     pub message: Message,
     pub sender_details: Option<serde_json::Value>,
     pub reactions: Vec<ReactionSummary>,
+    /// Whether the logged-in user has flagged this message.
+    pub flagged: bool,
 }
 
 #[derive(Serialize)]
@@ -250,17 +302,20 @@ async fn message_views(
 ) -> laravel::Result<Vec<MessageView>> {
     let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
     let mut reactions = Message::reaction_summaries(&ids, me).await?;
+    let flagged = Message::flagged_by(&ids, me).await?;
     let details = participant_details(messages.iter().map(Message::sender)).await?;
 
     Ok(messages
         .into_iter()
         .map(|message| {
             let reactions = reactions.remove(&message.id).unwrap_or_default();
+            let flagged = flagged.contains(&message.id);
             let sender_details = details.get(&message.sender()).cloned();
             MessageView {
                 message,
                 sender_details,
                 reactions,
+                flagged,
             }
         })
         .collect())
@@ -443,7 +498,9 @@ pub async fn set_role<U: Authenticatable + Messageable>(
 }
 
 /// `GET /conversations/{conversation}/messages?before=&limit=`: newest first,
-/// each with its reactions. Pass the last id as `before` for the next page.
+/// each with its reactions and whether the user flagged it. Messages the user
+/// deleted for themselves are left out. Pass the last id as `before` for the
+/// next page.
 pub async fn messages<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
@@ -554,6 +611,76 @@ pub async fn unreact<U: Authenticatable + Messageable>(
     let message = message_in(&conversation, message_id).await?;
 
     message.unreact(&me, &reaction).await?;
+
+    Ok(NoContent)
+}
+
+/// `DELETE /conversations/{conversation}/messages/{message}`: deletes the
+/// message for the logged-in user only. Everyone else still sees it.
+pub async fn delete_message<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id)
+        .await?
+        .delete_for(&me)
+        .await?;
+
+    Ok(NoContent)
+}
+
+/// `POST /conversations/{conversation}/messages/{message}/restore`: undoes a
+/// delete for the logged-in user.
+pub async fn restore_message<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id)
+        .await?
+        .restore_for(&me)
+        .await?;
+
+    Ok(NoContent)
+}
+
+/// `POST /conversations/{conversation}/messages/{message}/flag`, with an
+/// optional `reason`: reports the message. Flagging twice keeps the first
+/// report; flagging your own message is a `422`.
+pub async fn flag<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+    Valid(input): Valid<FlagMessage>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id)
+        .await?
+        .flag(&me, input.reason.as_deref())
+        .await?;
+
+    Ok(NoContent)
+}
+
+/// `DELETE /conversations/{conversation}/messages/{message}/flag`: withdraws
+/// the logged-in user's report.
+pub async fn unflag<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id)
+        .await?
+        .unflag(&me)
+        .await?;
 
     Ok(NoContent)
 }

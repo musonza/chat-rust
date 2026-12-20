@@ -1,0 +1,319 @@
+mod common;
+
+use common::{HeaderGuard, User, user};
+use laravel::auth::Authenticate;
+use laravel::broadcast::{self, Channels};
+use laravel::testing::prelude::*;
+use musonza_chat::events::{
+    MessageDeletedForParticipant, MessageReactionAdded, MessageReactionRemoved,
+    MessageRestoredForParticipant, MessageSent, MessagesRead, ParticipantsJoined, ParticipantsLeft,
+};
+use musonza_chat::{Message, Messageable, NewConversation};
+use serde_json::json;
+
+fn create() -> Application {
+    configure().create()
+}
+
+/// The chat routes and the channel authorization endpoint, behind the
+/// test guard, with Reverb credentials so subscriptions can be signed.
+fn configure() -> laravel::foundation::ApplicationBuilder {
+    common::configure()
+        .with_env("BROADCAST_CONNECTION", "reverb")
+        .with_env("REVERB_APP_ID", "chat-test")
+        .with_env("REVERB_APP_KEY", "chat-key")
+        .with_env("REVERB_APP_SECRET", "chat-secret")
+        .with_services(|app| {
+            app.instance(HeaderGuard);
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route
+                    .middleware(Authenticate::via::<HeaderGuard>())
+                    .group(|route| {
+                        route.prefix("/chat").group(|route| {
+                            musonza_chat::http::routes::<User>(route);
+                        });
+
+                        let mut channels = Channels::default();
+                        musonza_chat::broadcasting::channels::<User>(&mut channels);
+                        route.post("/broadcasting/auth", channels);
+                    });
+            });
+        })
+}
+
+fn without_broadcasting() -> Application {
+    configure().with_env("CHAT_BROADCAST", "false").create()
+}
+
+const ALICE: User = User { id: 1 };
+const BOB: User = User { id: 2 };
+const MALLORY: User = User { id: 66 };
+
+#[laravel::test(app = create)]
+async fn a_new_message_goes_to_the_conversation_channel(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+
+    let sent = conversation.send(&user(1), "Hello").await?;
+
+    let channel = format!("private-chat.conversations.{}", conversation.id);
+    broadcasts.assert_broadcasted_times::<MessageSent>(1);
+    broadcasts.assert_broadcasted_where::<MessageSent>(|b| {
+        b.name == "MessageSent"
+            && b.channels == [channel.clone()]
+            && b.payload["message"]["id"] == sent.id
+            && b.payload["message"]["body"] == "Hello"
+            && b.payload["message"]["type"] == "text"
+            && b.payload["sender"] == json!({ "kind": "user", "id": 1 })
+            && b.socket.is_none()
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn reactions_are_broadcast(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut conversation = NewConversation::direct(&user(1), &user(2)).start().await?;
+    let message = conversation.send(&user(1), "Lunch?").await?;
+
+    message.react(&user(2), "👍").await?;
+    message.react(&user(2), "👍").await?;
+    message.unreact(&user(2), "👍").await?;
+
+    let channel = format!("private-chat.conversations.{}", conversation.id);
+    broadcasts.assert_broadcasted_times::<MessageReactionAdded>(1);
+    broadcasts.assert_broadcasted_where::<MessageReactionAdded>(|b| {
+        b.channels == [channel.clone()]
+            && b.payload["reaction"] == "👍"
+            && b.payload["message_id"] == message.id
+            && b.payload["by"]["id"] == 2
+    });
+    broadcasts.assert_broadcasted_times::<MessageReactionRemoved>(1);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn deleting_for_yourself_reaches_only_your_own_channel(
+    _app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut conversation = NewConversation::direct(&user(1), &user(2)).start().await?;
+    let message = conversation.send(&user(1), "Oops").await?;
+
+    message.delete_for(&user(2)).await?;
+    message.delete_for(&user(2)).await?;
+    message.restore_for(&user(2)).await?;
+    message.restore_for(&user(2)).await?;
+
+    let own = vec!["private-chat.participants.user.2".to_string()];
+    broadcasts.assert_broadcasted_times::<MessageDeletedForParticipant>(1);
+    broadcasts.assert_broadcasted_where::<MessageDeletedForParticipant>(|b| {
+        b.channels == own && b.payload["message_id"] == message.id
+    });
+    broadcasts.assert_broadcasted_times::<MessageRestoredForParticipant>(1);
+    broadcasts.assert_broadcasted_where::<MessageRestoredForParticipant>(|b| {
+        b.channels == own && b.payload["message_id"] == message.id
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn reading_sends_one_receipt_per_new_position(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(1), "One").await?;
+    let last = conversation.send(&user(1), "Two").await?;
+
+    conversation.mark_read(&user(2)).await?;
+    conversation.mark_read(&user(2)).await?;
+    conversation.mark_read(&user(1)).await?;
+
+    broadcasts.assert_broadcasted_times::<MessagesRead>(1);
+    broadcasts.assert_broadcasted_where::<MessagesRead>(|b| {
+        b.channels == [format!("private-chat.conversations.{}", conversation.id)]
+            && b.payload
+                == json!({
+                    "conversation_id": conversation.id,
+                    "by": { "kind": "user", "id": 2 },
+                    "last_read_message_id": last.id,
+                })
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn joining_and_leaving_reach_each_members_own_channel(
+    _app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    let channel = format!("private-chat.conversations.{}", conversation.id);
+
+    broadcasts.assert_broadcasted_where::<ParticipantsJoined>(|b| {
+        b.channels
+            == [
+                channel.clone(),
+                "private-chat.participants.user.1".into(),
+                "private-chat.participants.user.2".into(),
+            ]
+    });
+
+    conversation.add_participants(&[user(3)]).await?;
+    conversation.remove_participants(&[user(2)]).await?;
+
+    broadcasts.assert_broadcasted_where::<ParticipantsJoined>(|b| {
+        b.channels == [channel.clone(), "private-chat.participants.user.3".into()]
+    });
+    broadcasts.assert_broadcasted_where::<ParticipantsLeft>(|b| {
+        b.channels == [channel.clone(), "private-chat.participants.user.2".into()]
+            && b.payload["participants"] == json!([{ "kind": "user", "id": 2 }])
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_kind_that_cant_name_a_channel_is_left_out(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let odd = musonza_chat::ParticipantRef::new("App\\User", 9);
+    let conversation = NewConversation::group([user(1), odd]).start().await?;
+
+    broadcasts.assert_broadcasted_where::<ParticipantsJoined>(|b| {
+        b.channels
+            == [
+                format!("private-chat.conversations.{}", conversation.id),
+                "private-chat.participants.user.1".into(),
+            ]
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = without_broadcasting)]
+async fn chat_broadcast_false_turns_it_off(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(1), "Quiet").await?;
+    conversation.mark_read(&user(2)).await?;
+
+    broadcasts.assert_nothing_broadcasted();
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn the_senders_own_tab_is_left_out(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
+        .start()
+        .await?;
+
+    app.post(format!(
+        "/api/chat/conversations/{}/messages",
+        conversation.id
+    ))
+    .acting_as(&ALICE)
+    .header("x-socket-id", "123.456")
+    .json(json!({ "body": "Hi Bob" }))
+    .await
+    .assert_created();
+
+    broadcasts.assert_broadcasted_where::<MessageSent>(|b| b.socket.as_deref() == Some("123.456"));
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_malformed_socket_id_is_refused_before_anything_changes(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
+        .start()
+        .await?;
+
+    app.post(format!(
+        "/api/chat/conversations/{}/messages",
+        conversation.id
+    ))
+    .acting_as(&ALICE)
+    .header("x-socket-id", "not-a-socket")
+    .json(json!({ "body": "Hi Bob" }))
+    .await
+    .assert_status(400);
+
+    assert_eq!(Message::query().count().await?, 0);
+
+    Ok(())
+}
+
+async fn subscribe(app: &Application, who: &User, channel: &str) -> u16 {
+    app.post("/api/broadcasting/auth")
+        .acting_as(who)
+        .json(json!({ "socket_id": "123.456", "channel_name": channel }))
+        .await
+        .status()
+        .as_u16()
+}
+
+#[laravel::test(app = create)]
+async fn only_members_may_listen_to_a_conversation(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
+        .start()
+        .await?;
+    let channel = format!("private-chat.conversations.{}", conversation.id);
+
+    assert_eq!(subscribe(&app, &ALICE, &channel).await, 200);
+    assert_eq!(subscribe(&app, &MALLORY, &channel).await, 403);
+    assert_eq!(
+        subscribe(&app, &ALICE, "private-chat.conversations.999").await,
+        403
+    );
+
+    conversation
+        .remove_participants(&[BOB.participant_ref()])
+        .await?;
+    assert_eq!(
+        subscribe(&app, &BOB, &channel).await,
+        403,
+        "a former member can't listen again"
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn only_the_participant_may_listen_to_their_own_channel(app: Application) {
+    let _broadcasts = broadcast::fake();
+    let granted = app
+        .post("/api/broadcasting/auth")
+        .acting_as(&ALICE)
+        .json(json!({ "socket_id": "123.456", "channel_name": "private-chat.participants.user.1" }))
+        .await;
+    granted.assert_ok();
+    assert!(
+        granted.json()["auth"]
+            .as_str()
+            .is_some_and(|auth| auth.starts_with("chat-key:"))
+    );
+
+    assert_eq!(
+        subscribe(&app, &ALICE, "private-chat.participants.user.1").await,
+        200
+    );
+    assert_eq!(
+        subscribe(&app, &MALLORY, "private-chat.participants.user.1").await,
+        403
+    );
+    assert_eq!(
+        subscribe(&app, &ALICE, "private-chat.participants.team.1").await,
+        403
+    );
+}

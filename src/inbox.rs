@@ -105,6 +105,10 @@ async fn unread_by_conversation(who: &impl Messageable) -> laravel::Result<HashM
            AND m.id > COALESCE(p.last_read_message_id, 0)
            AND m.id > COALESCE(p.cleared_through_message_id, 0)
            AND NOT (m.sender_type = {kind} AND m.sender_id = {id})
+           AND m.id NOT IN (
+             SELECT d.message_id FROM chat_message_deletions d
+             WHERE d.messageable_type = {kind} AND d.messageable_id = {id}
+           )
          GROUP BY m.conversation_id"
     )
     .select_as::<UnreadRow>()

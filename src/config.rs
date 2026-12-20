@@ -14,6 +14,11 @@ pub struct ChatConfig {
     /// Messages stored before this was turned on stay readable.
     #[env("CHAT_ENCRYPT_MESSAGES", default = false)]
     pub encrypt_messages: bool,
+    /// Whether chat events go out over the app's broadcast connection.
+    /// The connection itself is `BROADCAST_CONNECTION`, which defaults to
+    /// `discard`, so nothing is sent until the app sets up Reverb.
+    #[env("CHAT_BROADCAST", default = true)]
+    pub broadcast: bool,
 }
 
 impl ChatConfig {

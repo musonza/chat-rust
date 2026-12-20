@@ -1,0 +1,30 @@
+# Notes for coding agents
+
+`musonza-chat` is a Laravel for Rust package: conversations, participants, messages, reactions, per-user delete and flagging, live broadcasting, encryption at rest, a participant details hook, JSON routes and bots. It is a redesign of the PHP package musonza/chat, not a line-by-line port; the README's "What changed" table records the deliberate differences.
+
+## Build and test
+
+- Needs Rust 1.99 or newer (`laravel-rust` 0.4 requires it).
+- Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres. Tests use SQLite by default with `refresh_database`, each in its own transaction, and the `sync` queue, so queued work (such as bot replies) runs inline.
+- CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite and Postgres. Run fmt and clippy before pushing.
+- `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature, which only the dev-dependency turns on.
+- `laravel-rust` is a beta. Check its source in `~/.cargo/registry` rather than guessing at an API.
+
+## Layout
+
+- `src/models/`: `Conversation`, `Participant`, `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`.
+- `src/http.rs`: routes that act as the logged-in user; non-members get 404.
+- `src/details.rs`: the `ParticipantDetails` hook for names and avatars.
+- `src/bots.rs`: the `Bot` trait, the `Bots` registry and the `ReplyAsBot` job.
+- `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.
+- `src/broadcasting.rs`: channel names, subscription authorization, and `dispatch`, which leaves out the requesting browser tab.
+- `database/migrations/`: one file per table, dated `2026_12_20_00000N`.
+- `tests/`: one file per feature, sharing `tests/common/mod.rs`.
+
+## Conventions
+
+- Participants are `ParticipantRef { kind, id }` values; any app model implements `Messageable`.
+- Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
+- Return `ChatError` variants (each has an HTTP status) for expected failures.
+- Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.
+- Keep the README in step with public API changes, including the "What changed" table.

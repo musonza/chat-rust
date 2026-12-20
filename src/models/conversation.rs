@@ -2,7 +2,8 @@ use laravel::db;
 use laravel::model::{create, model, update};
 use laravel::time::Timestamp;
 
-use crate::events::{MessageSent, ParticipantsJoined, ParticipantsLeft};
+use crate::broadcasting::dispatch;
+use crate::events::{MessageSent, MessagesRead, ParticipantsJoined, ParticipantsLeft};
 use crate::models::{Message, Participant};
 use crate::{ChatError, MemberRemoval, Messageable, OutgoingMessage, ParticipantRef, Role};
 
@@ -120,11 +121,10 @@ impl Conversation {
         let added = db::transaction(async |_| self.insert_participants(people).await).await?;
 
         if !added.is_empty() {
-            ParticipantsJoined {
+            dispatch(ParticipantsJoined {
                 conversation_id: self.id,
                 participants: added,
-            }
-            .dispatch()
+            })
             .await?;
         }
 
@@ -180,11 +180,10 @@ impl Conversation {
         }
 
         if !removed.is_empty() {
-            ParticipantsLeft {
+            dispatch(ParticipantsLeft {
                 conversation_id: self.id,
                 participants: removed,
-            }
-            .dispatch()
+            })
             .await?;
         }
 
@@ -296,12 +295,12 @@ impl Conversation {
         })
         .await?;
 
-        MessageSent {
+        dispatch(MessageSent {
             conversation_id: self.id,
             message_id: sent.id,
             sender,
-        }
-        .dispatch()
+            message: sent.clone(),
+        })
         .await?;
 
         Ok(sent)
@@ -322,7 +321,7 @@ impl Conversation {
             & Message::id.is_not_in(Message::deleted_ids_for(&participant.who()));
 
         if let Some(before) = page.before {
-            condition = condition & Message::id.lt(before);
+            condition &= Message::id.lt(before);
         }
 
         Message::query()
@@ -357,13 +356,25 @@ impl Conversation {
         Ok(count as u64)
     }
 
-    /// Marks everything in the conversation as read for `who`.
+    /// Marks everything in the conversation as read for `who`, and sends a
+    /// [`MessagesRead`] receipt when their read position moved.
     pub async fn mark_read(&self, who: &impl Messageable) -> laravel::Result<()> {
         let mut participant = self.require_participation(who).await?;
 
-        if let Some(last) = self.last_message_id {
+        if let Some(last) = self.last_message_id
+            && participant
+                .last_read_message_id
+                .is_none_or(|read| read < last)
+        {
             update!(participant {
                 last_read_message_id: last
+            })
+            .await?;
+
+            dispatch(MessagesRead {
+                conversation_id: self.id,
+                by: participant.who(),
+                last_read_message_id: last,
             })
             .await?;
         }

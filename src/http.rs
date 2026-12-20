@@ -19,7 +19,7 @@
 
 use laravel::auth::{Authenticatable, Authenticated};
 use laravel::config::Section;
-use laravel::http::{Created, NoContent};
+use laravel::http::{Created, Next, NoContent, Request, Response};
 use laravel::model::update;
 use laravel::prelude::*;
 use serde::Serialize;
@@ -32,6 +32,15 @@ use crate::{
 
 /// Registers the chat routes for the user type `U`.
 pub fn routes<U>(route: &mut Router)
+where
+    U: Authenticatable + Messageable,
+{
+    route.middleware(check_socket_id).group(|route| {
+        register::<U>(route);
+    });
+}
+
+fn register<U>(route: &mut Router)
 where
     U: Authenticatable + Messageable,
 {
@@ -86,6 +95,22 @@ where
         "/conversations/{conversation}/messages/{message}/flag",
         unflag::<U>,
     );
+}
+
+/// Refuses a malformed `X-Socket-ID` header with a 400 before the request
+/// changes anything. Broadcasts leave out the tab that header names.
+#[laravel::http::middleware]
+async fn check_socket_id(request: Request, next: Next) -> laravel::Result<Response> {
+    if let Some(socket) = request.header("x-socket-id")
+        && !crate::broadcasting::valid_socket_id(socket)
+    {
+        return Err(laravel::abort_with(
+            400,
+            "X-Socket-ID must have the form `digits.digits`.",
+        ));
+    }
+
+    Ok(next.run(request).await)
 }
 
 // ---------------------------------------------------------------- inputs

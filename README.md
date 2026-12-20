@@ -128,7 +128,40 @@ Every route needs a logged-in user, and conversation routes need that user to be
 
 Errors are a `ChatError` enum with HTTP statuses attached (403 for non-members, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`.
 
-Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageFlagged`, `MessageUnflagged`.
+Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessageFlagged`, `MessageUnflagged`.
+
+## Live updates
+
+Every event except `ConversationStarted`, `MessageFlagged` and `MessageUnflagged` also broadcasts over the app's broadcast connection ([Reverb](https://reverb.laravel.com)), on private channels:
+
+| Channel | Who may subscribe | Events |
+| --- | --- | --- |
+| `chat.conversations.{id}` | Members of the conversation | `MessageSent` (with the whole message), `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `ParticipantsJoined`, `ParticipantsLeft` |
+| `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message |
+
+Register the authorization handlers with the app's channels, using the same user type as the routes:
+
+```rust
+.with_routing(|routing, _| {
+    routing.channels(|channel| {
+        musonza_chat::broadcasting::channels::<User>(channel);
+    });
+})
+```
+
+Then set `BROADCAST_CONNECTION=reverb` and the `REVERB_*` variables as in the [broadcasting guide](https://github.com/laravel/rust-framework/blob/0.x/docs/broadcasting.md). Until then broadcasts go to `discard`, the framework's default. Set `CHAT_BROADCAST=false` to keep chat events off a connection the app uses for its own broadcasts.
+
+In the browser, with Echo configured with `namespace: false`:
+
+```js
+useEcho(`chat.conversations.${id}`, ['MessageSent', 'MessagesRead', 'MessageReactionAdded', 'MessageReactionRemoved'], (event) => {
+    // event.message, event.by, event.last_read_message_id, ...
+});
+```
+
+Requests to the HTTP routes that carry an `X-Socket-ID` header leave that browser tab out of the broadcast, since it already has the change from the response. A malformed header is refused with a 400 before anything changes.
+
+A `MessagesRead` receipt goes out when someone's read position moves (`POST /read`); sending a message moves the sender's read position without a separate receipt. Members who are removed stay subscribed until their page leaves the channel, so clients should leave `chat.conversations.{id}` when a `ParticipantsLeft` names their own user. A participant whose `kind` has characters a channel name can't hold (anything other than ASCII letters, digits, `_` and `-`) gets no personal channel.
 
 ## What changed from the PHP package
 
@@ -151,7 +184,7 @@ Events, dispatched after each change commits: `ConversationStarted`, `Participan
 
 ## Not ported yet
 
-Encrypted bodies, broadcasting over Reverb, and a participant details hook. Each fits the new schema as an addition.
+Encrypted bodies and a participant details hook. Each fits the new schema as an addition.
 
 ## Tests
 
@@ -159,6 +192,12 @@ Encrypted bodies, broadcasting over Reverb, and a participant details hook. Each
 cargo test
 ```
 
-Tests run against SQLite with `refresh_database`, each in its own transaction.
+Tests run against SQLite with `refresh_database`, each in its own transaction. To run them on Postgres instead, point `TEST_DATABASE_URL` at a database the tests may create copies of:
+
+```shell
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1/chat_test cargo test
+```
+
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on both SQLite and Postgres, and checks that the crate builds on Rust 1.99.
 
 Note for 0.4: the `database` feature of `laravel-rust` does not compile on its own without a driver feature, so build this crate through `cargo test` or an application that picks a driver.

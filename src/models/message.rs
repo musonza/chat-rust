@@ -5,9 +5,10 @@ use laravel::model::{create, model};
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use crate::broadcasting::dispatch;
 use crate::events::{
     MessageDeletedForParticipant, MessageFlagged, MessageReactionAdded, MessageReactionRemoved,
-    MessageUnflagged,
+    MessageRestoredForParticipant, MessageUnflagged,
 };
 use crate::models::{MessageDeletion, MessageFlag, Participant, Reaction};
 use crate::{ChatError, Messageable, ParticipantRef};
@@ -117,13 +118,12 @@ impl Message {
             Err(error) => return Err(error),
         }
 
-        MessageReactionAdded {
+        dispatch(MessageReactionAdded {
             conversation_id: self.conversation_id,
             message_id: self.id,
             reaction: reaction.to_owned(),
             by: who,
-        }
-        .dispatch()
+        })
         .await?;
 
         Ok(true)
@@ -142,13 +142,12 @@ impl Message {
             return Ok(false);
         }
 
-        MessageReactionRemoved {
+        dispatch(MessageReactionRemoved {
             conversation_id: self.conversation_id,
             message_id: self.id,
             reaction: reaction.to_owned(),
             by: who,
-        }
-        .dispatch()
+        })
         .await?;
 
         Ok(true)
@@ -177,7 +176,7 @@ impl Message {
         let mut condition = Reaction::message_id.eq(self.id) & Reaction::by(who);
 
         if let Some(reaction) = reaction {
-            condition = condition & Reaction::reaction.eq(reaction);
+            condition &= Reaction::reaction.eq(reaction);
         }
 
         Reaction::query().filter(condition).exists().await
@@ -281,12 +280,11 @@ impl Message {
             Err(error) => return Err(error),
         }
 
-        MessageDeletedForParticipant {
+        dispatch(MessageDeletedForParticipant {
             conversation_id: self.conversation_id,
             message_id: self.id,
             participant: who,
-        }
-        .dispatch()
+        })
         .await?;
 
         Ok(true)
@@ -300,7 +298,18 @@ impl Message {
             .delete()
             .await?;
 
-        Ok(deleted > 0)
+        if deleted == 0 {
+            return Ok(false);
+        }
+
+        dispatch(MessageRestoredForParticipant {
+            conversation_id: self.conversation_id,
+            message_id: self.id,
+            participant: who.participant_ref(),
+        })
+        .await?;
+
+        Ok(true)
     }
 
     pub async fn is_deleted_for(&self, who: &impl Messageable) -> laravel::Result<bool> {

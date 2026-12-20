@@ -9,6 +9,12 @@ pub struct ChatConfig {
     /// members can only leave), `admins`, or `any_member`.
     #[env("CHAT_MEMBER_REMOVAL", default = "leave_only")]
     pub member_removal: String,
+
+    /// Whether chat events go out over the app's broadcast connection.
+    /// The connection itself is `BROADCAST_CONNECTION`, which defaults to
+    /// `discard`, so nothing is sent until the app sets up Reverb.
+    #[env("CHAT_BROADCAST", default = true)]
+    pub broadcast: bool,
 }
 
 impl ChatConfig {

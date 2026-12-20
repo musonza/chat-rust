@@ -143,6 +143,12 @@ Per-message delete and flagging for one user, encrypted bodies, broadcasting ove
 cargo test
 ```
 
-Tests run against SQLite with `refresh_database`, each in its own transaction.
+Tests run against SQLite with `refresh_database`, each in its own transaction. To run them on Postgres instead, point `TEST_DATABASE_URL` at a database the tests may create copies of:
+
+```shell
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1/chat_test cargo test
+```
+
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on both SQLite and Postgres, and checks that the crate builds on Rust 1.99.
 
 Note for 0.4: the `database` feature of `laravel-rust` does not compile on its own without a driver feature, so build this crate through `cargo test` or an application that picks a driver.

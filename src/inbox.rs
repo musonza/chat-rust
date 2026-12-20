@@ -14,7 +14,10 @@ pub struct InboxOptions {
 
 impl Default for InboxOptions {
     fn default() -> Self {
-        Self { archived: false, limit: 25 }
+        Self {
+            archived: false,
+            limit: 25,
+        }
     }
 }
 
@@ -34,7 +37,10 @@ struct UnreadRow {
 
 /// `who`'s conversations, most recent activity first, each with its unread
 /// count. Three queries in all, however many conversations there are.
-pub async fn inbox(who: &impl Messageable, options: InboxOptions) -> laravel::Result<Vec<InboxEntry>> {
+pub async fn inbox(
+    who: &impl Messageable,
+    options: InboxOptions,
+) -> laravel::Result<Vec<InboxEntry>> {
     let archived = if options.archived {
         Participant::archived_at.is_not_null()
     } else {
@@ -61,8 +67,10 @@ pub async fn inbox(who: &impl Messageable, options: InboxOptions) -> laravel::Re
         .await?;
 
     let unread = unread_by_conversation(who).await?;
-    let mut memberships: HashMap<i64, Participant> =
-        memberships.into_iter().map(|p| (p.conversation_id, p)).collect();
+    let mut memberships: HashMap<i64, Participant> = memberships
+        .into_iter()
+        .map(|p| (p.conversation_id, p))
+        .collect();
 
     Ok(conversations
         .into_iter()
@@ -70,7 +78,11 @@ pub async fn inbox(who: &impl Messageable, options: InboxOptions) -> laravel::Re
             let participant = memberships.remove(&conversation.id)?;
             let unread_count = unread.get(&conversation.id).copied().unwrap_or(0);
 
-            Some(InboxEntry { conversation, participant, unread_count })
+            Some(InboxEntry {
+                conversation,
+                participant,
+                unread_count,
+            })
         })
         .collect())
 }
@@ -98,5 +110,8 @@ async fn unread_by_conversation(who: &impl Messageable) -> laravel::Result<HashM
     .select_as::<UnreadRow>()
     .await?;
 
-    Ok(rows.into_iter().map(|row| (row.conversation_id, row.unread)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.conversation_id, row.unread))
+        .collect())
 }

@@ -28,7 +28,10 @@ impl NewConversation {
         M: Messageable,
     {
         Self {
-            participants: participants.into_iter().map(|p| p.participant_ref()).collect(),
+            participants: participants
+                .into_iter()
+                .map(|p| p.participant_ref())
+                .collect(),
             direct: false,
             private: true,
             name: None,
@@ -95,8 +98,13 @@ impl NewConversation {
 
             let key = Conversation::direct_key_for(&people[0], &people[1]);
 
-            if let Some(existing) = Conversation::first_where(Conversation::direct_key.eq(&key)).await? {
-                return Err(ChatError::DirectConversationExists { conversation_id: existing.id }.into());
+            if let Some(existing) =
+                Conversation::first_where(Conversation::direct_key.eq(&key)).await?
+            {
+                return Err(ChatError::DirectConversationExists {
+                    conversation_id: existing.id,
+                }
+                .into());
             }
 
             Some(key)
@@ -124,7 +132,9 @@ impl NewConversation {
             conversation.insert_participants(&ordered).await?;
 
             if let (Some(creator), false) = (&self.creator, self.direct) {
-                conversation.set_role_unchecked(creator, Role::Admin).await?;
+                conversation
+                    .set_role_unchecked(creator, Role::Admin)
+                    .await?;
             }
 
             Ok((conversation, ordered))
@@ -144,10 +154,17 @@ impl NewConversation {
             Err(error) => return Err(error),
         };
 
-        ConversationStarted { conversation_id: conversation.id }.dispatch().await?;
-        ParticipantsJoined { conversation_id: conversation.id, participants: added }
-            .dispatch()
-            .await?;
+        ConversationStarted {
+            conversation_id: conversation.id,
+        }
+        .dispatch()
+        .await?;
+        ParticipantsJoined {
+            conversation_id: conversation.id,
+            participants: added,
+        }
+        .dispatch()
+        .await?;
 
         Ok(conversation)
     }

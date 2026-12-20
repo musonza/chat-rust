@@ -12,8 +12,8 @@
 
 mod config;
 mod errors;
-pub mod http;
 pub mod events;
+pub mod http;
 mod inbox;
 pub mod models;
 mod new_conversation;

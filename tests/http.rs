@@ -641,3 +641,61 @@ async fn a_user_flags_a_message(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test(app = create)]
+async fn conversations_and_messages_carry_their_extras(app: Application) {
+    let created = app
+        .post("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .json(json!({
+            "participant_ids": [2],
+            "name": "Lobby",
+            "public": true,
+            "data": { "topic": "general" },
+        }))
+        .await;
+    created
+        .assert_created()
+        .assert_json(json!({ "private": false, "data": { "topic": "general" } }));
+    let base = format!("/api/chat/conversations/{}", id_of(&created.json()));
+
+    app.patch(&base)
+        .acting_as(&BOB)
+        .json(json!({ "data": { "topic": "random" } }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "name": "Lobby", "data": { "topic": "random" } }));
+
+    app.post(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .json(json!({ "body": "map.png", "type": "image", "data": { "width": 640 } }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "body": "map.png", "type": "image", "data": { "width": 640 } }));
+
+    app.get(format!("{base}/messages"))
+        .acting_as(&ALICE)
+        .await
+        .assert_json_path("0.type", "image")
+        .assert_json_path("0.data.width", 640);
+}
+
+#[laravel::test]
+async fn any_member_can_remove_when_configured() {
+    let app = configure()
+        .with_envs([("CHAT_MEMBER_REMOVAL", "any_member")])
+        .create();
+
+    let created = app
+        .post("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .json(json!({ "participant_ids": [2, 3] }))
+        .await;
+    let base = format!("/api/chat/conversations/{}", id_of(&created.json()));
+
+    app.delete(format!("{base}/participants/3"))
+        .acting_as(&BOB)
+        .await
+        .assert_no_content();
+    app.get(&base).acting_as(&CAROL).await.assert_not_found();
+}

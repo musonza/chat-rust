@@ -64,10 +64,27 @@ impl Bot for Parrot {
     }
 }
 
+fn quiet_ref() -> ParticipantRef {
+    ParticipantRef::new("bot", 3)
+}
+
+/// Has no @handle and keeps the default `should_reply`.
+struct Quiet;
+
+impl Bot for Quiet {
+    fn participant(&self) -> ParticipantRef {
+        quiet_ref()
+    }
+
+    async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+        Ok(Some(format!("quiet: {}", turn.message.body).into()))
+    }
+}
+
 fn app_with(echo: Echo) -> Application {
     common::configure()
         .with_services(move |app| {
-            app.chat_bots().add(echo.clone()).add(Parrot);
+            app.chat_bots().add(echo.clone()).add(Parrot).add(Quiet);
         })
         .create()
 }
@@ -244,6 +261,96 @@ async fn apps_without_bots_are_unaffected(app: Application) -> laravel::Result<(
     dm.send(&user(1), "Anyone?").await?;
 
     assert_eq!(bodies(&dm, &user(1)).await?, ["Anyone?"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_bot_without_a_handle_answers_only_direct_messages(
+    app: Application,
+) -> laravel::Result<()> {
+    assert_eq!(app.resolve::<Bots>().await.len(), 3);
+
+    let mut team = NewConversation::group([user(1), user(2), quiet_ref()])
+        .start()
+        .await?;
+    team.send(&user(1), "@quiet @ anyone?").await?;
+    assert_eq!(bodies(&team, &user(1)).await?, ["@quiet @ anyone?"]);
+
+    let mut dm = Conversation::find_or_start_direct(&user(1), &quiet_ref()).await?;
+    dm.send(&user(1), "Hi").await?;
+    assert_eq!(bodies(&dm, &user(1)).await?, ["Hi", "quiet: Hi"]);
+
+    Ok(())
+}
+
+/// Runs a reply job directly, as a queue worker would after a delay.
+async fn run_reply(
+    conversation_id: i64,
+    message_id: i64,
+    bot: ParticipantRef,
+) -> laravel::Result<()> {
+    ReplyAsBot {
+        conversation_id,
+        message_id,
+        bot,
+    }
+    .dispatch()
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_bot_removed_before_its_job_runs_sends_nothing(_app: Application) -> laravel::Result<()> {
+    let jobs = queue::fake();
+    let mut team = NewConversation::group([user(1), user(2), echo_ref()])
+        .start()
+        .await?;
+    let message = team.send(&user(1), "@echo still here?").await?;
+    jobs.assert_pushed::<ReplyAsBot>();
+    team.remove_participants(&[echo_ref()]).await?;
+    drop(jobs);
+
+    run_reply(team.id, message.id, echo_ref()).await?;
+
+    assert_eq!(bodies(&team, &user(1)).await?, ["@echo still here?"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn an_unregistered_bot_sends_nothing(_app: Application) -> laravel::Result<()> {
+    let stranger = ParticipantRef::new("bot", 99);
+    let jobs = queue::fake();
+    let mut team = NewConversation::group([user(1), stranger.clone()])
+        .start()
+        .await?;
+    let message = team.send(&user(1), "Hello?").await?;
+    drop(jobs);
+
+    run_reply(team.id, message.id, stranger).await?;
+
+    assert_eq!(bodies(&team, &user(1)).await?, ["Hello?"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_missing_conversation_or_message_is_skipped(_app: Application) -> laravel::Result<()> {
+    let jobs = queue::fake();
+    let mut dm = Conversation::find_or_start_direct(&user(1), &echo_ref()).await?;
+    let message = dm.send(&user(1), "Hi").await?;
+    drop(jobs);
+
+    run_reply(i64::MAX, message.id, echo_ref()).await?;
+    run_reply(dm.id, i64::MAX, echo_ref()).await?;
+    assert_eq!(bodies(&dm, &user(1)).await?, ["Hi"]);
+
+    // The same job with everything in place does reply, so the skips above
+    // aren't just a job that never ran.
+    run_reply(dm.id, message.id, echo_ref()).await?;
+    assert_eq!(bodies(&dm, &user(1)).await?, ["Hi", "echo: Hi"]);
 
     Ok(())
 }

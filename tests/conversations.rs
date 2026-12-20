@@ -173,3 +173,8 @@ async fn public_conversations_are_listed(_app: Application) -> laravel::Result<(
 
     Ok(())
 }
+
+#[test]
+fn participant_refs_print_as_kind_and_id() {
+    assert_eq!(user(42).to_string(), "user:42");
+}

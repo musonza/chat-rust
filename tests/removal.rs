@@ -123,3 +123,44 @@ async fn an_unknown_removal_rule_stops_the_app_from_booting() {
 
     assert!(error.contains("CHAT_MEMBER_REMOVAL"), "{error}");
 }
+
+#[laravel::test(app = common::create)]
+async fn direct_conversations_keep_their_members_and_roles(
+    _app: Application,
+) -> laravel::Result<()> {
+    let dm = NewConversation::direct(&user(1), &user(2)).start().await?;
+
+    let error = error_of(
+        dm.remove_participant_as(&user(1), &user(1), MemberRemoval::AnyMember)
+            .await,
+    );
+    assert_eq!(error, "DirectConversationIsFixed");
+    assert!(dm.has_participant(&user(1)).await?);
+
+    let error = error_of(dm.remove_participants(&[user(2)]).await);
+    assert_eq!(error, "DirectConversationIsFixed");
+
+    let error = error_of(dm.set_role_unchecked(&user(2), Role::Admin).await);
+    assert_eq!(error, "DirectConversationIsFixed");
+
+    Ok(())
+}
+
+#[test]
+fn removal_rules_parse() {
+    assert_eq!(MemberRemoval::parse("").unwrap(), MemberRemoval::LeaveOnly);
+    assert_eq!(
+        MemberRemoval::parse(" leave_only ").unwrap(),
+        MemberRemoval::LeaveOnly
+    );
+    assert_eq!(
+        MemberRemoval::parse("admins").unwrap(),
+        MemberRemoval::Admins
+    );
+    assert_eq!(
+        MemberRemoval::parse("any_member").unwrap(),
+        MemberRemoval::AnyMember
+    );
+    assert!(MemberRemoval::parse("everyone").is_err());
+    assert_eq!(Role::Member.as_str(), "member");
+}

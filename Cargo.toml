@@ -16,3 +16,4 @@ thiserror = "2"
 
 [dev-dependencies]
 laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite", "database-postgres"] }
+tokio = { version = "1", features = ["macros"] }

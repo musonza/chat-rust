@@ -188,6 +188,16 @@ async fn flags_are_checked(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test(app = common::create)]
+async fn the_moderation_queue_is_empty_without_flags(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::direct(&user(1), &user(2)).start().await?;
+    conversation.send(&user(1), "Nothing to see").await?;
+
+    assert!(Message::most_flagged(1, 10).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn the_moderation_queue_lists_the_most_flagged_first(
     _app: Application,
 ) -> laravel::Result<()> {

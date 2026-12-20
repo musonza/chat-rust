@@ -11,6 +11,7 @@
 //! ```
 
 mod errors;
+pub mod http;
 pub mod events;
 mod inbox;
 pub mod models;

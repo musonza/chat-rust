@@ -16,6 +16,7 @@ pub struct Message {
     pub sender_id: i64,
     /// The message type, such as `text` or `image`.
     #[column("type")]
+    #[serde(rename = "type")]
     #[default]
     pub kind: String,
     pub body: String,

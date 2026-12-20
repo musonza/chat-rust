@@ -18,7 +18,7 @@ Application::configure()
     })
 ```
 
-Then `laravel migrate` creates `chat_conversations`, `chat_participants` and `chat_messages`.
+Then `laravel migrate` creates `chat_conversations`, `chat_participants`, `chat_messages` and `chat_reactions`.
 
 Make your user model a participant:
 
@@ -59,11 +59,49 @@ dm.archive(&bob).await?;
 
 // Inbox: most recent activity first, with unread counts, in three queries
 let entries = inbox(&bob, InboxOptions::default()).await?;
+
+// Reactions: one of each per person per message
+message.react(&bob, "👍").await?;
+message.toggle_reaction(&bob, "🎉").await?;
+let summary = message.reaction_summary(&bob).await?;        // [{ reaction, count, reacted }]
+let by_message = Message::reaction_summaries(&ids, &bob).await?; // a whole page in one query
 ```
+
+## HTTP routes
+
+A JSON API that acts as the logged-in user. Mount it with your own prefix and authentication:
+
+```rust
+.with_routing(|routing, _| {
+    routing.api(|route| {
+        route.prefix("/chat").middleware(Authenticate::via::<ApiTokens>()).group(|route| {
+            musonza_chat::http::routes::<User>(route);
+        });
+    });
+})
+```
+
+| Method | Path | Does |
+| --- | --- | --- |
+| GET | `/conversations?archived=&limit=` | Inbox with unread counts |
+| POST | `/conversations` | Start a group (`participant_ids`, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
+| GET | `/conversations/{id}` | Conversation, participants, unread count |
+| PATCH | `/conversations/{id}` | Rename or replace data |
+| POST | `/conversations/{id}/participants` | Add members (`participant_ids`) |
+| DELETE | `/conversations/{id}/participants/{user_id}` | Remove a member, or leave |
+| GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions |
+| POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`) |
+| POST | `/conversations/{id}/read` | Mark read |
+| POST | `/conversations/{id}/clear` | Clear history for me |
+| POST / DELETE | `/conversations/{id}/archive` | Archive / unarchive for me |
+| POST | `/conversations/{id}/messages/{message}/reactions` | React (`reaction`) |
+| DELETE | `/conversations/{id}/messages/{message}/reactions/{reaction}` | Remove my reaction |
+
+Every route needs a logged-in user, and conversation routes need that user to be a member: anyone else gets a 404, so conversation ids can't be probed. Unlike the PHP routes, clients never say who they are in the request body; the sender is always the logged-in user.
 
 Errors are a `ChatError` enum with HTTP statuses attached (403 for non-members, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`.
 
-Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`.
+Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageReactionAdded`, `MessageReactionRemoved`.
 
 ## What changed from the PHP package
 
@@ -78,10 +116,12 @@ Events, dispatched after each change commits: `ConversationStarted`, `Participan
 | Participants | Eloquent morph relation | `ParticipantRef` value plus a `Messageable` trait |
 | New members | Could see the whole backlog as unread | Start with existing messages marked read |
 | Errors | Generic exceptions | Typed `ChatError` with HTTP statuses |
+| Reaction summaries | One query per message | One query for a whole page, with whether the viewer reacted |
+| HTTP routes | Participant passed in the request; no membership checks | Logged-in user only; members only |
 
 ## Not ported yet
 
-Reactions, per-message delete and flagging for one user, encrypted bodies, HTTP routes, broadcasting over Reverb, and a participant details hook. Each fits the new schema as an addition.
+Per-message delete and flagging for one user, encrypted bodies, broadcasting over Reverb, and a participant details hook. Each fits the new schema as an addition.
 
 ## Tests
 

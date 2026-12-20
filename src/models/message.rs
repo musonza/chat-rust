@@ -154,7 +154,7 @@ impl Message {
         let mut condition = Reaction::message_id.eq(self.id) & Reaction::by(who);
 
         if let Some(reaction) = reaction {
-            condition = condition & Reaction::reaction.eq(reaction);
+            condition &= Reaction::reaction.eq(reaction);
         }
 
         Reaction::query().filter(condition).exists().await

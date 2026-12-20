@@ -319,7 +319,7 @@ impl Conversation {
             & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0));
 
         if let Some(before) = page.before {
-            condition = condition & Message::id.lt(before);
+            condition &= Message::id.lt(before);
         }
 
         Message::query()

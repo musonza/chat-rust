@@ -287,7 +287,8 @@ impl Conversation {
     }
 
     /// The messages `who` can see, newest first. Messages from before they
-    /// cleared the conversation are left out.
+    /// cleared the conversation, and messages they deleted for themselves,
+    /// are left out.
     pub async fn messages_for(
         &self,
         who: &impl Messageable,
@@ -296,7 +297,8 @@ impl Conversation {
         let participant = self.require_participation(who).await?;
 
         let mut condition = Message::conversation_id.eq(self.id)
-            & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0));
+            & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0))
+            & Message::id.is_not_in(Message::deleted_ids_for(&participant.who()));
 
         if let Some(before) = page.before {
             condition = condition & Message::id.lt(before);
@@ -310,7 +312,8 @@ impl Conversation {
             .await
     }
 
-    /// How many messages from others `who` has not read yet.
+    /// How many messages from others `who` has not read yet, leaving out
+    /// any they deleted for themselves.
     pub async fn unread_count(&self, who: &impl Messageable) -> laravel::Result<u64> {
         let participant = self.require_participation(who).await?;
         let me = participant.who();
@@ -324,7 +327,8 @@ impl Conversation {
             .filter(
                 Message::conversation_id.eq(self.id)
                     & Message::id.gt(after)
-                    & !(Message::sender_type.eq(me.kind) & Message::sender_id.eq(me.id)),
+                    & !(Message::sender_type.eq(me.kind.as_str()) & Message::sender_id.eq(me.id))
+                    & Message::id.is_not_in(Message::deleted_ids_for(&me)),
             )
             .count()
             .await?;

@@ -65,6 +65,14 @@ where
         "/conversations/{conversation}/messages/{message}/reactions/{reaction}",
         unreact::<U>,
     );
+
+    route.delete("/conversations/{conversation}/messages/{message}", delete_message::<U>);
+    route.post(
+        "/conversations/{conversation}/messages/{message}/restore",
+        restore_message::<U>,
+    );
+    route.post("/conversations/{conversation}/messages/{message}/flag", flag::<U>);
+    route.delete("/conversations/{conversation}/messages/{message}/flag", unflag::<U>);
 }
 
 // ---------------------------------------------------------------- inputs
@@ -141,6 +149,14 @@ pub struct StoreReaction {
     pub reaction: String,
 }
 
+#[laravel::input]
+#[validate(anyone)]
+pub struct FlagMessage {
+    #[serde(default)]
+    #[validate(max_length(500))]
+    pub reason: Option<String>,
+}
+
 // ---------------------------------------------------------------- outputs
 
 #[derive(Serialize)]
@@ -156,6 +172,8 @@ pub struct MessageView {
     #[serde(flatten)]
     pub message: Message,
     pub reactions: Vec<ReactionSummary>,
+    /// Whether the logged-in user has flagged this message.
+    pub flagged: bool,
 }
 
 #[derive(Serialize)]
@@ -323,7 +341,9 @@ pub async fn set_role<U: Authenticatable + Messageable>(
 }
 
 /// `GET /conversations/{conversation}/messages?before=&limit=`: newest first,
-/// each with its reactions. Pass the last id as `before` for the next page.
+/// each with its reactions and whether the user flagged it. Messages the user
+/// deleted for themselves are left out. Pass the last id as `before` for the
+/// next page.
 pub async fn messages<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
@@ -337,13 +357,15 @@ pub async fn messages<U: Authenticatable + Messageable>(
 
     let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
     let mut reactions = Message::reaction_summaries(&ids, &me).await?;
+    let flagged = Message::flagged_by(&ids, &me).await?;
 
     Ok(Json(
         messages
             .into_iter()
             .map(|message| {
                 let reactions = reactions.remove(&message.id).unwrap_or_default();
-                MessageView { message, reactions }
+                let flagged = flagged.contains(&message.id);
+                MessageView { message, reactions, flagged }
             })
             .collect(),
     ))
@@ -368,7 +390,7 @@ pub async fn send<U: Authenticatable + Messageable>(
 
     let message = conversation.send(&me, outgoing).await?;
 
-    Ok(Created(MessageView { message, reactions: Vec::new() }))
+    Ok(Created(MessageView { message, reactions: Vec::new(), flagged: false }))
 }
 
 /// `POST /conversations/{conversation}/read`
@@ -441,6 +463,67 @@ pub async fn unreact<U: Authenticatable + Messageable>(
     let message = message_in(&conversation, message_id).await?;
 
     message.unreact(&me, &reaction).await?;
+
+    Ok(NoContent)
+}
+
+/// `DELETE /conversations/{conversation}/messages/{message}`: deletes the
+/// message for the logged-in user only. Everyone else still sees it.
+pub async fn delete_message<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id).await?.delete_for(&me).await?;
+
+    Ok(NoContent)
+}
+
+/// `POST /conversations/{conversation}/messages/{message}/restore`: undoes a
+/// delete for the logged-in user.
+pub async fn restore_message<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id).await?.restore_for(&me).await?;
+
+    Ok(NoContent)
+}
+
+/// `POST /conversations/{conversation}/messages/{message}/flag`, with an
+/// optional `reason`: reports the message. Flagging twice keeps the first
+/// report; flagging your own message is a `422`.
+pub async fn flag<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+    Valid(input): Valid<FlagMessage>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id)
+        .await?
+        .flag(&me, input.reason.as_deref())
+        .await?;
+
+    Ok(NoContent)
+}
+
+/// `DELETE /conversations/{conversation}/messages/{message}/flag`: withdraws
+/// the logged-in user's report.
+pub async fn unflag<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id).await?.unflag(&me).await?;
 
     Ok(NoContent)
 }

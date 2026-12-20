@@ -1,9 +1,13 @@
 mod conversation;
 mod message;
+mod message_deletion;
+mod message_flag;
 mod participant;
 mod reaction;
 
 pub use conversation::{Conversation, MessagePage};
-pub use message::{Message, ReactionSummary};
+pub use message::{FlaggedMessage, Message, ReactionSummary};
+pub use message_deletion::MessageDeletion;
+pub use message_flag::MessageFlag;
 pub use participant::Participant;
 pub use reaction::Reaction;

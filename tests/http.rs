@@ -337,3 +337,71 @@ async fn admins_can_remove_when_configured() {
 
     app.delete(format!("{base}/participants/3")).acting_as(&BOB).await.assert_no_content();
 }
+
+#[laravel::test(app = create)]
+async fn a_user_deletes_a_message_for_themselves(app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::direct(&ALICE.participant_ref(), &BOB.participant_ref())
+        .start()
+        .await?;
+    let message = conversation.send(&ALICE.participant_ref(), "Hi Bob").await?;
+    let base = format!("/api/chat/conversations/{}", conversation.id);
+    let url = format!("{base}/messages/{}", message.id);
+
+    app.delete(&url).acting_as(&BOB).await.assert_no_content();
+
+    app.get(format!("{base}/messages")).acting_as(&BOB).await.assert_json_count_at("", 0);
+    app.get(format!("{base}/messages")).acting_as(&ALICE).await.assert_json_count_at("", 1);
+    app.get(&base).acting_as(&BOB).await.assert_json_path("unread_count", 0);
+
+    app.post(format!("{url}/restore")).acting_as(&BOB).await.assert_no_content();
+    app.get(format!("{base}/messages")).acting_as(&BOB).await.assert_json_count_at("", 1);
+
+    app.delete(&url).acting_as(&MALLORY).await.assert_not_found();
+    app.delete(format!("{base}/messages/999999")).acting_as(&BOB).await.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_user_flags_a_message(app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::direct(&ALICE.participant_ref(), &BOB.participant_ref())
+        .start()
+        .await?;
+    let message = conversation.send(&ALICE.participant_ref(), "Click this link").await?;
+    let base = format!("/api/chat/conversations/{}", conversation.id);
+    let url = format!("{base}/messages/{}/flag", message.id);
+
+    app.post(&url)
+        .acting_as(&BOB)
+        .json(json!({ "reason": "Phishing" }))
+        .await
+        .assert_no_content();
+
+    app.get(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .await
+        .assert_json_path("0.flagged", true);
+    app.get(format!("{base}/messages"))
+        .acting_as(&ALICE)
+        .await
+        .assert_json_path("0.flagged", false);
+
+    assert_eq!(message.flags().await?[0].reason.as_deref(), Some("Phishing"));
+
+    app.post(&url).acting_as(&ALICE).json(json!({})).await.assert_status(422);
+    app.post(&url)
+        .acting_as(&BOB)
+        .json(json!({ "reason": "x".repeat(501) }))
+        .await
+        .assert_status(422);
+    app.post(&url).acting_as(&MALLORY).json(json!({})).await.assert_not_found();
+
+    app.delete(&url).acting_as(&BOB).await.assert_no_content();
+    assert!(!message.is_flagged().await?);
+
+    // A reason is optional, so the body can be left out.
+    app.post(&url).acting_as(&BOB).await.assert_no_content();
+    assert!(message.is_flagged_by(&BOB.participant_ref()).await?);
+
+    Ok(())
+}

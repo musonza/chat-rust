@@ -39,4 +39,12 @@ pub enum ChatError {
     #[error("A message body can't be empty.")]
     #[status(422)]
     EmptyMessage,
+
+    #[error("You can't flag your own message.")]
+    #[status(422)]
+    CannotFlagOwnMessage,
+
+    #[error("A flag reason can be at most 500 characters.")]
+    #[status(422)]
+    InvalidFlagReason,
 }

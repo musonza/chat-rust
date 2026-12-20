@@ -44,3 +44,29 @@ pub struct MessageReactionRemoved {
     pub reaction: String,
     pub by: ParticipantRef,
 }
+
+/// `participant` deleted a message for themselves. Only they stop seeing it,
+/// so broadcast this to their own devices, not to the conversation.
+#[derive(Debug, Clone, Event)]
+pub struct MessageDeletedForParticipant {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub participant: ParticipantRef,
+}
+
+/// `by` reported a message. Listen to this to alert moderators.
+#[derive(Debug, Clone, Event)]
+pub struct MessageFlagged {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub by: ParticipantRef,
+    pub reason: Option<String>,
+}
+
+/// `by` withdrew their report of a message.
+#[derive(Debug, Clone, Event)]
+pub struct MessageUnflagged {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub by: ParticipantRef,
+}

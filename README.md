@@ -18,7 +18,7 @@ Application::configure()
     })
 ```
 
-Then `laravel migrate` creates `chat_conversations`, `chat_participants`, `chat_messages` and `chat_reactions`.
+Then `laravel migrate` creates `chat_conversations`, `chat_participants`, `chat_messages`, `chat_reactions`, `chat_message_deletions` and `chat_message_flags`.
 
 Make your user model a participant:
 
@@ -65,7 +65,18 @@ message.react(&bob, "👍").await?;
 message.toggle_reaction(&bob, "🎉").await?;
 let summary = message.reaction_summary(&bob).await?;        // [{ reaction, count, reacted }]
 let by_message = Message::reaction_summaries(&ids, &bob).await?; // a whole page in one query
+
+// Delete for me: gone from Bob's messages and unread counts, still there for everyone else
+message.delete_for(&bob).await?;
+message.restore_for(&bob).await?;   // undo
+
+// Flagging: one report per person, optional reason, not on your own messages
+message.flag(&bob, Some("spam")).await?;
+message.unflag(&bob).await?;
+let queue = Message::most_flagged(2, 50).await?; // flagged by 2+ people, most flagged first
 ```
+
+Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
 
 ## Removing members
 
@@ -102,19 +113,22 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | POST | `/conversations/{id}/participants` | Add members (`participant_ids`) |
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
-| GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions |
+| GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions and `flagged` (by me); ones I deleted are left out |
 | POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`) |
 | POST | `/conversations/{id}/read` | Mark read |
 | POST | `/conversations/{id}/clear` | Clear history for me |
 | POST / DELETE | `/conversations/{id}/archive` | Archive / unarchive for me |
 | POST | `/conversations/{id}/messages/{message}/reactions` | React (`reaction`) |
 | DELETE | `/conversations/{id}/messages/{message}/reactions/{reaction}` | Remove my reaction |
+| DELETE | `/conversations/{id}/messages/{message}` | Delete the message for me only |
+| POST | `/conversations/{id}/messages/{message}/restore` | Undo a delete for me |
+| POST / DELETE | `/conversations/{id}/messages/{message}/flag` | Flag (optional `reason`, up to 500 characters) / withdraw my flag |
 
 Every route needs a logged-in user, and conversation routes need that user to be a member: anyone else gets a 404, so conversation ids can't be probed. Unlike the PHP routes, clients never say who they are in the request body; the sender is always the logged-in user.
 
 Errors are a `ChatError` enum with HTTP statuses attached (403 for non-members, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`.
 
-Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageReactionAdded`, `MessageReactionRemoved`.
+Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageFlagged`, `MessageUnflagged`.
 
 ## What changed from the PHP package
 
@@ -132,10 +146,12 @@ Events, dispatched after each change commits: `ConversationStarted`, `Participan
 | Reaction summaries | One query per message | One query for a whole page, with whether the viewer reacted |
 | HTTP routes | Participant passed in the request; no membership checks | Logged-in user only; members only |
 | Removing members | Any member can remove anyone | Leave-only by default; `admins` or `any_member` by config |
+| Delete for one user | A flag on that user's notification row, which only exists for messages sent while they were a member | A row only when someone deletes; undoable; excluded from unread counts too |
+| Flagging | A boolean on each recipient's notification row, no reason, nothing for moderators | One row per report with an optional reason, no flagging your own messages, `MessageFlagged` event, and a most-flagged queue |
 
 ## Not ported yet
 
-Per-message delete and flagging for one user, encrypted bodies, broadcasting over Reverb, and a participant details hook. Each fits the new schema as an addition.
+Encrypted bodies, broadcasting over Reverb, and a participant details hook. Each fits the new schema as an addition.
 
 ## Tests
 

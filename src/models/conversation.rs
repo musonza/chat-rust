@@ -114,6 +114,25 @@ impl Conversation {
             .await
     }
 
+    /// Adds participants on behalf of `actor`, who must be a member. With
+    /// [`MemberRemoval::Admins`], only admins may add people, so a removed
+    /// member can't simply be added back. [`add_participants`](Self::add_participants)
+    /// skips these checks for the app's own trusted code.
+    pub async fn add_participants_as(
+        &self,
+        actor: &impl Messageable,
+        people: &[ParticipantRef],
+        rule: MemberRemoval,
+    ) -> laravel::Result<()> {
+        let actor_participant = self.require_participation(actor).await?;
+
+        if rule == MemberRemoval::Admins && !actor_participant.is_admin() {
+            return Err(ChatError::NotAllowedToAdd.into());
+        }
+
+        self.add_participants(people).await
+    }
+
     /// Adds participants to a group conversation. Anyone already in it is skipped.
     pub async fn add_participants(&self, people: &[ParticipantRef]) -> laravel::Result<()> {
         if self.is_direct() {
@@ -135,12 +154,21 @@ impl Conversation {
 
     /// Inserts the given participants that are not already members, and
     /// returns the ones it inserted. New members start with everything
-    /// sent so far marked as read.
+    /// sent so far marked as read and, unless `CHAT_NEW_MEMBERS_SEE_HISTORY`
+    /// is on, hidden from them.
     pub(crate) async fn insert_participants(
         &self,
         people: &[ParticipantRef],
     ) -> laravel::Result<Vec<ParticipantRef>> {
         let mut added = Vec::new();
+        let see_history = laravel::config()
+            .section::<ChatConfig>()
+            .new_members_see_history;
+        let cleared_through = if see_history {
+            None
+        } else {
+            self.last_message_id
+        };
 
         for who in people {
             if added.contains(who) || self.has_participant(who).await? {
@@ -152,6 +180,7 @@ impl Conversation {
                 messageable_type: who.kind.as_str(),
                 messageable_id: who.id,
                 last_read_message_id: self.last_message_id,
+                cleared_through_message_id: cleared_through,
             })
             .await?;
 
@@ -308,13 +337,14 @@ impl Conversation {
         // Hand back the plain text, as every read path does.
         sent.body = message.body;
 
-        dispatch(MessageSent {
+        let event = MessageSent {
             conversation_id: self.id,
             message_id: sent.id,
             sender,
             message: sent.clone(),
-        })
-        .await?;
+        };
+        event.publish_now().await;
+        dispatch(event).await?;
 
         Ok(sent)
     }

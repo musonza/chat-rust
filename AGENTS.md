@@ -7,7 +7,10 @@
 - Needs Rust 1.99 or newer (`laravel-rust` 0.4 requires it).
 - Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres. Tests use SQLite by default with `refresh_database`, each in its own transaction, and the `sync` queue, so queued work (such as bot replies) runs inline.
 - CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite and Postgres. Run fmt and clippy before pushing.
-- `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature, which only the dev-dependency turns on.
+- `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
+- `cargo publish` needs `--features sqlite` so its verify build has a driver. CI runs `cargo publish --dry-run --features sqlite`.
+- Public enums are `#[non_exhaustive]`; HTTP handlers and their request and view types stay private to `src/http.rs`.
+- Record user-visible changes in CHANGELOG.md under Unreleased.
 - `laravel-rust` is a beta. Check its source in `~/.cargo/registry` rather than guessing at an API.
 
 ## Layout

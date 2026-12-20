@@ -2,13 +2,17 @@
 
 Conversations, participants and messages for [Laravel for Rust](https://laravel.com/rust) apps. A Rust take on [musonza/chat](https://github.com/musonza/chat), not a line-by-line port.
 
-> Status: early. Built against `laravel-rust` 0.4 (beta), whose APIs may still change.
+> Status: early. Built against `laravel-rust` 0.4 (beta), whose APIs may still change. This crate's public API uses `laravel-rust` types, so each new `laravel-rust` minor version means a new minor version of this crate (0.1 → 0.2), and you upgrade the two together.
+
+Needs Rust 1.99 or newer.
 
 ## Install
 
 ```shell
-cargo add musonza-chat
+cargo add musonza-chat --features postgres   # or sqlite, or mysql
 ```
+
+The feature turns on the matching `laravel-rust` database driver. If your app already enables that driver on `laravel-rust` itself, you can leave the feature out.
 
 ```rust
 // src/app.rs
@@ -35,7 +39,8 @@ impl Messageable for User {
 ## Use
 
 ```rust
-use musonza_chat::{Conversation, InboxOptions, MessagePage, NewConversation, OutgoingMessage, inbox};
+use musonza_chat::{Conversation, InboxOptions, Message, MessagePage, NewConversation, OutgoingMessage, inbox};
+use serde_json::json;
 
 // Group and direct conversations
 let mut team = NewConversation::group([&alice, &bob, &carol]).name("Team").start().await?;
@@ -47,7 +52,9 @@ team.send(&bob, OutgoingMessage::text("photo.jpg").kind("image").data(json!({ "u
 
 // Reading
 let page = dm.messages_for(&bob, MessagePage::latest(25)).await?;        // newest first
-let older = dm.messages_for(&bob, MessagePage::before(page[24].id, 25)).await?;
+if let Some(oldest) = page.last() {
+    let older = dm.messages_for(&bob, MessagePage::before(oldest.id, 25)).await?;
+}
 let unread = dm.unread_count(&bob).await?;
 dm.mark_read(&bob).await?;
 
@@ -61,9 +68,11 @@ dm.archive(&bob).await?;
 let entries = inbox(&bob, InboxOptions::default()).await?;
 
 // Reactions: one of each per person per message
+let message = &page[0];
 message.react(&bob, "👍").await?;
 message.toggle_reaction(&bob, "🎉").await?;
 let summary = message.reaction_summary(&bob).await?;        // [{ reaction, count, reacted }]
+let ids: Vec<i64> = page.iter().map(|m| m.id).collect();
 let by_message = Message::reaction_summaries(&ids, &bob).await?; // a whole page in one query
 
 // Delete for me: gone from Bob's messages and unread counts, still there for everyone else
@@ -78,23 +87,31 @@ let queue = Message::most_flagged(2, 50).await?; // flagged by 2+ people, most f
 
 Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
 
-## Removing members
+## Adding and removing members
 
 By default members can only leave a group; nobody can remove someone else. Set `CHAT_MEMBER_REMOVAL` to change that:
 
-| Value | Who can remove another member |
-| --- | --- |
-| `leave_only` (default) | Nobody |
-| `admins` | Admins of the conversation. Whoever starts a group (`NewConversation::created_by`, or the user who calls `POST /conversations`) is its first admin, and admins can promote others |
-| `any_member` | Any member, as in the PHP package |
+| Value | Who can remove another member | Who can add people |
+| --- | --- | --- |
+| `leave_only` (default) | Nobody | Any member |
+| `admins` | Admins of the conversation. Whoever starts a group (`NewConversation::created_by`, or the user who calls `POST /conversations`) is its first admin, and admins can promote others | Admins only, so a removed member can't be added straight back by a friend |
+| `any_member` | Any member, as in the PHP package | Any member |
 
-An unknown value stops the app from booting. In code, `conversation.remove_participant_as(&actor, &target, rule)` applies the rule, while `remove_participants` is unchecked for the app's own trusted code.
+An unknown value stops the app from booting. In code, `conversation.remove_participant_as(&actor, &target, rule)` and `conversation.add_participants_as(&actor, &people, rule)` apply the rule, while `remove_participants` and `add_participants` are unchecked for the app's own trusted code.
+
+People added to a group start at the moment they join: messages sent before then are hidden from them, as if they had cleared the conversation. Someone removed and added back doesn't see what was said while they were out. Set `CHAT_NEW_MEMBERS_SEE_HISTORY=true` to show new members the whole history instead (it is still marked read).
+
+The routes don't check that a participant id belongs to a real user, or that someone wants to be added. If that matters for your app, check it in your own route or middleware before calling these, and rate-limit conversation creation.
 
 ## Encrypting messages
 
 Set `CHAT_ENCRYPT_MESSAGES=true` to encrypt message bodies at rest with the app's `APP_KEY` (default off). New messages are encrypted before they are stored, and an `is_encrypted` column records which ones are, so messages stored before you turned it on stay readable.
 
 Everything the crate returns (`send`, `messages_for`, the HTTP routes) carries plain text in `body`. A message you load with your own query still holds ciphertext; call `message.decrypt()?` (or `Message::decrypt_all(&mut page)?`) once on it.
+
+Only `body` is encrypted. Message `data`, conversation names and data, reactions and flag reasons are stored as sent.
+
+Broadcasts normally go through the queue, which would put each message's plain text in the jobs table. With encryption on, `MessageSent` is published to the broadcast connection straight away instead. If that publish fails (say Reverb is down), the error is reported and the send still succeeds; clients see the message when they next load the conversation.
 
 The app refuses to boot with encryption on and no usable `APP_KEY`. Keys listed in `APP_PREVIOUS_KEYS` still decrypt older messages after a key rotation, but losing every key that encrypted a message makes it unreadable.
 
@@ -185,7 +202,7 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | POST | `/conversations` | Start a group (`participant_ids`, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
 | GET | `/conversations/{id}` | Conversation, participants, unread count |
 | PATCH | `/conversations/{id}` | Rename or replace data |
-| POST | `/conversations/{id}/participants` | Add members (`participant_ids`) |
+| POST | `/conversations/{id}/participants` | Add members (`participant_ids`); admins only when `CHAT_MEMBER_REMOVAL=admins` |
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
 | GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions and `flagged` (by me); ones I deleted are left out |
@@ -201,7 +218,7 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 
 Every route needs a logged-in user, and conversation routes need that user to be a member: anyone else gets a 404, so conversation ids can't be probed. Unlike the PHP routes, clients never say who they are in the request body; the sender is always the logged-in user.
 
-Errors are a `ChatError` enum with HTTP statuses attached (403 for non-members, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`.
+Errors are a `ChatError` enum with HTTP statuses attached (403 when an action needs a member or an admin, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`. The routes check membership first and answer strangers with 404, so they only see the 403s as members. New variants may be added in minor versions, so match it with a `_` arm.
 
 Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessageFlagged`, `MessageUnflagged`.
 
@@ -249,11 +266,11 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 | Message author | Via the participation row, lost when someone leaves | `sender_type`/`sender_id` stored on the message |
 | Paging | Offset pagination | Cursor paging by message id, stable as new messages arrive |
 | Participants | Eloquent morph relation | `ParticipantRef` value plus a `Messageable` trait |
-| New members | Could see the whole backlog as unread | Start with existing messages marked read |
+| New members | Could see the whole backlog as unread | Start at the moment they join (or see the history, marked read, with `CHAT_NEW_MEMBERS_SEE_HISTORY`) |
 | Errors | Generic exceptions | Typed `ChatError` with HTTP statuses |
 | Reaction summaries | One query per message | One query for a whole page, with whether the viewer reacted |
 | HTTP routes | Participant passed in the request; no membership checks | Logged-in user only; members only |
-| Removing members | Any member can remove anyone | Leave-only by default; `admins` or `any_member` by config |
+| Removing members | Any member can remove anyone | Leave-only by default; `admins` (who then also control adding) or `any_member` by config |
 | Encrypted bodies | `encrypt_messages` config | `CHAT_ENCRYPT_MESSAGES`, with the same `is_encrypted` hybrid mode, and a boot check for a missing key |
 | Participant details | `getParticipantDetails()` per model, called once per participant | One batched hook call per response, added to participants and message senders |
 | Bots | Any model can be a participant; replying is up to the app | A `Bot` trait: the package decides when a bot is addressed and sends its reply from a queued job |
@@ -272,6 +289,14 @@ Tests run against SQLite with `refresh_database`, each in its own transaction. T
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1/chat_test cargo test
 ```
 
-CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on both SQLite and Postgres, and checks that the crate builds on Rust 1.99.
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on both SQLite and Postgres, checks that the crate builds on Rust 1.99, and packages it with `cargo publish --dry-run --features sqlite`.
 
-Note for 0.4: the `database` feature of `laravel-rust` does not compile on its own without a driver feature, so build this crate through `cargo test` or an application that picks a driver.
+To build the crate on its own, pick a driver: `cargo build --features sqlite`. `laravel-rust`'s `database` feature doesn't compile without one.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

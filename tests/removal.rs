@@ -2,7 +2,7 @@ mod common;
 
 use common::user;
 use laravel::testing::prelude::*;
-use musonza_chat::{ChatError, MemberRemoval, NewConversation, Role};
+use musonza_chat::{ChatError, MemberRemoval, MessagePage, NewConversation, Role};
 
 fn error_of(result: laravel::Result<impl std::fmt::Debug>) -> String {
     let error = result.expect_err("should fail");
@@ -163,4 +163,115 @@ fn removal_rules_parse() {
     );
     assert!(MemberRemoval::parse("everyone").is_err());
     assert_eq!(Role::Member.as_str(), "member");
+}
+
+#[laravel::test(app = common::create)]
+async fn with_admins_only_admins_can_add(_app: Application) -> laravel::Result<()> {
+    let conversation = NewConversation::group([user(2), user(3)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+
+    conversation
+        .remove_participant_as(&user(1), &user(3), MemberRemoval::Admins)
+        .await?;
+
+    // A friend can't add the removed member straight back...
+    let error = error_of(
+        conversation
+            .add_participants_as(&user(2), &[user(3)], MemberRemoval::Admins)
+            .await,
+    );
+    assert_eq!(error, "NotAllowedToAdd");
+    assert!(!conversation.has_participant(&user(3)).await?);
+
+    // ...but an admin can.
+    conversation
+        .add_participants_as(&user(1), &[user(3)], MemberRemoval::Admins)
+        .await?;
+    assert!(conversation.has_participant(&user(3)).await?);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn other_rules_let_any_member_add(_app: Application) -> laravel::Result<()> {
+    let conversation = NewConversation::group([user(2)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+
+    conversation
+        .add_participants_as(&user(2), &[user(3)], MemberRemoval::LeaveOnly)
+        .await?;
+    conversation
+        .add_participants_as(&user(3), &[user(4)], MemberRemoval::AnyMember)
+        .await?;
+    assert!(conversation.has_participant(&user(4)).await?);
+
+    // Strangers can't add anyone.
+    let error = error_of(
+        conversation
+            .add_participants_as(&user(9), &[user(5)], MemberRemoval::AnyMember)
+            .await,
+    );
+    assert_eq!(error, "NotAParticipant(\"user:9\")");
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn new_members_start_when_they_join(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(2), user(3)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+    conversation.send(&user(1), "Before Carol").await?;
+
+    conversation.add_participants(&[user(4)]).await?;
+    conversation.send(&user(1), "Welcome").await?;
+
+    let seen = conversation
+        .messages_for(&user(4), MessagePage::default())
+        .await?;
+    let bodies: Vec<_> = seen.iter().map(|m| m.body.as_str()).collect();
+    assert_eq!(bodies, ["Welcome"]);
+
+    // Removed and added back, they don't see what was said while out.
+    conversation.remove_participants(&[user(3)]).await?;
+    conversation.send(&user(1), "While Bob was out").await?;
+    conversation.add_participants(&[user(3)]).await?;
+
+    let seen = conversation
+        .messages_for(&user(3), MessagePage::default())
+        .await?;
+    assert!(seen.is_empty());
+
+    Ok(())
+}
+
+fn showing_history() -> Application {
+    common::configure()
+        .with_env("CHAT_NEW_MEMBERS_SEE_HISTORY", "true")
+        .create()
+}
+
+#[laravel::test(app = showing_history)]
+async fn new_members_can_see_history_when_allowed(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(2)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+    conversation.send(&user(1), "Before Carol").await?;
+
+    conversation.add_participants(&[user(4)]).await?;
+
+    let seen = conversation
+        .messages_for(&user(4), MessagePage::default())
+        .await?;
+    assert_eq!(seen.len(), 1);
+    // Still nothing unread for them.
+    assert_eq!(conversation.unread_count(&user(4)).await?, 0);
+
+    Ok(())
 }

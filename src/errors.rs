@@ -3,6 +3,7 @@ use laravel::errors::Status;
 /// Errors the chat package returns. Each carries its HTTP status, so a
 /// handler can return it with `?` and the client gets a fitting response.
 #[derive(Debug, thiserror::Error, Status)]
+#[non_exhaustive]
 pub enum ChatError {
     #[error("A conversation needs at least one participant.")]
     #[status(422)]
@@ -31,6 +32,10 @@ pub enum ChatError {
     #[error("You can't remove other members from this conversation.")]
     #[status(403)]
     NotAllowedToRemove,
+
+    #[error("Only admins can add members to this conversation.")]
+    #[status(403)]
+    NotAllowedToAdd,
 
     #[error("Only admins can change roles in this conversation.")]
     #[status(403)]

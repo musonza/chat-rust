@@ -6,7 +6,22 @@ rust-version = "1.99"
 description = "Conversations, participants and messages for Laravel for Rust apps."
 license = "MIT"
 repository = "https://github.com/musonza/chat-rust"
-include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md", "LICENSE"]
+homepage = "https://github.com/musonza/chat-rust"
+documentation = "https://docs.rs/musonza-chat"
+readme = "README.md"
+keywords = ["chat", "messaging", "laravel", "conversations", "realtime"]
+categories = ["web-programming", "database"]
+include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[features]
+# Pick the database driver your app uses. Apps that already turn on the
+# matching `laravel-rust` driver feature need none of these.
+sqlite = ["laravel-rust/database-sqlite"]
+postgres = ["laravel-rust/database-postgres"]
+mysql = ["laravel-rust/database-mysql"]
+
+[package.metadata.docs.rs]
+features = ["sqlite"]
 
 [dependencies]
 laravel-rust = { version = "0.4", default-features = false, features = ["database"] }

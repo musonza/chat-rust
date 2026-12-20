@@ -317,3 +317,45 @@ async fn only_the_participant_may_listen_to_their_own_channel(app: Application) 
         403
     );
 }
+
+fn encrypting() -> Application {
+    configure()
+        .with_env("CHAT_ENCRYPT_MESSAGES", "true")
+        .create()
+}
+
+#[laravel::test(app = create)]
+async fn new_messages_go_through_the_queue_by_default(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(1), "Hello").await?;
+
+    broadcasts.assert_broadcasted_where::<MessageSent>(|b| b.queued);
+
+    Ok(())
+}
+
+#[laravel::test(app = encrypting)]
+async fn encrypted_messages_skip_the_queue(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    let sent = conversation.send(&user(1), "Secret").await?;
+
+    // Published straight away, so the plain text never sits in a job.
+    let published = broadcasts.broadcast_named("MessageSent");
+    assert_eq!(published.len(), 1);
+    let published = &published[0];
+    assert!(!published.queued);
+    assert_eq!(
+        published.channels,
+        [format!("private-chat.conversations.{}", conversation.id)]
+    );
+    assert_eq!(published.payload["message_id"], sent.id);
+    assert_eq!(published.payload["message"]["body"], "Secret");
+    assert_eq!(
+        published.payload["sender"],
+        json!({ "kind": "user", "id": 1 })
+    );
+
+    Ok(())
+}

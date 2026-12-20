@@ -196,6 +196,36 @@ async fn members_manage_the_group(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+fn admins_manage_members() -> Application {
+    configure()
+        .with_env("CHAT_MEMBER_REMOVAL", "admins")
+        .create()
+}
+
+#[laravel::test(app = admins_manage_members)]
+async fn with_admins_only_admins_add_people(app: Application) -> laravel::Result<()> {
+    let conversation = NewConversation::group([BOB.participant_ref()])
+        .created_by(&ALICE)
+        .start()
+        .await?;
+    let base = format!("/api/chat/conversations/{}", conversation.id);
+
+    app.post(format!("{base}/participants"))
+        .acting_as(&BOB)
+        .json(json!({ "participant_ids": [3] }))
+        .await
+        .assert_status(403);
+
+    app.post(format!("{base}/participants"))
+        .acting_as(&ALICE)
+        .json(json!({ "participant_ids": [3] }))
+        .await
+        .assert_ok()
+        .assert_json_count_at("participants", 3);
+
+    Ok(())
+}
+
 #[laravel::test(app = create)]
 async fn archive_and_clear(app: Application) -> laravel::Result<()> {
     let mut conversation =
@@ -315,7 +345,7 @@ async fn members_cannot_remove_others_by_default(app: Application) {
     app.delete(format!("{base}/participants/2"))
         .acting_as(&ALICE)
         .await
-        .assert_forbidden();
+        .assert_status(403);
     app.delete(format!("{base}/participants/3"))
         .acting_as(&CAROL)
         .await
@@ -338,13 +368,13 @@ async fn admins_can_remove_when_configured() {
     app.delete(format!("{base}/participants/3"))
         .acting_as(&BOB)
         .await
-        .assert_forbidden();
+        .assert_status(403);
 
     app.put(format!("{base}/participants/2/role"))
         .acting_as(&BOB)
         .json(json!({ "role": "admin" }))
         .await
-        .assert_forbidden();
+        .assert_status(403);
 
     app.put(format!("{base}/participants/2/role"))
         .acting_as(&ALICE)
@@ -490,6 +520,9 @@ async fn the_hook_is_asked_once_per_response_without_duplicates(
         conversation.send(&ALICE, "Again").await?;
     }
     conversation.send(&BOB, "Fine").await?;
+
+    // Count only the calls this request makes.
+    HOOK_CALLS.lock().unwrap().clear();
 
     app.get(format!(
         "/api/chat/conversations/{}/messages",

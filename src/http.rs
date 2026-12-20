@@ -118,83 +118,83 @@ async fn check_socket_id(request: Request, next: Next) -> laravel::Result<Respon
 // ---------------------------------------------------------------- inputs
 
 #[laravel::query]
-pub struct InboxQuery {
+struct InboxQuery {
     #[default]
-    pub archived: bool,
+    archived: bool,
     #[default = 25]
     #[validate(min_value(1), max_value(100))]
-    pub limit: u64,
+    limit: u64,
 }
 
 #[laravel::input]
 #[validate(anyone)]
-pub struct StoreConversation {
+struct StoreConversation {
     /// The other participants; the logged-in user is always included.
     #[serde(default)]
     #[validate(max_items(500))]
-    pub participant_ids: Vec<i64>,
+    participant_ids: Vec<i64>,
     #[serde(default)]
-    pub direct: bool,
+    direct: bool,
     #[serde(default)]
-    pub public: bool,
+    public: bool,
     #[validate(max_length(255))]
-    pub name: Option<String>,
-    pub data: Option<serde_json::Value>,
+    name: Option<String>,
+    data: Option<serde_json::Value>,
 }
 
 #[laravel::input]
 #[validate(anyone)]
-pub struct UpdateConversation {
+struct UpdateConversation {
     #[validate(max_length(255))]
-    pub name: Option<String>,
-    pub data: Option<serde_json::Value>,
+    name: Option<String>,
+    data: Option<serde_json::Value>,
 }
 
 #[laravel::input]
 #[validate(anyone)]
-pub struct AddParticipants {
+struct AddParticipants {
     #[validate(required, max_items(500))]
-    pub participant_ids: Vec<i64>,
+    participant_ids: Vec<i64>,
 }
 
 #[laravel::input]
 #[validate(anyone)]
-pub struct SetRole {
-    pub role: Role,
+struct SetRole {
+    role: Role,
 }
 
 #[laravel::query]
-pub struct MessagesQuery {
-    pub before: Option<i64>,
+struct MessagesQuery {
+    before: Option<i64>,
     #[default = 25]
     #[validate(min_value(1), max_value(100))]
-    pub limit: u64,
+    limit: u64,
 }
 
 #[laravel::input]
 #[validate(anyone)]
-pub struct SendMessage {
+struct SendMessage {
     #[validate(required, max_length(65535))]
-    pub body: String,
+    body: String,
     #[serde(rename = "type")]
     #[validate(max_length(50))]
-    pub kind: Option<String>,
-    pub data: Option<serde_json::Value>,
+    kind: Option<String>,
+    data: Option<serde_json::Value>,
 }
 
 #[laravel::input]
 #[validate(anyone)]
-pub struct StoreReaction {
+struct StoreReaction {
     #[validate(required, max_length(50))]
-    pub reaction: String,
+    reaction: String,
 }
 
 #[laravel::input]
 #[validate(anyone)]
-pub struct FlagMessage {
+struct FlagMessage {
     #[serde(default)]
     #[validate(max_length(500))]
-    pub reason: Option<String>,
+    reason: Option<String>,
 }
 
 // ---------------------------------------------------------------- outputs
@@ -202,43 +202,43 @@ pub struct FlagMessage {
 /// A participant with what the app's [`ParticipantDetails`](crate::ParticipantDetails)
 /// hook says about them, or `null`.
 #[derive(Serialize)]
-pub struct ParticipantView {
+struct ParticipantView {
     #[serde(flatten)]
-    pub participant: Participant,
-    pub details: Option<serde_json::Value>,
+    participant: Participant,
+    details: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
-pub struct ConversationView {
+struct ConversationView {
     #[serde(flatten)]
-    pub conversation: Conversation,
-    pub participants: Vec<ParticipantView>,
-    pub unread_count: u64,
+    conversation: Conversation,
+    participants: Vec<ParticipantView>,
+    unread_count: u64,
 }
 
 /// An inbox row, with the conversation's participants and their details,
 /// so a client can show who a direct conversation is with.
 #[derive(Serialize)]
-pub struct InboxEntryView {
+struct InboxEntryView {
     #[serde(flatten)]
-    pub entry: InboxEntry,
-    pub participants: Vec<ParticipantView>,
+    entry: InboxEntry,
+    participants: Vec<ParticipantView>,
 }
 
 #[derive(Serialize)]
-pub struct MessageView {
+struct MessageView {
     #[serde(flatten)]
-    pub message: Message,
-    pub sender_details: Option<serde_json::Value>,
-    pub reactions: Vec<ReactionSummary>,
+    message: Message,
+    sender_details: Option<serde_json::Value>,
+    reactions: Vec<ReactionSummary>,
     /// Whether the logged-in user has flagged this message.
-    pub flagged: bool,
+    flagged: bool,
 }
 
 #[derive(Serialize)]
-pub struct ReactionResult {
-    pub added: bool,
-    pub reactions: Vec<ReactionSummary>,
+struct ReactionResult {
+    added: bool,
+    reactions: Vec<ReactionSummary>,
 }
 
 // ---------------------------------------------------------------- helpers
@@ -324,7 +324,7 @@ async fn message_views(
 // ---------------------------------------------------------------- handlers
 
 /// `GET /conversations`: the user's inbox.
-pub async fn index<U: Authenticatable + Messageable>(
+async fn index<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Query(query): Query<InboxQuery>,
 ) -> laravel::Result<Json<Vec<InboxEntryView>>> {
@@ -374,7 +374,7 @@ pub async fn index<U: Authenticatable + Messageable>(
 
 /// `POST /conversations`: starts a conversation. A direct conversation that
 /// already exists is returned with `200` instead of `201`.
-pub async fn store<U: Authenticatable + Messageable>(
+async fn store<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Valid(input): Valid<StoreConversation>,
 ) -> laravel::Result<Response> {
@@ -412,7 +412,7 @@ pub async fn store<U: Authenticatable + Messageable>(
 }
 
 /// `GET /conversations/{conversation}`
-pub async fn show<U: Authenticatable + Messageable>(
+async fn show<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
 ) -> laravel::Result<Json<ConversationView>> {
@@ -423,7 +423,7 @@ pub async fn show<U: Authenticatable + Messageable>(
 }
 
 /// `PATCH /conversations/{conversation}`: renames it or replaces its data.
-pub async fn update_conversation<U: Authenticatable + Messageable>(
+async fn update_conversation<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
     Valid(input): Valid<UpdateConversation>,
@@ -441,17 +441,23 @@ pub async fn update_conversation<U: Authenticatable + Messageable>(
     Ok(Json(view(conversation, &me).await?))
 }
 
-/// `POST /conversations/{conversation}/participants`
-pub async fn add_participants<U: Authenticatable + Messageable>(
+/// `POST /conversations/{conversation}/participants`: with
+/// `CHAT_MEMBER_REMOVAL=admins`, only admins may add people.
+async fn add_participants<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
+    config: Section<ChatConfig>,
     Valid(input): Valid<AddParticipants>,
 ) -> laravel::Result<Json<ConversationView>> {
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
 
     conversation
-        .add_participants(&same_kind(&me, &input.participant_ids))
+        .add_participants_as(
+            &me,
+            &same_kind(&me, &input.participant_ids),
+            config.removal()?,
+        )
         .await?;
 
     Ok(Json(view(conversation, &me).await?))
@@ -460,7 +466,7 @@ pub async fn add_participants<U: Authenticatable + Messageable>(
 /// `DELETE /conversations/{conversation}/participants/{participant}`: leaves
 /// when it names the logged-in user. Removing someone else follows
 /// `CHAT_MEMBER_REMOVAL`.
-pub async fn remove_participant<U: Authenticatable + Messageable>(
+async fn remove_participant<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, participant_id)): Params<(i64, i64)>,
     config: Section<ChatConfig>,
@@ -478,7 +484,7 @@ pub async fn remove_participant<U: Authenticatable + Messageable>(
 
 /// `PUT /conversations/{conversation}/participants/{participant}/role`:
 /// admins make others admins or members.
-pub async fn set_role<U: Authenticatable + Messageable>(
+async fn set_role<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, participant_id)): Params<(i64, i64)>,
     Valid(input): Valid<SetRole>,
@@ -501,7 +507,7 @@ pub async fn set_role<U: Authenticatable + Messageable>(
 /// each with its reactions and whether the user flagged it. Messages the user
 /// deleted for themselves are left out. Pass the last id as `before` for the
 /// next page.
-pub async fn messages<U: Authenticatable + Messageable>(
+async fn messages<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
     Query(query): Query<MessagesQuery>,
@@ -519,7 +525,7 @@ pub async fn messages<U: Authenticatable + Messageable>(
 }
 
 /// `POST /conversations/{conversation}/messages`
-pub async fn send<U: Authenticatable + Messageable>(
+async fn send<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
     Valid(input): Valid<SendMessage>,
@@ -542,7 +548,7 @@ pub async fn send<U: Authenticatable + Messageable>(
 }
 
 /// `POST /conversations/{conversation}/read`
-pub async fn mark_read<U: Authenticatable + Messageable>(
+async fn mark_read<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
 ) -> laravel::Result<NoContent> {
@@ -553,7 +559,7 @@ pub async fn mark_read<U: Authenticatable + Messageable>(
 }
 
 /// `POST /conversations/{conversation}/clear`
-pub async fn clear<U: Authenticatable + Messageable>(
+async fn clear<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
 ) -> laravel::Result<NoContent> {
@@ -564,7 +570,7 @@ pub async fn clear<U: Authenticatable + Messageable>(
 }
 
 /// `POST /conversations/{conversation}/archive`
-pub async fn archive<U: Authenticatable + Messageable>(
+async fn archive<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
 ) -> laravel::Result<NoContent> {
@@ -575,7 +581,7 @@ pub async fn archive<U: Authenticatable + Messageable>(
 }
 
 /// `DELETE /conversations/{conversation}/archive`
-pub async fn unarchive<U: Authenticatable + Messageable>(
+async fn unarchive<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
 ) -> laravel::Result<NoContent> {
@@ -586,7 +592,7 @@ pub async fn unarchive<U: Authenticatable + Messageable>(
 }
 
 /// `POST /conversations/{conversation}/messages/{message}/reactions`
-pub async fn react<U: Authenticatable + Messageable>(
+async fn react<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, message_id)): Params<(i64, i64)>,
     Valid(input): Valid<StoreReaction>,
@@ -602,7 +608,7 @@ pub async fn react<U: Authenticatable + Messageable>(
 }
 
 /// `DELETE /conversations/{conversation}/messages/{message}/reactions/{reaction}`
-pub async fn unreact<U: Authenticatable + Messageable>(
+async fn unreact<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, message_id, reaction)): Params<(i64, i64, String)>,
 ) -> laravel::Result<NoContent> {
@@ -617,7 +623,7 @@ pub async fn unreact<U: Authenticatable + Messageable>(
 
 /// `DELETE /conversations/{conversation}/messages/{message}`: deletes the
 /// message for the logged-in user only. Everyone else still sees it.
-pub async fn delete_message<U: Authenticatable + Messageable>(
+async fn delete_message<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, message_id)): Params<(i64, i64)>,
 ) -> laravel::Result<NoContent> {
@@ -634,7 +640,7 @@ pub async fn delete_message<U: Authenticatable + Messageable>(
 
 /// `POST /conversations/{conversation}/messages/{message}/restore`: undoes a
 /// delete for the logged-in user.
-pub async fn restore_message<U: Authenticatable + Messageable>(
+async fn restore_message<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, message_id)): Params<(i64, i64)>,
 ) -> laravel::Result<NoContent> {
@@ -652,7 +658,7 @@ pub async fn restore_message<U: Authenticatable + Messageable>(
 /// `POST /conversations/{conversation}/messages/{message}/flag`, with an
 /// optional `reason`: reports the message. Flagging twice keeps the first
 /// report; flagging your own message is a `422`.
-pub async fn flag<U: Authenticatable + Messageable>(
+async fn flag<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, message_id)): Params<(i64, i64)>,
     Valid(input): Valid<FlagMessage>,
@@ -670,7 +676,7 @@ pub async fn flag<U: Authenticatable + Messageable>(
 
 /// `DELETE /conversations/{conversation}/messages/{message}/flag`: withdraws
 /// the logged-in user's report.
-pub async fn unflag<U: Authenticatable + Messageable>(
+async fn unflag<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, message_id)): Params<(i64, i64)>,
 ) -> laravel::Result<NoContent> {

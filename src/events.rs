@@ -5,16 +5,24 @@
 
 use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
+use serde::Serialize;
 
 use crate::broadcasting::{conversation_channel, participant_channel};
 use crate::models::Message;
 use crate::{ChatConfig, ParticipantRef};
 
 /// Whether chat events broadcast at all, from `CHAT_BROADCAST`.
-fn broadcasting_enabled() -> bool {
+pub(crate) fn broadcasting_enabled() -> bool {
     laravel::config()
         .get::<ChatConfig>()
         .is_none_or(|config| config.broadcast)
+}
+
+/// Whether message bodies are encrypted at rest, from `CHAT_ENCRYPT_MESSAGES`.
+fn encrypting() -> bool {
+    laravel::config()
+        .get::<ChatConfig>()
+        .is_some_and(|config| config.encrypt_messages)
 }
 
 /// A conversation's channel, plus the personal channel of each of `people`.
@@ -75,12 +83,22 @@ impl Broadcast for ParticipantsLeft {
 
 /// Broadcast on the conversation's channel, with the whole message so pages
 /// can show it without fetching it.
-#[derive(Debug, Clone, Event)]
+///
+/// Broadcasts normally go through the queue. With `CHAT_ENCRYPT_MESSAGES`
+/// on, this one is published straight to the broadcast connection instead,
+/// so the plain text never lands in the jobs table. If that publish fails,
+/// the error is reported and the send still succeeds; clients see the
+/// message when they next load the conversation.
+#[derive(Debug, Clone, Event, Serialize)]
 #[event(broadcast)]
 pub struct MessageSent {
+    /// The conversation the message was sent in.
     pub conversation_id: i64,
+    /// The new message's id.
     pub message_id: i64,
+    /// Who sent it.
     pub sender: ParticipantRef,
+    /// The message, with its body as plain text.
     pub message: Message,
 }
 
@@ -89,8 +107,30 @@ impl Broadcast for MessageSent {
         Ok(vec![conversation_channel(self.conversation_id)?])
     }
 
+    /// Off when encrypting, since the message is then published without the queue.
     fn broadcast_when(&self) -> bool {
-        broadcasting_enabled()
+        broadcasting_enabled() && !encrypting()
+    }
+}
+
+impl MessageSent {
+    /// Publishes the event without the queue, when bodies are encrypted at
+    /// rest. A failed publish is reported rather than returned, since the
+    /// message is already saved.
+    pub(crate) async fn publish_now(&self) {
+        if !broadcasting_enabled() || !encrypting() {
+            return;
+        }
+
+        let sent =
+            laravel::broadcast::private(format!("chat.conversations.{}", self.conversation_id))
+                .send_now(self.broadcast_as().to_owned(), self)
+                .to_others()
+                .await;
+
+        if let Err(error) = sent {
+            laravel::report(error);
+        }
     }
 }
 

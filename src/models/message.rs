@@ -4,6 +4,7 @@ use laravel::model::{create, model};
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use crate::broadcasting::dispatch;
 use crate::events::{MessageReactionAdded, MessageReactionRemoved};
 use crate::models::{Participant, Reaction};
 use crate::{ChatError, Messageable, ParticipantRef};
@@ -91,13 +92,12 @@ impl Message {
             Err(error) => return Err(error),
         }
 
-        MessageReactionAdded {
-            conversation_id: self.conversation_id,
-            message_id: self.id,
-            reaction: reaction.to_owned(),
-            by: who,
-        }
-        .dispatch()
+        dispatch(MessageReactionAdded {
+                conversation_id: self.conversation_id,
+                message_id: self.id,
+                reaction: reaction.to_owned(),
+                by: who,
+        })
         .await?;
 
         Ok(true)
@@ -116,13 +116,12 @@ impl Message {
             return Ok(false);
         }
 
-        MessageReactionRemoved {
-            conversation_id: self.conversation_id,
-            message_id: self.id,
-            reaction: reaction.to_owned(),
-            by: who,
-        }
-        .dispatch()
+        dispatch(MessageReactionRemoved {
+                conversation_id: self.conversation_id,
+                message_id: self.id,
+                reaction: reaction.to_owned(),
+                by: who,
+        })
         .await?;
 
         Ok(true)

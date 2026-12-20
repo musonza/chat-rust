@@ -145,8 +145,7 @@ impl NewConversation {
         };
 
         ConversationStarted { conversation_id: conversation.id }.dispatch().await?;
-        ParticipantsJoined { conversation_id: conversation.id, participants: added }
-            .dispatch()
+        crate::broadcasting::dispatch(ParticipantsJoined { conversation_id: conversation.id, participants: added })
             .await?;
 
         Ok(conversation)

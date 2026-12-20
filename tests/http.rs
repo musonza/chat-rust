@@ -1,54 +1,10 @@
 mod common;
 
-use laravel::auth::{Authenticatable, Authenticate, RequestGuard};
-use laravel::hash::PasswordHash;
+use common::{HeaderGuard, User};
+use laravel::auth::Authenticate;
 use laravel::testing::prelude::*;
-use musonza_chat::{Messageable, NewConversation, ParticipantRef};
+use musonza_chat::{Messageable, NewConversation};
 use serde_json::{Value, json};
-
-/// A stand-in for an application's user model.
-#[derive(Clone, Debug)]
-pub struct User {
-    pub id: i64,
-}
-
-impl Authenticatable for User {
-    type Id = i64;
-
-    fn auth_id(&self) -> i64 {
-        self.id
-    }
-
-    fn auth_password(&self) -> Option<&PasswordHash> {
-        None
-    }
-
-    fn remember_token(&self) -> Option<&str> {
-        None
-    }
-}
-
-impl Messageable for User {
-    fn participant_ref(&self) -> ParticipantRef {
-        ParticipantRef::new("user", self.id)
-    }
-}
-
-/// Authenticates test requests by an `X-User` header, the way an app's
-/// token guard would.
-#[derive(Clone)]
-pub struct HeaderGuard;
-
-impl RequestGuard for HeaderGuard {
-    type User = User;
-
-    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
-        Ok(request
-            .header("x-user")
-            .and_then(|value| value.parse().ok())
-            .map(|id| User { id }))
-    }
-}
 
 fn create() -> Application {
     configure().create()

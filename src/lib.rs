@@ -10,6 +10,7 @@
 //! let inbox = musonza_chat::inbox(&bob, InboxOptions::default()).await?;
 //! ```
 
+pub mod broadcasting;
 mod config;
 mod errors;
 pub mod http;

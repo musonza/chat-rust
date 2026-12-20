@@ -13,8 +13,8 @@
 mod config;
 mod details;
 mod errors;
-pub mod http;
 pub mod events;
+pub mod http;
 mod inbox;
 pub mod models;
 mod new_conversation;
@@ -27,7 +27,8 @@ use laravel::foundation::ServiceProvider;
 
 pub use config::{ChatConfig, MemberRemoval, Role};
 pub use details::{
-    DetailsFn, DetailsFuture, DetailsMap, NoDetails, ParticipantDetails, details_fn, participant_details,
+    DetailsFn, DetailsFuture, DetailsMap, NoDetails, ParticipantDetails, details_fn,
+    participant_details,
 };
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};

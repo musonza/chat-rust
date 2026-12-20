@@ -97,7 +97,11 @@ impl Message {
         let who = who.participant_ref();
         self.ensure_can_react(&who, reaction).await?;
 
-        if Reaction::query().filter(self.reaction_condition(&who, reaction)).exists().await? {
+        if Reaction::query()
+            .filter(self.reaction_condition(&who, reaction))
+            .exists()
+            .await?
+        {
             return Ok(false);
         }
 
@@ -155,7 +159,11 @@ impl Message {
 
     /// Adds the reaction if `who` hasn't left it, removes it if they have.
     /// Returns `true` when it ends up added.
-    pub async fn toggle_reaction(&self, who: &impl Messageable, reaction: &str) -> laravel::Result<bool> {
+    pub async fn toggle_reaction(
+        &self,
+        who: &impl Messageable,
+        reaction: &str,
+    ) -> laravel::Result<bool> {
         if self.unreact(who, reaction).await? {
             Ok(false)
         } else {
@@ -164,7 +172,11 @@ impl Message {
     }
 
     /// Whether `who` reacted to this message, with `reaction` or with anything.
-    pub async fn has_reacted(&self, who: &impl Messageable, reaction: Option<&str>) -> laravel::Result<bool> {
+    pub async fn has_reacted(
+        &self,
+        who: &impl Messageable,
+        reaction: Option<&str>,
+    ) -> laravel::Result<bool> {
         let mut condition = Reaction::message_id.eq(self.id) & Reaction::by(who);
 
         if let Some(reaction) = reaction {
@@ -184,7 +196,10 @@ impl Message {
     }
 
     /// This message's reactions grouped by reaction, as seen by `viewer`.
-    pub async fn reaction_summary(&self, viewer: &impl Messageable) -> laravel::Result<Vec<ReactionSummary>> {
+    pub async fn reaction_summary(
+        &self,
+        viewer: &impl Messageable,
+    ) -> laravel::Result<Vec<ReactionSummary>> {
         let mut all = Message::reaction_summaries(&[self.id], viewer).await?;
 
         Ok(all.remove(&self.id).unwrap_or_default())
@@ -230,7 +245,11 @@ impl Message {
 
                 let summaries = summaries
                     .into_iter()
-                    .map(|(reaction, (count, reacted, _))| ReactionSummary { reaction, count, reacted })
+                    .map(|(reaction, (count, reacted, _))| ReactionSummary {
+                        reaction,
+                        count,
+                        reacted,
+                    })
                     .collect();
 
                 (message_id, summaries)

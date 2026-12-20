@@ -91,7 +91,11 @@ pub async fn participant_details<I>(people: I) -> laravel::Result<DetailsMap>
 where
     I: IntoIterator<Item = ParticipantRef>,
 {
-    let people: Vec<ParticipantRef> = people.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+    let people: Vec<ParticipantRef> = people
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
 
     if people.is_empty() {
         return Ok(DetailsMap::new());

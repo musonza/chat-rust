@@ -43,7 +43,10 @@ async fn messages_can_carry_a_type_and_data(_app: Application) -> laravel::Resul
         .await?;
 
     assert_eq!(message.kind, "image");
-    assert_eq!(message.data, Some(json!({ "url": "https://example.com/photo.jpg" })));
+    assert_eq!(
+        message.data,
+        Some(json!({ "url": "https://example.com/photo.jpg" }))
+    );
 
     Ok(())
 }
@@ -52,17 +55,29 @@ async fn messages_can_carry_a_type_and_data(_app: Application) -> laravel::Resul
 async fn outsiders_and_empty_messages_are_rejected(_app: Application) -> laravel::Result<()> {
     let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
 
-    let error = conversation.send(&user(9), "Hi").await.expect_err("not a member");
-    assert!(matches!(error.downcast_ref::<ChatError>(), Some(ChatError::NotAParticipant(_))));
+    let error = conversation
+        .send(&user(9), "Hi")
+        .await
+        .expect_err("not a member");
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::NotAParticipant(_))
+    ));
 
     let error = conversation.send(&user(1), "   ").await.expect_err("empty");
-    assert!(matches!(error.downcast_ref::<ChatError>(), Some(ChatError::EmptyMessage)));
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::EmptyMessage)
+    ));
 
     let error = conversation
         .messages_for(&user(9), MessagePage::default())
         .await
         .expect_err("not a member");
-    assert!(matches!(error.downcast_ref::<ChatError>(), Some(ChatError::NotAParticipant(_))));
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::NotAParticipant(_))
+    ));
 
     Ok(())
 }
@@ -75,7 +90,9 @@ async fn messages_page_newest_first_by_cursor(_app: Application) -> laravel::Res
         conversation.send(&user(1), format!("Message {n}")).await?;
     }
 
-    let first = conversation.messages_for(&user(2), MessagePage::latest(2)).await?;
+    let first = conversation
+        .messages_for(&user(2), MessagePage::latest(2))
+        .await?;
     let bodies: Vec<_> = first.iter().map(|m| m.body.as_str()).collect();
     assert_eq!(bodies, ["Message 5", "Message 4"]);
 
@@ -90,7 +107,9 @@ async fn messages_page_newest_first_by_cursor(_app: Application) -> laravel::Res
 
 #[laravel::test(app = common::create)]
 async fn unread_counts_follow_each_readers_position(_app: Application) -> laravel::Result<()> {
-    let mut conversation = NewConversation::group([user(1), user(2), user(3)]).start().await?;
+    let mut conversation = NewConversation::group([user(1), user(2), user(3)])
+        .start()
+        .await?;
 
     conversation.send(&user(1), "One").await?;
     conversation.send(&user(1), "Two").await?;
@@ -135,11 +154,24 @@ async fn clearing_hides_history_for_one_participant(_app: Application) -> larave
 
     conversation.clear(&user(1)).await?;
 
-    assert!(conversation.messages_for(&user(1), MessagePage::default()).await?.is_empty());
-    assert_eq!(conversation.messages_for(&user(2), MessagePage::default()).await?.len(), 2);
+    assert!(
+        conversation
+            .messages_for(&user(1), MessagePage::default())
+            .await?
+            .is_empty()
+    );
+    assert_eq!(
+        conversation
+            .messages_for(&user(2), MessagePage::default())
+            .await?
+            .len(),
+        2
+    );
 
     conversation.send(&user(2), "New").await?;
-    let visible = conversation.messages_for(&user(1), MessagePage::default()).await?;
+    let visible = conversation
+        .messages_for(&user(1), MessagePage::default())
+        .await?;
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].body, "New");
     assert_eq!(conversation.unread_count(&user(1)).await?, 1);
@@ -148,9 +180,14 @@ async fn clearing_hides_history_for_one_participant(_app: Application) -> larave
 }
 
 #[laravel::test(app = common::create)]
-async fn the_inbox_lists_recent_conversations_with_unread_counts(_app: Application) -> laravel::Result<()> {
+async fn the_inbox_lists_recent_conversations_with_unread_counts(
+    _app: Application,
+) -> laravel::Result<()> {
     let mut quiet = NewConversation::direct(&user(1), &user(2)).start().await?;
-    let mut busy = NewConversation::group([user(1), user(3), user(4)]).name("Team").start().await?;
+    let mut busy = NewConversation::group([user(1), user(3), user(4)])
+        .name("Team")
+        .start()
+        .await?;
     let mut archived = NewConversation::direct(&user(1), &user(5)).start().await?;
 
     quiet.send(&user(2), "Hi").await?;
@@ -160,10 +197,20 @@ async fn the_inbox_lists_recent_conversations_with_unread_counts(_app: Applicati
     archived.archive(&user(1)).await?;
 
     let entries = inbox(&user(1), InboxOptions::default()).await?;
-    let rows: Vec<_> = entries.iter().map(|e| (e.conversation.id, e.unread_count)).collect();
+    let rows: Vec<_> = entries
+        .iter()
+        .map(|e| (e.conversation.id, e.unread_count))
+        .collect();
     assert_eq!(rows, [(busy.id, 2), (quiet.id, 1)]);
 
-    let entries = inbox(&user(1), InboxOptions { archived: true, ..Default::default() }).await?;
+    let entries = inbox(
+        &user(1),
+        InboxOptions {
+            archived: true,
+            ..Default::default()
+        },
+    )
+    .await?;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].conversation.id, archived.id);
     assert!(entries[0].participant.is_archived());

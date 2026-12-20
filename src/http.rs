@@ -27,9 +27,9 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::{
-    ChatConfig, ChatError, Conversation, DetailsMap, InboxEntry, InboxOptions, Message, MessagePage,
-    Messageable, NewConversation, OutgoingMessage, Participant, ParticipantRef, ReactionSummary, Role,
-    inbox, participant_details,
+    ChatConfig, ChatError, Conversation, DetailsMap, InboxEntry, InboxOptions, Message,
+    MessagePage, Messageable, NewConversation, OutgoingMessage, Participant, ParticipantRef,
+    ReactionSummary, Role, inbox, participant_details,
 };
 
 /// Registers the chat routes for the user type `U`.
@@ -42,7 +42,10 @@ where
     route.get("/conversations/{conversation}", show::<U>);
     route.patch("/conversations/{conversation}", update_conversation::<U>);
 
-    route.post("/conversations/{conversation}/participants", add_participants::<U>);
+    route.post(
+        "/conversations/{conversation}/participants",
+        add_participants::<U>,
+    );
     route.delete(
         "/conversations/{conversation}/participants/{participant}",
         remove_participant::<U>,
@@ -208,7 +211,9 @@ async fn message_in(conversation: &Conversation, id: i64) -> laravel::Result<Mes
 }
 
 fn same_kind(me: &ParticipantRef, ids: &[i64]) -> Vec<ParticipantRef> {
-    ids.iter().map(|id| ParticipantRef::new(me.kind.clone(), *id)).collect()
+    ids.iter()
+        .map(|id| ParticipantRef::new(me.kind.clone(), *id))
+        .collect()
 }
 
 fn with_details(participants: Vec<Participant>, details: &DetailsMap) -> Vec<ParticipantView> {
@@ -216,12 +221,18 @@ fn with_details(participants: Vec<Participant>, details: &DetailsMap) -> Vec<Par
         .into_iter()
         .map(|participant| {
             let details = details.get(&participant.who()).cloned();
-            ParticipantView { participant, details }
+            ParticipantView {
+                participant,
+                details,
+            }
         })
         .collect()
 }
 
-async fn view(conversation: Conversation, me: &ParticipantRef) -> laravel::Result<ConversationView> {
+async fn view(
+    conversation: Conversation,
+    me: &ParticipantRef,
+) -> laravel::Result<ConversationView> {
     let participants = conversation.participants().await?;
     let details = participant_details(participants.iter().map(Participant::who)).await?;
     let unread_count = conversation.unread_count(me).await?;
@@ -246,7 +257,11 @@ async fn message_views(
         .map(|message| {
             let reactions = reactions.remove(&message.id).unwrap_or_default();
             let sender_details = details.get(&message.sender()).cloned();
-            MessageView { message, sender_details, reactions }
+            MessageView {
+                message,
+                sender_details,
+                reactions,
+            }
         })
         .collect())
 }
@@ -258,7 +273,10 @@ pub async fn index<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Query(query): Query<InboxQuery>,
 ) -> laravel::Result<Json<Vec<InboxEntryView>>> {
-    let options = InboxOptions { archived: query.archived, limit: query.limit };
+    let options = InboxOptions {
+        archived: query.archived,
+        limit: query.limit,
+    };
     let entries = inbox(&user, options).await?;
 
     // Everyone in the listed conversations in one query, and one call to
@@ -277,15 +295,23 @@ pub async fn index<U: Authenticatable + Messageable>(
 
     let mut by_conversation: HashMap<i64, Vec<Participant>> = HashMap::new();
     for participant in participants {
-        by_conversation.entry(participant.conversation_id).or_default().push(participant);
+        by_conversation
+            .entry(participant.conversation_id)
+            .or_default()
+            .push(participant);
     }
 
     Ok(Json(
         entries
             .into_iter()
             .map(|entry| {
-                let participants = by_conversation.remove(&entry.conversation.id).unwrap_or_default();
-                InboxEntryView { entry, participants: with_details(participants, &details) }
+                let participants = by_conversation
+                    .remove(&entry.conversation.id)
+                    .unwrap_or_default();
+                InboxEntryView {
+                    entry,
+                    participants: with_details(participants, &details),
+                }
             })
             .collect(),
     ))
@@ -369,7 +395,9 @@ pub async fn add_participants<U: Authenticatable + Messageable>(
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
 
-    conversation.add_participants(&same_kind(&me, &input.participant_ids)).await?;
+    conversation
+        .add_participants(&same_kind(&me, &input.participant_ids))
+        .await?;
 
     Ok(Json(view(conversation, &me).await?))
 }
@@ -386,7 +414,9 @@ pub async fn remove_participant<U: Authenticatable + Messageable>(
     let conversation = conversation_for(id, &me).await?;
     let target = ParticipantRef::new(me.kind.clone(), participant_id);
 
-    conversation.remove_participant_as(&me, &target, config.removal()?).await?;
+    conversation
+        .remove_participant_as(&me, &target, config.removal()?)
+        .await?;
 
     Ok(NoContent)
 }
@@ -406,7 +436,10 @@ pub async fn set_role<U: Authenticatable + Messageable>(
     let mut details = participant_details([participant.who()]).await?;
     let details = details.remove(&participant.who());
 
-    Ok(Json(ParticipantView { participant, details }))
+    Ok(Json(ParticipantView {
+        participant,
+        details,
+    }))
 }
 
 /// `GET /conversations/{conversation}/messages?before=&limit=`: newest first,
@@ -419,7 +452,10 @@ pub async fn messages<U: Authenticatable + Messageable>(
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
 
-    let page = MessagePage { before: query.before, limit: query.limit };
+    let page = MessagePage {
+        before: query.before,
+        limit: query.limit,
+    };
     let messages = conversation.messages_for(&me, page).await?;
 
     Ok(Json(message_views(messages, &me).await?))

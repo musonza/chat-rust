@@ -159,11 +159,10 @@ impl NewConversation {
         }
         .dispatch()
         .await?;
-        ParticipantsJoined {
+        crate::broadcasting::dispatch(ParticipantsJoined {
             conversation_id: conversation.id,
             participants: added,
-        }
-        .dispatch()
+        })
         .await?;
 
         Ok(conversation)

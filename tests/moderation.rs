@@ -4,16 +4,22 @@ use common::user;
 use laravel::event;
 use laravel::testing::prelude::*;
 use musonza_chat::events::{MessageDeletedForParticipant, MessageFlagged, MessageUnflagged};
-use musonza_chat::{ChatError, InboxOptions, Message, MessagePage, NewConversation, inbox, total_unread};
+use musonza_chat::{
+    ChatError, InboxOptions, Message, MessagePage, NewConversation, inbox, total_unread,
+};
 
 fn bodies(messages: &[Message]) -> Vec<&str> {
     messages.iter().map(|m| m.body.as_str()).collect()
 }
 
 #[laravel::test(app = common::create)]
-async fn deleting_a_message_hides_it_for_that_participant_only(_app: Application) -> laravel::Result<()> {
+async fn deleting_a_message_hides_it_for_that_participant_only(
+    _app: Application,
+) -> laravel::Result<()> {
     let events = event::fake();
-    let mut conversation = NewConversation::group([user(1), user(2), user(3)]).start().await?;
+    let mut conversation = NewConversation::group([user(1), user(2), user(3)])
+        .start()
+        .await?;
     conversation.send(&user(1), "One").await?;
     let two = conversation.send(&user(1), "Two").await?;
     conversation.send(&user(1), "Three").await?;
@@ -24,8 +30,14 @@ async fn deleting_a_message_hides_it_for_that_participant_only(_app: Application
     assert!(!two.is_deleted_for(&user(3)).await?);
 
     let page = MessagePage::default();
-    assert_eq!(bodies(&conversation.messages_for(&user(2), page).await?), ["Three", "One"]);
-    assert_eq!(bodies(&conversation.messages_for(&user(3), page).await?), ["Three", "Two", "One"]);
+    assert_eq!(
+        bodies(&conversation.messages_for(&user(2), page).await?),
+        ["Three", "One"]
+    );
+    assert_eq!(
+        bodies(&conversation.messages_for(&user(3), page).await?),
+        ["Three", "Two", "One"]
+    );
 
     events.assert_dispatched_times::<MessageDeletedForParticipant>(1);
     events.assert_dispatched_where::<MessageDeletedForParticipant>(|e| {
@@ -34,7 +46,10 @@ async fn deleting_a_message_hides_it_for_that_participant_only(_app: Application
 
     // The sender can delete their own message for themselves too.
     assert!(two.delete_for(&user(1)).await?);
-    assert_eq!(bodies(&conversation.messages_for(&user(1), page).await?), ["Three", "One"]);
+    assert_eq!(
+        bodies(&conversation.messages_for(&user(1), page).await?),
+        ["Three", "One"]
+    );
 
     Ok(())
 }
@@ -50,7 +65,10 @@ async fn deleted_messages_leave_unread_counts(_app: Application) -> laravel::Res
 
     assert_eq!(conversation.unread_count(&user(2)).await?, 1);
     assert_eq!(total_unread(&user(2)).await?, 1);
-    assert_eq!(inbox(&user(2), InboxOptions::default()).await?[0].unread_count, 1);
+    assert_eq!(
+        inbox(&user(2), InboxOptions::default()).await?[0].unread_count,
+        1
+    );
 
     Ok(())
 }
@@ -64,7 +82,9 @@ async fn a_deleted_message_can_be_restored(_app: Application) -> laravel::Result
     assert!(message.restore_for(&user(2)).await?);
     assert!(!message.restore_for(&user(2)).await?);
 
-    let seen = conversation.messages_for(&user(2), MessagePage::default()).await?;
+    let seen = conversation
+        .messages_for(&user(2), MessagePage::default())
+        .await?;
     assert_eq!(bodies(&seen), ["Oops"]);
 
     Ok(())
@@ -76,7 +96,10 @@ async fn only_participants_can_delete_for_themselves(_app: Application) -> larav
     let message = conversation.send(&user(1), "Private").await?;
 
     let error = message.delete_for(&user(9)).await.expect_err("outsider");
-    assert!(matches!(error.downcast_ref::<ChatError>(), Some(ChatError::NotAParticipant(_))));
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::NotAParticipant(_))
+    ));
 
     Ok(())
 }
@@ -84,12 +107,17 @@ async fn only_participants_can_delete_for_themselves(_app: Application) -> larav
 #[laravel::test(app = common::create)]
 async fn participants_flag_messages_once(_app: Application) -> laravel::Result<()> {
     let events = event::fake();
-    let mut conversation = NewConversation::group([user(1), user(2), user(3)]).start().await?;
+    let mut conversation = NewConversation::group([user(1), user(2), user(3)])
+        .start()
+        .await?;
     let message = conversation.send(&user(1), "Buy now!!!").await?;
 
     assert!(!message.is_flagged().await?);
     assert!(message.flag(&user(2), Some("  spam  ")).await?);
-    assert!(!message.flag(&user(2), Some("again")).await?, "the first report stands");
+    assert!(
+        !message.flag(&user(2), Some("again")).await?,
+        "the first report stands"
+    );
     assert!(message.flag(&user(3), None).await?);
 
     let flags = message.flags().await?;
@@ -135,21 +163,37 @@ async fn flags_are_checked(_app: Application) -> laravel::Result<()> {
     let message = conversation.send(&user(1), "Mine").await?;
 
     let error = message.flag(&user(1), None).await.expect_err("own message");
-    assert!(matches!(error.downcast_ref::<ChatError>(), Some(ChatError::CannotFlagOwnMessage)));
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::CannotFlagOwnMessage)
+    ));
 
     let error = message.flag(&user(9), None).await.expect_err("outsider");
-    assert!(matches!(error.downcast_ref::<ChatError>(), Some(ChatError::NotAParticipant(_))));
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::NotAParticipant(_))
+    ));
 
     let long = "x".repeat(501);
-    let error = message.flag(&user(2), Some(&long)).await.expect_err("too long");
-    assert!(matches!(error.downcast_ref::<ChatError>(), Some(ChatError::InvalidFlagReason)));
+    let error = message
+        .flag(&user(2), Some(&long))
+        .await
+        .expect_err("too long");
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::InvalidFlagReason)
+    ));
 
     Ok(())
 }
 
 #[laravel::test(app = common::create)]
-async fn the_moderation_queue_lists_the_most_flagged_first(_app: Application) -> laravel::Result<()> {
-    let mut conversation = NewConversation::group([user(1), user(2), user(3), user(4)]).start().await?;
+async fn the_moderation_queue_lists_the_most_flagged_first(
+    _app: Application,
+) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2), user(3), user(4)])
+        .start()
+        .await?;
     let once = conversation.send(&user(1), "Once").await?;
     let thrice = conversation.send(&user(1), "Thrice").await?;
     let twice = conversation.send(&user(1), "Twice").await?;
@@ -164,7 +208,10 @@ async fn the_moderation_queue_lists_the_most_flagged_first(_app: Application) ->
     }
 
     let queue = Message::most_flagged(1, 10).await?;
-    let summary: Vec<_> = queue.iter().map(|f| (f.message.body.as_str(), f.flag_count)).collect();
+    let summary: Vec<_> = queue
+        .iter()
+        .map(|f| (f.message.body.as_str(), f.flag_count))
+        .collect();
     assert_eq!(summary, [("Thrice", 3), ("Twice", 2), ("Once", 1)]);
 
     let queue = Message::most_flagged(2, 1).await?;

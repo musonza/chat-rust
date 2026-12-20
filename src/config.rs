@@ -38,7 +38,9 @@ impl MemberRemoval {
             "any_member" => Ok(Self::AnyMember),
             other => Err(laravel::abort_with(
                 500,
-                format!("CHAT_MEMBER_REMOVAL must be leave_only, admins or any_member, not `{other}`."),
+                format!(
+                    "CHAT_MEMBER_REMOVAL must be leave_only, admins or any_member, not `{other}`."
+                ),
             )),
         }
     }

@@ -12,8 +12,8 @@
 
 mod config;
 mod errors;
-pub mod http;
 pub mod events;
+pub mod http;
 mod inbox;
 pub mod models;
 mod new_conversation;
@@ -29,7 +29,8 @@ pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
 pub use models::MessagePage;
 pub use models::{
-    Conversation, FlaggedMessage, Message, MessageDeletion, MessageFlag, Participant, Reaction, ReactionSummary,
+    Conversation, FlaggedMessage, Message, MessageDeletion, MessageFlag, Participant, Reaction,
+    ReactionSummary,
 };
 pub use new_conversation::NewConversation;
 pub use outgoing::OutgoingMessage;

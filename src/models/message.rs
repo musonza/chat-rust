@@ -6,7 +6,8 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::events::{
-    MessageDeletedForParticipant, MessageFlagged, MessageReactionAdded, MessageReactionRemoved, MessageUnflagged,
+    MessageDeletedForParticipant, MessageFlagged, MessageReactionAdded, MessageReactionRemoved,
+    MessageUnflagged,
 };
 use crate::models::{MessageDeletion, MessageFlag, Participant, Reaction};
 use crate::{ChatError, Messageable, ParticipantRef};
@@ -93,7 +94,11 @@ impl Message {
         let who = who.participant_ref();
         self.ensure_can_react(&who, reaction).await?;
 
-        if Reaction::query().filter(self.reaction_condition(&who, reaction)).exists().await? {
+        if Reaction::query()
+            .filter(self.reaction_condition(&who, reaction))
+            .exists()
+            .await?
+        {
             return Ok(false);
         }
 
@@ -151,7 +156,11 @@ impl Message {
 
     /// Adds the reaction if `who` hasn't left it, removes it if they have.
     /// Returns `true` when it ends up added.
-    pub async fn toggle_reaction(&self, who: &impl Messageable, reaction: &str) -> laravel::Result<bool> {
+    pub async fn toggle_reaction(
+        &self,
+        who: &impl Messageable,
+        reaction: &str,
+    ) -> laravel::Result<bool> {
         if self.unreact(who, reaction).await? {
             Ok(false)
         } else {
@@ -160,7 +169,11 @@ impl Message {
     }
 
     /// Whether `who` reacted to this message, with `reaction` or with anything.
-    pub async fn has_reacted(&self, who: &impl Messageable, reaction: Option<&str>) -> laravel::Result<bool> {
+    pub async fn has_reacted(
+        &self,
+        who: &impl Messageable,
+        reaction: Option<&str>,
+    ) -> laravel::Result<bool> {
         let mut condition = Reaction::message_id.eq(self.id) & Reaction::by(who);
 
         if let Some(reaction) = reaction {
@@ -180,7 +193,10 @@ impl Message {
     }
 
     /// This message's reactions grouped by reaction, as seen by `viewer`.
-    pub async fn reaction_summary(&self, viewer: &impl Messageable) -> laravel::Result<Vec<ReactionSummary>> {
+    pub async fn reaction_summary(
+        &self,
+        viewer: &impl Messageable,
+    ) -> laravel::Result<Vec<ReactionSummary>> {
         let mut all = Message::reaction_summaries(&[self.id], viewer).await?;
 
         Ok(all.remove(&self.id).unwrap_or_default())
@@ -226,7 +242,11 @@ impl Message {
 
                 let summaries = summaries
                     .into_iter()
-                    .map(|(reaction, (count, reacted, _))| ReactionSummary { reaction, count, reacted })
+                    .map(|(reaction, (count, reacted, _))| ReactionSummary {
+                        reaction,
+                        count,
+                        reacted,
+                    })
                     .collect();
 
                 (message_id, summaries)
@@ -292,9 +312,12 @@ impl Message {
 
     /// A subquery of the ids of the messages `who` deleted for themselves.
     pub(crate) fn deleted_ids_for(who: &ParticipantRef) -> db::Builder {
-        db::table("chat_message_deletions").select(["message_id"]).filter(
-            db::col("messageable_type").eq(who.kind.as_str()) & db::col("messageable_id").eq(who.id),
-        )
+        db::table("chat_message_deletions")
+            .select(["message_id"])
+            .filter(
+                db::col("messageable_type").eq(who.kind.as_str())
+                    & db::col("messageable_id").eq(who.id),
+            )
     }
 
     // ------------------------------------------------------------ flags
@@ -302,7 +325,11 @@ impl Message {
     /// Reports the message on behalf of `who`, with an optional reason of up
     /// to 500 characters. People can't flag their own messages, and flagging
     /// twice keeps the first report. Returns whether a flag was added.
-    pub async fn flag(&self, who: &impl Messageable, reason: Option<&str>) -> laravel::Result<bool> {
+    pub async fn flag(
+        &self,
+        who: &impl Messageable,
+        reason: Option<&str>,
+    ) -> laravel::Result<bool> {
         let who = who.participant_ref();
         let reason = reason.map(str::trim).filter(|r| !r.is_empty());
 
@@ -359,9 +386,13 @@ impl Message {
             return Ok(false);
         }
 
-        MessageUnflagged { conversation_id: self.conversation_id, message_id: self.id, by: who }
-            .dispatch()
-            .await?;
+        MessageUnflagged {
+            conversation_id: self.conversation_id,
+            message_id: self.id,
+            by: who,
+        }
+        .dispatch()
+        .await?;
 
         Ok(true)
     }
@@ -385,7 +416,10 @@ impl Message {
 
     /// Whether anyone has flagged this message.
     pub async fn is_flagged(&self) -> laravel::Result<bool> {
-        MessageFlag::query().filter(MessageFlag::message_id.eq(self.id)).exists().await
+        MessageFlag::query()
+            .filter(MessageFlag::message_id.eq(self.id))
+            .exists()
+            .await
     }
 
     /// Every flag on this message, oldest first.
@@ -398,7 +432,10 @@ impl Message {
     }
 
     /// Which of `message_ids` `viewer` has flagged, in one query.
-    pub async fn flagged_by(message_ids: &[i64], viewer: &impl Messageable) -> laravel::Result<HashSet<i64>> {
+    pub async fn flagged_by(
+        message_ids: &[i64],
+        viewer: &impl Messageable,
+    ) -> laravel::Result<HashSet<i64>> {
         if message_ids.is_empty() {
             return Ok(HashSet::new());
         }
@@ -443,7 +480,10 @@ impl Message {
             .into_iter()
             .filter_map(|row| {
                 let message = messages.remove(&row.message_id)?;
-                Some(FlaggedMessage { message, flag_count: row.flags })
+                Some(FlaggedMessage {
+                    message,
+                    flag_count: row.flags,
+                })
             })
             .collect())
     }

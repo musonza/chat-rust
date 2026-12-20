@@ -79,6 +79,50 @@ By default members can only leave a group; nobody can remove someone else. Set `
 
 An unknown value stops the app from booting. In code, `conversation.remove_participant_as(&actor, &target, rule)` applies the rule, while `remove_participants` is unchecked for the app's own trusted code.
 
+## Bots
+
+A bot is a participant whose replies come from code: a help desk, a command runner, or an AI model. The PHP package let any model (such as a `Bot`) take part in conversations, but answering was left to the app. Here you implement `Bot`, register it, and the package delivers each message meant for the bot and sends its reply.
+
+```rust
+use musonza_chat::{Bot, BotTurn, OutgoingMessage, ParticipantRef, RegistersBots};
+
+struct Assistant { /* your model client */ }
+
+impl Bot for Assistant {
+    fn participant(&self) -> ParticipantRef {
+        ParticipantRef::new("bot", 1)   // no table or model needed
+    }
+
+    fn handle(&self) -> Option<&str> {
+        Some("assistant")               // answers "@assistant" in groups
+    }
+
+    async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+        // turn.transcript(): recent messages, oldest first, each marked from_bot
+        // or not, which maps straight onto a chat model's assistant/user turns.
+        let answer = self.complete(turn.transcript()).await?;
+        Ok(Some(answer.into()))         // None sends nothing
+    }
+}
+
+// src/app.rs
+.with_services(|app| {
+    app.chat_bots().add(Assistant::new());
+})
+
+// Put the bot in conversations like anyone else
+let dm = Conversation::find_or_start_direct(&alice, &ParticipantRef::new("bot", 1)).await?;
+team.add_participants(&[ParticipantRef::new("bot", 1)]).await?;
+```
+
+How it behaves:
+
+- By default a bot answers every message in a direct conversation, and in groups only messages that mention its handle (`@assistant,` counts, `@assistants` does not). Override `should_reply` for commands, keywords or anything else; it runs while the message is sent, so keep it cheap.
+- Replies run in a queued job (`ReplyAsBot`, 3 tries), so a slow model never holds up the request that sent the message. On the `sync` queue connection the reply is sent before `send` returns; with a real queue, run a worker.
+- `turn.history` holds up to `history_limit()` earlier messages (20 by default), as the bot can see them.
+- A message from a registered bot never wakes a bot, so two bots can't reply to each other forever. A bot that is removed or unregistered before its job runs sends nothing.
+- A bot can do more than reply: `turn.conversation` is there to react, send several messages, or return `None` and act elsewhere.
+
 ## HTTP routes
 
 A JSON API that acts as the logged-in user. Mount it with your own prefix and authentication:
@@ -132,6 +176,7 @@ Events, dispatched after each change commits: `ConversationStarted`, `Participan
 | Reaction summaries | One query per message | One query for a whole page, with whether the viewer reacted |
 | HTTP routes | Participant passed in the request; no membership checks | Logged-in user only; members only |
 | Removing members | Any member can remove anyone | Leave-only by default; `admins` or `any_member` by config |
+| Bots | Any model can be a participant; replying is up to the app | A `Bot` trait: the package decides when a bot is addressed and sends its reply from a queued job |
 
 ## Not ported yet
 

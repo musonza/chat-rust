@@ -10,6 +10,7 @@
 //! let inbox = musonza_chat::inbox(&bob, InboxOptions::default()).await?;
 //! ```
 
+pub mod bots;
 mod config;
 mod errors;
 pub mod http;
@@ -24,6 +25,7 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 
+pub use bots::{Bot, BotTurn, Bots, Incoming, RegistersBots, TranscriptLine};
 pub use config::{ChatConfig, MemberRemoval, Role};
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
@@ -46,6 +48,9 @@ impl ServiceProvider for ChatServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
+        // Bind the bot list even when the application registers no bots.
+        app.builder::<Bots>();
+        app.events().listen(bots::on_message_sent);
     }
 
     /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value.

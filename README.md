@@ -79,6 +79,37 @@ By default members can only leave a group; nobody can remove someone else. Set `
 
 An unknown value stops the app from booting. In code, `conversation.remove_participant_as(&actor, &target, rule)` applies the rule, while `remove_participants` is unchecked for the app's own trusted code.
 
+## Encrypting messages
+
+Set `CHAT_ENCRYPT_MESSAGES=true` to encrypt message bodies at rest with the app's `APP_KEY` (default off). New messages are encrypted before they are stored, and an `is_encrypted` column records which ones are, so messages stored before you turned it on stay readable.
+
+Everything the crate returns (`send`, `messages_for`, the HTTP routes) carries plain text in `body`. A message you load with your own query still holds ciphertext; call `message.decrypt()?` (or `Message::decrypt_all(&mut page)?`) once on it.
+
+The app refuses to boot with encryption on and no usable `APP_KEY`. Keys listed in `APP_PREVIOUS_KEYS` still decrypt older messages after a key rotation, but losing every key that encrypted a message makes it unreadable.
+
+## Participant details
+
+The crate only knows participants as a type and an id. To show names and avatars, bind a `ParticipantDetails` hook; the HTTP routes then add `details` to every participant (in conversations and inbox entries) and `sender_details` to every message:
+
+```rust
+use musonza_chat::{DetailsMap, ParticipantDetails, ParticipantRef, details_fn};
+
+Application::configure()
+    .with_services(|app| {
+        app.instance_as::<dyn ParticipantDetails>(details_fn(|people: Vec<ParticipantRef>| async move {
+            let ids: Vec<i64> = people.iter().filter(|p| p.kind == "user").map(|p| p.id).collect();
+            let users = User::query().filter(User::id.is_in(ids)).get().await?;
+
+            Ok(users
+                .into_iter()
+                .map(|u| (ParticipantRef::new("user", u.id), json!({ "name": u.name, "avatar": u.avatar_url })))
+                .collect::<DetailsMap>())
+        }));
+    })
+```
+
+The hook gets every participant a response mentions in one call, without duplicates, so it can load them in one query. Anyone it leaves out gets `null`, which is also what everyone gets until you bind a hook. For your own responses, `musonza_chat::participant_details(people).await?` calls the same hook. You can also implement the `ParticipantDetails` trait on a struct instead of using `details_fn`.
+
 ## HTTP routes
 
 A JSON API that acts as the logged-in user. Mount it with your own prefix and authentication:
@@ -95,7 +126,7 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 
 | Method | Path | Does |
 | --- | --- | --- |
-| GET | `/conversations?archived=&limit=` | Inbox with unread counts |
+| GET | `/conversations?archived=&limit=` | Inbox with unread counts and each conversation's participants |
 | POST | `/conversations` | Start a group (`participant_ids`, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
 | GET | `/conversations/{id}` | Conversation, participants, unread count |
 | PATCH | `/conversations/{id}` | Rename or replace data |
@@ -132,10 +163,12 @@ Events, dispatched after each change commits: `ConversationStarted`, `Participan
 | Reaction summaries | One query per message | One query for a whole page, with whether the viewer reacted |
 | HTTP routes | Participant passed in the request; no membership checks | Logged-in user only; members only |
 | Removing members | Any member can remove anyone | Leave-only by default; `admins` or `any_member` by config |
+| Encrypted bodies | `encrypt_messages` config | `CHAT_ENCRYPT_MESSAGES`, with the same `is_encrypted` hybrid mode, and a boot check for a missing key |
+| Participant details | `getParticipantDetails()` per model, called once per participant | One batched hook call per response, added to participants and message senders |
 
 ## Not ported yet
 
-Per-message delete and flagging for one user, encrypted bodies, broadcasting over Reverb, and a participant details hook. Each fits the new schema as an addition.
+Per-message delete and flagging for one user, and broadcasting over Reverb. Each fits the new schema as an addition.
 
 ## Tests
 

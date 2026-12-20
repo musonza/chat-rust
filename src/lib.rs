@@ -11,6 +11,7 @@
 //! ```
 
 mod config;
+mod details;
 mod errors;
 pub mod http;
 pub mod events;
@@ -25,6 +26,9 @@ use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 
 pub use config::{ChatConfig, MemberRemoval, Role};
+pub use details::{
+    DetailsFn, DetailsFuture, DetailsMap, NoDetails, ParticipantDetails, details_fn, participant_details,
+};
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
 pub use models::MessagePage;
@@ -44,13 +48,25 @@ impl ServiceProvider for ChatServiceProvider {
         config.discover(env!("CARGO_CRATE_NAME"), env);
     }
 
+    /// Adds the migrations, and binds [`NoDetails`] as the
+    /// [`ParticipantDetails`] hook. The application replaces it by binding
+    /// its own in `with_services`, which runs after providers.
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
+        app.instance_as::<dyn ParticipantDetails>(std::sync::Arc::new(NoDetails));
     }
 
-    /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value.
+    /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value, or with
+    /// `CHAT_ENCRYPT_MESSAGES` on and no usable `APP_KEY`.
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        app.config().section::<ChatConfig>().removal()?;
+        let config = app.config().section::<ChatConfig>();
+        config.removal()?;
+
+        if config.encrypt_messages {
+            laravel::crypt::Encrypter::from_config(&app.config().app).map_err(|error| {
+                laravel::abort_with(500, format!("CHAT_ENCRYPT_MESSAGES is on, but {error}."))
+            })?;
+        }
 
         Ok(())
     }

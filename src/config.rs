@@ -9,6 +9,11 @@ pub struct ChatConfig {
     /// members can only leave), `admins`, or `any_member`.
     #[env("CHAT_MEMBER_REMOVAL", default = "leave_only")]
     pub member_removal: String,
+
+    /// Encrypt message bodies at rest with the application's `APP_KEY`.
+    /// Messages stored before this was turned on stay readable.
+    #[env("CHAT_ENCRYPT_MESSAGES", default = false)]
+    pub encrypt_messages: bool,
 }
 
 impl ChatConfig {

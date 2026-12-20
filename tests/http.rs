@@ -3,7 +3,7 @@ mod common;
 use laravel::auth::{Authenticatable, Authenticate, RequestGuard};
 use laravel::hash::PasswordHash;
 use laravel::testing::prelude::*;
-use musonza_chat::{Messageable, NewConversation, ParticipantRef};
+use musonza_chat::{DetailsMap, Messageable, NewConversation, ParticipantDetails, ParticipantRef, details_fn};
 use serde_json::{Value, json};
 
 /// A stand-in for an application's user model.
@@ -336,4 +336,166 @@ async fn admins_can_remove_when_configured() {
         .assert_json_path("role", "admin");
 
     app.delete(format!("{base}/participants/3")).acting_as(&BOB).await.assert_no_content();
+}
+
+// ------------------------------------------------------- participant details
+
+/// Knows users 1 and 2 by name; user 3 is unknown to it.
+fn with_details() -> laravel::foundation::ApplicationBuilder {
+    configure().with_services(|app| {
+        app.instance_as::<dyn ParticipantDetails>(details_fn(|people: Vec<ParticipantRef>| async move {
+            Ok(people
+                .into_iter()
+                .filter_map(|who| {
+                    let name = match (who.kind.as_str(), who.id) {
+                        ("user", 1) => "Alice",
+                        ("user", 2) => "Bob",
+                        _ => return None,
+                    };
+                    Some((who, json!({ "name": name })))
+                })
+                .collect::<DetailsMap>())
+        }));
+    })
+}
+
+#[laravel::test(app = create)]
+async fn details_are_null_without_a_hook(app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::direct(&ALICE, &BOB).start().await?;
+    conversation.send(&ALICE, "Hi").await?;
+    let base = format!("/api/chat/conversations/{}", conversation.id);
+
+    app.get(&base).acting_as(&BOB).await.assert_ok().assert_json_path("participants.0.details", Value::Null);
+    app.get(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .await
+        .assert_json_path("0.sender_details", Value::Null);
+
+    Ok(())
+}
+
+fn details_app() -> Application {
+    with_details().create()
+}
+
+#[laravel::test(app = details_app)]
+async fn the_hook_fills_in_participants_and_senders(app: Application) -> laravel::Result<()> {
+
+    let created = app
+        .post("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .json(json!({ "participant_ids": [2, 3], "name": "Trip" }))
+        .await;
+    created
+        .assert_created()
+        .assert_json_path("participants.0.details.name", "Alice")
+        .assert_json_path("participants.1.details.name", "Bob")
+        .assert_json_path("participants.2.details", Value::Null);
+    let base = format!("/api/chat/conversations/{}", id_of(&created.json()));
+
+    app.post(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .json(json!({ "body": "Hello" }))
+        .await
+        .assert_created()
+        .assert_json_path("sender_details.name", "Bob");
+
+    app.post(format!("{base}/messages"))
+        .acting_as(&CAROL)
+        .json(json!({ "body": "Hey" }))
+        .await
+        .assert_created()
+        .assert_json_path("sender_details", Value::Null);
+
+    app.get(format!("{base}/messages"))
+        .acting_as(&ALICE)
+        .await
+        .assert_ok()
+        .assert_json_path("0.sender_details", Value::Null)
+        .assert_json_path("1.sender_details.name", "Bob");
+
+    app.put(format!("{base}/participants/2/role"))
+        .acting_as(&ALICE)
+        .json(json!({ "role": "admin" }))
+        .await
+        .assert_ok()
+        .assert_json_path("details.name", "Bob");
+
+    Ok(())
+}
+
+#[laravel::test(app = details_app)]
+async fn the_inbox_shows_who_each_conversation_is_with(app: Application) -> laravel::Result<()> {
+    let mut dm = NewConversation::direct(&ALICE, &BOB).start().await?;
+    dm.send(&BOB, "Ping").await?;
+
+    app.get("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .await
+        .assert_ok()
+        .assert_json_path("0.conversation.id", dm.id)
+        .assert_json_count_at("0.participants", 2)
+        .assert_json_path("0.participants.1.details.name", "Bob");
+
+    Ok(())
+}
+
+static HOOK_CALLS: std::sync::Mutex<Vec<Vec<ParticipantRef>>> = std::sync::Mutex::new(Vec::new());
+
+fn counting_app() -> Application {
+    configure()
+        .with_services(|app| {
+            app.instance_as::<dyn ParticipantDetails>(details_fn(|people: Vec<ParticipantRef>| {
+                HOOK_CALLS.lock().unwrap().push(people);
+                async { Ok(DetailsMap::new()) }
+            }));
+        })
+        .create()
+}
+
+#[laravel::test(app = counting_app)]
+async fn the_hook_is_asked_once_per_response_without_duplicates(app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
+        .start()
+        .await?;
+    for _ in 0..3 {
+        conversation.send(&ALICE, "Again").await?;
+    }
+    conversation.send(&BOB, "Fine").await?;
+
+    app.get(format!("/api/chat/conversations/{}/messages", conversation.id))
+        .acting_as(&BOB)
+        .await
+        .assert_ok();
+
+    let calls = HOOK_CALLS.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0], vec![ALICE.participant_ref(), BOB.participant_ref()]);
+
+    Ok(())
+}
+
+fn encrypting_app() -> Application {
+    configure().with_env("CHAT_ENCRYPT_MESSAGES", "true").create()
+}
+
+#[laravel::test(app = encrypting_app)]
+async fn encrypted_messages_read_as_plain_text(app: Application) -> laravel::Result<()> {
+    let conversation = NewConversation::direct(&ALICE, &BOB).start().await?;
+    let base = format!("/api/chat/conversations/{}", conversation.id);
+
+    app.post(format!("{base}/messages"))
+        .acting_as(&ALICE)
+        .json(json!({ "body": "Secret" }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "body": "Secret", "is_encrypted": true }));
+
+    app.get(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .await
+        .assert_ok()
+        .assert_json_path("0.body", "Secret");
+
+    Ok(())
 }

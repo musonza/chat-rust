@@ -19,7 +19,13 @@ pub struct Message {
     #[serde(rename = "type")]
     #[default]
     pub kind: String,
+    /// The message text. Messages from this crate's APIs always carry plain
+    /// text here, even when [`is_encrypted`](Self::is_encrypted) is set; a
+    /// message loaded with your own query needs [`decrypt`](Self::decrypt).
     pub body: String,
+    /// Whether the database stores `body` encrypted (`CHAT_ENCRYPT_MESSAGES`).
+    #[default]
+    pub is_encrypted: bool,
     pub data: Option<serde_json::Value>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -41,6 +47,25 @@ impl Message {
 
     pub fn is_from(&self, who: &impl Messageable) -> bool {
         self.sender() == who.participant_ref()
+    }
+
+    /// Replaces an encrypted `body` with its plain text. The crate's own
+    /// APIs already do this, so call it only on messages loaded with your own
+    /// query, and only once. Plain messages are left as they are.
+    ///
+    /// Fails when neither `APP_KEY` nor a key in `APP_PREVIOUS_KEYS` can
+    /// decrypt the body.
+    pub fn decrypt(&mut self) -> laravel::Result<()> {
+        if self.is_encrypted {
+            self.body = laravel::crypt::decrypt_string(&self.body)?;
+        }
+
+        Ok(())
+    }
+
+    /// [`decrypt`](Self::decrypt) for a page of messages.
+    pub fn decrypt_all(messages: &mut [Message]) -> laravel::Result<()> {
+        messages.iter_mut().try_for_each(Message::decrypt)
     }
 
     async fn ensure_can_react(&self, who: &ParticipantRef, reaction: &str) -> laravel::Result<()> {

@@ -22,11 +22,14 @@ use laravel::config::Section;
 use laravel::http::{Created, NoContent};
 use laravel::model::update;
 use laravel::prelude::*;
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::{
-    ChatConfig, ChatError, Conversation, InboxEntry, InboxOptions, Message, MessagePage, Messageable,
-    NewConversation, OutgoingMessage, Participant, ParticipantRef, ReactionSummary, Role, inbox,
+    ChatConfig, ChatError, Conversation, DetailsMap, InboxEntry, InboxOptions, Message, MessagePage,
+    Messageable, NewConversation, OutgoingMessage, Participant, ParticipantRef, ReactionSummary, Role,
+    inbox, participant_details,
 };
 
 /// Registers the chat routes for the user type `U`.
@@ -143,18 +146,37 @@ pub struct StoreReaction {
 
 // ---------------------------------------------------------------- outputs
 
+/// A participant with what the app's [`ParticipantDetails`](crate::ParticipantDetails)
+/// hook says about them, or `null`.
+#[derive(Serialize)]
+pub struct ParticipantView {
+    #[serde(flatten)]
+    pub participant: Participant,
+    pub details: Option<serde_json::Value>,
+}
+
 #[derive(Serialize)]
 pub struct ConversationView {
     #[serde(flatten)]
     pub conversation: Conversation,
-    pub participants: Vec<Participant>,
+    pub participants: Vec<ParticipantView>,
     pub unread_count: u64,
+}
+
+/// An inbox row, with the conversation's participants and their details,
+/// so a client can show who a direct conversation is with.
+#[derive(Serialize)]
+pub struct InboxEntryView {
+    #[serde(flatten)]
+    pub entry: InboxEntry,
+    pub participants: Vec<ParticipantView>,
 }
 
 #[derive(Serialize)]
 pub struct MessageView {
     #[serde(flatten)]
     pub message: Message,
+    pub sender_details: Option<serde_json::Value>,
     pub reactions: Vec<ReactionSummary>,
 }
 
@@ -189,11 +211,44 @@ fn same_kind(me: &ParticipantRef, ids: &[i64]) -> Vec<ParticipantRef> {
     ids.iter().map(|id| ParticipantRef::new(me.kind.clone(), *id)).collect()
 }
 
+fn with_details(participants: Vec<Participant>, details: &DetailsMap) -> Vec<ParticipantView> {
+    participants
+        .into_iter()
+        .map(|participant| {
+            let details = details.get(&participant.who()).cloned();
+            ParticipantView { participant, details }
+        })
+        .collect()
+}
+
 async fn view(conversation: Conversation, me: &ParticipantRef) -> laravel::Result<ConversationView> {
     let participants = conversation.participants().await?;
+    let details = participant_details(participants.iter().map(Participant::who)).await?;
     let unread_count = conversation.unread_count(me).await?;
 
-    Ok(ConversationView { conversation, participants, unread_count })
+    Ok(ConversationView {
+        conversation,
+        participants: with_details(participants, &details),
+        unread_count,
+    })
+}
+
+async fn message_views(
+    messages: Vec<Message>,
+    me: &ParticipantRef,
+) -> laravel::Result<Vec<MessageView>> {
+    let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
+    let mut reactions = Message::reaction_summaries(&ids, me).await?;
+    let details = participant_details(messages.iter().map(Message::sender)).await?;
+
+    Ok(messages
+        .into_iter()
+        .map(|message| {
+            let reactions = reactions.remove(&message.id).unwrap_or_default();
+            let sender_details = details.get(&message.sender()).cloned();
+            MessageView { message, sender_details, reactions }
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------- handlers
@@ -202,10 +257,38 @@ async fn view(conversation: Conversation, me: &ParticipantRef) -> laravel::Resul
 pub async fn index<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Query(query): Query<InboxQuery>,
-) -> laravel::Result<Json<Vec<InboxEntry>>> {
+) -> laravel::Result<Json<Vec<InboxEntryView>>> {
     let options = InboxOptions { archived: query.archived, limit: query.limit };
+    let entries = inbox(&user, options).await?;
 
-    Ok(Json(inbox(&user, options).await?))
+    // Everyone in the listed conversations in one query, and one call to
+    // the details hook for all of them.
+    let ids: Vec<i64> = entries.iter().map(|e| e.conversation.id).collect();
+    let participants = if ids.is_empty() {
+        Vec::new()
+    } else {
+        Participant::query()
+            .filter(Participant::conversation_id.is_in(ids))
+            .order_by(Participant::id)
+            .get()
+            .await?
+    };
+    let details = participant_details(participants.iter().map(Participant::who)).await?;
+
+    let mut by_conversation: HashMap<i64, Vec<Participant>> = HashMap::new();
+    for participant in participants {
+        by_conversation.entry(participant.conversation_id).or_default().push(participant);
+    }
+
+    Ok(Json(
+        entries
+            .into_iter()
+            .map(|entry| {
+                let participants = by_conversation.remove(&entry.conversation.id).unwrap_or_default();
+                InboxEntryView { entry, participants: with_details(participants, &details) }
+            })
+            .collect(),
+    ))
 }
 
 /// `POST /conversations`: starts a conversation. A direct conversation that
@@ -314,12 +397,16 @@ pub async fn set_role<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, participant_id)): Params<(i64, i64)>,
     Valid(input): Valid<SetRole>,
-) -> laravel::Result<Json<Participant>> {
+) -> laravel::Result<Json<ParticipantView>> {
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
     let target = ParticipantRef::new(me.kind.clone(), participant_id);
 
-    Ok(Json(conversation.set_role_as(&me, &target, input.role).await?))
+    let participant = conversation.set_role_as(&me, &target, input.role).await?;
+    let mut details = participant_details([participant.who()]).await?;
+    let details = details.remove(&participant.who());
+
+    Ok(Json(ParticipantView { participant, details }))
 }
 
 /// `GET /conversations/{conversation}/messages?before=&limit=`: newest first,
@@ -335,18 +422,7 @@ pub async fn messages<U: Authenticatable + Messageable>(
     let page = MessagePage { before: query.before, limit: query.limit };
     let messages = conversation.messages_for(&me, page).await?;
 
-    let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
-    let mut reactions = Message::reaction_summaries(&ids, &me).await?;
-
-    Ok(Json(
-        messages
-            .into_iter()
-            .map(|message| {
-                let reactions = reactions.remove(&message.id).unwrap_or_default();
-                MessageView { message, reactions }
-            })
-            .collect(),
-    ))
+    Ok(Json(message_views(messages, &me).await?))
 }
 
 /// `POST /conversations/{conversation}/messages`
@@ -367,8 +443,9 @@ pub async fn send<U: Authenticatable + Messageable>(
     }
 
     let message = conversation.send(&me, outgoing).await?;
+    let mut views = message_views(vec![message], &me).await?;
 
-    Ok(Created(MessageView { message, reactions: Vec::new() }))
+    Ok(Created(views.remove(0)))
 }
 
 /// `POST /conversations/{conversation}/read`

@@ -4,7 +4,7 @@ use laravel::time::Timestamp;
 
 use crate::events::{MessageSent, ParticipantsJoined, ParticipantsLeft};
 use crate::models::{Message, Participant};
-use crate::{ChatError, MemberRemoval, Messageable, OutgoingMessage, ParticipantRef, Role};
+use crate::{ChatConfig, ChatError, MemberRemoval, Messageable, OutgoingMessage, ParticipantRef, Role};
 
 #[model(table = "chat_conversations")]
 pub struct Conversation {
@@ -252,13 +252,21 @@ impl Conversation {
         let sender = from.participant_ref();
         let mut participant = self.require_participation(&sender).await?;
 
-        let sent = db::transaction(async |_| {
+        let encrypt = laravel::config().section::<ChatConfig>().encrypt_messages;
+        let stored_body = if encrypt {
+            laravel::crypt::encrypt_string(&message.body)?
+        } else {
+            message.body.clone()
+        };
+
+        let mut sent = db::transaction(async |_| {
             let sent = create!(Message {
                 conversation_id: self.id,
                 sender_type: sender.kind.as_str(),
                 sender_id: sender.id,
                 kind: message.kind.as_str(),
-                body: message.body.as_str(),
+                body: stored_body.as_str(),
+                is_encrypted: encrypt,
                 data: message.data.clone(),
             })
             .await?;
@@ -274,6 +282,9 @@ impl Conversation {
             Ok(sent)
         })
         .await?;
+
+        // Hand back the plain text, as every read path does.
+        sent.body = message.body;
 
         MessageSent {
             conversation_id: self.id,
@@ -302,12 +313,16 @@ impl Conversation {
             condition = condition & Message::id.lt(before);
         }
 
-        Message::query()
+        let mut messages = Message::query()
             .filter(condition)
             .order_by(Message::id.desc())
             .limit(page.limit)
             .get()
-            .await
+            .await?;
+
+        Message::decrypt_all(&mut messages)?;
+
+        Ok(messages)
     }
 
     /// How many messages from others `who` has not read yet.

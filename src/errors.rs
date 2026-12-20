@@ -24,6 +24,10 @@ pub enum ChatError {
     #[status(403)]
     NotAParticipant(String),
 
+    #[error("A reaction must be 1 to 50 characters.")]
+    #[status(422)]
+    InvalidReaction,
+
     #[error("A message body can't be empty.")]
     #[status(422)]
     EmptyMessage,

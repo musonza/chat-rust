@@ -28,3 +28,19 @@ pub struct MessageSent {
     pub message_id: i64,
     pub sender: ParticipantRef,
 }
+
+#[derive(Debug, Clone, Event)]
+pub struct MessageReactionAdded {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub reaction: String,
+    pub by: ParticipantRef,
+}
+
+#[derive(Debug, Clone, Event)]
+pub struct MessageReactionRemoved {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub reaction: String,
+    pub by: ParticipantRef,
+}

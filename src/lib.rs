@@ -24,7 +24,7 @@ use laravel::foundation::ServiceProvider;
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
 pub use models::MessagePage;
-pub use models::{Conversation, Message, Participant};
+pub use models::{Conversation, Message, Participant, Reaction, ReactionSummary};
 pub use new_conversation::NewConversation;
 pub use outgoing::OutgoingMessage;
 pub use participant_ref::{Messageable, ParticipantRef};

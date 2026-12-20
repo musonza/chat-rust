@@ -1,0 +1,23 @@
+use laravel::db::Transaction;
+
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("chat_reactions", |table| {
+            table.id();
+            table
+                .foreign_id("message_id")
+                .references("chat_messages")
+                .cascade_on_delete();
+            table.string("messageable_type");
+            table.big_integer("messageable_id");
+            // An emoji or a name such as `like`.
+            table.string("reaction").length(50);
+            table.timestamps();
+
+            // One of each reaction per person per message.
+            table
+                .unique(["message_id", "messageable_type", "messageable_id", "reaction"])
+                .name("chat_reactions_once_unique");
+        })
+        .await
+}

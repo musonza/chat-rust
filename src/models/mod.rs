@@ -3,16 +3,20 @@
 
 pub(crate) mod attachment;
 mod conversation;
+mod mention;
 mod message;
 mod message_deletion;
 mod message_flag;
+mod message_pin;
 mod participant;
 mod reaction;
 
 pub use attachment::Attachment;
 pub use conversation::{Conversation, ConversationChanges, MessagePage};
+pub use mention::{Mention, mentions_of};
 pub use message::{FlaggedMessage, Message, ReactionSummary, ReplyPreview};
 pub use message_deletion::MessageDeletion;
 pub use message_flag::MessageFlag;
+pub use message_pin::MessagePin;
 pub use participant::Participant;
 pub use reaction::Reaction;

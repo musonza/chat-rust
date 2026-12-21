@@ -1,6 +1,6 @@
 # Notes for coding agents
 
-`musonza-chat` is a Laravel for Rust package: conversations, participants, messages, reactions, per-user delete and flagging, live broadcasting, encryption at rest, a participant details hook, JSON routes and bots. It is a redesign of the PHP package musonza/chat, not a line-by-line port; the README's "What changed" table records the deliberate differences.
+`musonza-chat` is a Laravel for Rust package: conversations, participants, messages, reactions, mentions, pins, muting and unread notifications, per-user delete and flagging, live broadcasting, encryption at rest, a participant details hook, JSON routes and bots. It is a redesign of the PHP package musonza/chat, not a line-by-line port; the README's "What changed" table records the deliberate differences.
 
 ## Build and test
 
@@ -17,10 +17,11 @@
 
 ## Layout
 
-- `src/models/`: `Conversation`, `Participant`, `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`, `Attachment`.
+- `src/models/`: `Conversation`, `Participant` (also mute and conversation pins), `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`, `Attachment`, `MessagePin` (message pins), `Mention` (mentions and the mentions feed).
 - `src/attachments.rs`: `NewAttachment`, limits, and writing files to the storage disk.
 - `src/search.rs`: message search; full-text on PostgreSQL/MySQL, a word-match fallback on SQLite.
-- `src/http.rs`: routes that act as the logged-in user; non-members get 404. `openapi.yaml` documents them.
+- `src/http.rs`: routes that act as the logged-in user; non-members get 404. `src/http/pins_and_mutes.rs` holds the mute, pin and mentions routes. `openapi.yaml` documents them all.
+- `src/notifications.rs`: the `UnreadNotifier` hook, `UnreadMessages` (a ready-made notification) and the delayed `NotifyUnread` job. `notified_through_message_id` on participants makes one notification per burst.
 - `src/details.rs`: the `ParticipantDetails` hook for names and avatars.
 - `src/bots.rs`: the `Bot` trait, the `Bots` registry, the `ReplyAsBot` job and `ReplyStream` (streamed replies, published with `broadcasting::publish_now`).
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.

@@ -22,6 +22,7 @@ pub mod http;
 mod inbox;
 pub mod models;
 mod new_conversation;
+pub mod notifications;
 mod outgoing;
 mod participant_ref;
 mod search;
@@ -40,11 +41,14 @@ pub use details::{
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
 pub use models::{
-    Attachment, Conversation, FlaggedMessage, Message, MessageDeletion, MessageFlag, Participant,
-    Reaction, ReactionSummary, ReplyPreview,
+    Attachment, Conversation, FlaggedMessage, Mention, Message, MessageDeletion, MessageFlag,
+    MessagePin, Participant, Reaction, ReactionSummary, ReplyPreview, mentions_of,
 };
 pub use models::{ConversationChanges, MessagePage};
 pub use new_conversation::NewConversation;
+pub use notifications::{
+    RegistersUnreadNotifier, UnreadMessages, UnreadNotifications, UnreadNotifier,
+};
 pub use outgoing::OutgoingMessage;
 pub use participant_ref::{Messageable, ParticipantRef};
 pub use search::{MessageSearch, search_messages};
@@ -69,6 +73,9 @@ impl ServiceProvider for ChatServiceProvider {
         // Bind the bot list even when the application registers no bots.
         app.builder::<Bots>();
         app.events().listen(bots::on_message_sent);
+        // Bind the notifier slot even when the application sets none.
+        app.builder::<UnreadNotifications>();
+        app.events().listen(notifications::on_message_sent);
     }
 
     /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value, a

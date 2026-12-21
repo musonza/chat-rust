@@ -63,6 +63,25 @@ pub struct ChatConfig {
     /// How many minutes a signed attachment link works.
     #[env("CHAT_ATTACHMENT_URL_MINUTES", default = 30)]
     pub attachment_url_minutes: u64,
+
+    /// How many minutes a message must sit unread before its recipients
+    /// are notified, when the app has registered an
+    /// [`UnreadNotifier`](crate::UnreadNotifier). `0` notifies as soon as a
+    /// queue worker picks the job up.
+    #[env("CHAT_NOTIFY_AFTER_MINUTES", default = 10)]
+    pub notify_after_minutes: u64,
+
+    /// Whether unread notifications quote the messages. Turn this off to
+    /// keep message text out of email, SMS and Slack, for example when
+    /// bodies are encrypted at rest.
+    #[env("CHAT_NOTIFY_PREVIEWS", default = true)]
+    pub notify_previews: bool,
+
+    /// A link to a conversation in the app, put in unread notifications,
+    /// with `{conversation}` standing for its id, such as
+    /// `https://example.com/chat/{conversation}`. Empty leaves links out.
+    #[env("CHAT_CONVERSATION_URL", default = "")]
+    pub conversation_url: String,
 }
 
 impl ChatConfig {

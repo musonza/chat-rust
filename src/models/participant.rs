@@ -1,5 +1,5 @@
 use laravel::db::Condition;
-use laravel::model::model;
+use laravel::model::{model, update};
 use laravel::time::Timestamp;
 
 use crate::{Messageable, ParticipantRef, Role};
@@ -29,6 +29,15 @@ pub struct Participant {
     pub archived_at: Option<Timestamp>,
     /// Free-form per-member JSON, such as notification preferences.
     pub settings: Option<serde_json::Value>,
+    /// When the participant muted the conversation; see [`is_muted`](Self::is_muted).
+    pub muted_at: Option<Timestamp>,
+    /// When the mute ends. `None` with [`muted_at`](Self::muted_at) set
+    /// means until they unmute.
+    pub muted_until: Option<Timestamp>,
+    /// When the participant pinned the conversation to the top of their inbox.
+    pub pinned_at: Option<Timestamp>,
+    /// The newest message an unread notification has told them about.
+    pub notified_through_message_id: Option<i64>,
     /// When the member joined.
     pub created_at: Timestamp,
     /// When the row last changed.
@@ -51,10 +60,89 @@ impl Participant {
         self.archived_at.is_some()
     }
 
+    /// Whether the conversation is muted for this participant right now.
+    /// A mute with an end time in the past no longer counts.
+    pub fn is_muted(&self) -> bool {
+        self.muted_at.is_some()
+            && self
+                .muted_until
+                .is_none_or(|until| until > laravel::now().timestamp())
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pinned_at.is_some()
+    }
+
     /// Rows that belong to `who`, in any conversation.
     pub fn of(who: &impl Messageable) -> Condition {
         let who = who.participant_ref();
 
         Participant::messageable_type.eq(who.kind) & Participant::messageable_id.eq(who.id)
+    }
+}
+
+impl crate::Conversation {
+    /// Mutes the conversation for `who` until `until`, or until they unmute
+    /// when `None`. A muted conversation still collects unread messages, but
+    /// sends no unread notifications, except for messages that mention them.
+    /// Muting again replaces the end time.
+    pub async fn mute(
+        &self,
+        who: &impl Messageable,
+        until: Option<Timestamp>,
+    ) -> laravel::Result<Participant> {
+        let mut participant = self.require_participation(who).await?;
+
+        update!(participant {
+            muted_at: laravel::now().timestamp(),
+            muted_until: until,
+        })
+        .await?;
+
+        Ok(participant)
+    }
+
+    /// Unmutes the conversation for `who`.
+    pub async fn unmute(&self, who: &impl Messageable) -> laravel::Result<Participant> {
+        let mut participant = self.require_participation(who).await?;
+
+        if participant.muted_at.is_some() {
+            update!(participant {
+                muted_at: None::<Timestamp>,
+                muted_until: None::<Timestamp>,
+            })
+            .await?;
+        }
+
+        Ok(participant)
+    }
+
+    /// Pins the conversation to the top of `who`'s inbox. Only they see it
+    /// pinned. Pinning again keeps the first pin time.
+    pub async fn pin_for(&self, who: &impl Messageable) -> laravel::Result<Participant> {
+        let mut participant = self.require_participation(who).await?;
+
+        if participant.pinned_at.is_none() {
+            update!(participant {
+                pinned_at: laravel::now().timestamp()
+            })
+            .await?;
+        }
+
+        Ok(participant)
+    }
+
+    /// Unpins the conversation from `who`'s inbox.
+    pub async fn unpin_for(&self, who: &impl Messageable) -> laravel::Result<Participant> {
+        let mut participant = self.require_participation(who).await?;
+
+        if participant.pinned_at.is_some() {
+            update!(participant {
+                pinned_at: None::<Timestamp>
+            })
+            .await?;
+        }
+
+        Ok(participant)
     }
 }

@@ -5,8 +5,10 @@ use laravel::model::{create, model, update};
 use laravel::time::Timestamp;
 
 use crate::broadcasting::dispatch;
-use crate::events::{MessageSent, MessagesRead, ParticipantsJoined, ParticipantsLeft};
-use crate::models::{Attachment, Message, Participant, ReplyPreview};
+use crate::events::{
+    MessageSent, MessagesRead, ParticipantsJoined, ParticipantsLeft, ParticipantsMentioned,
+};
+use crate::models::{Attachment, Mention, Message, Participant, ReplyPreview};
 use crate::{
     ChatConfig, ChatError, MemberRemoval, Messageable, OutgoingMessage, ParticipantRef, Role,
 };
@@ -148,7 +150,10 @@ impl Conversation {
             .await
     }
 
-    async fn require_participation(&self, who: &impl Messageable) -> laravel::Result<Participant> {
+    pub(crate) async fn require_participation(
+        &self,
+        who: &impl Messageable,
+    ) -> laravel::Result<Participant> {
         match self.participation(who).await? {
             Some(participant) => Ok(participant),
             None => Err(ChatError::NotAParticipant(who.participant_ref().key()).into()),
@@ -445,11 +450,13 @@ impl Conversation {
             })
             .await?;
 
-            Ok((sent, attachments))
+            let mentioned = Mention::store(&sent, &message.mentions).await?;
+
+            Ok((sent, attachments, mentioned))
         })
         .await;
 
-        let (mut sent, attachments) = match saved {
+        let (mut sent, attachments, mentioned) = match saved {
             Ok(saved) => saved,
             Err(error) => {
                 crate::attachments::remove(&files).await;
@@ -463,12 +470,22 @@ impl Conversation {
         let event = MessageSent {
             conversation_id: self.id,
             message_id: sent.id,
-            sender,
+            sender: sender.clone(),
             message: sent.clone(),
             attachments,
         };
         event.publish_now().await;
         dispatch(event).await?;
+
+        if !mentioned.is_empty() {
+            dispatch(ParticipantsMentioned {
+                conversation_id: self.id,
+                message_id: sent.id,
+                by: sender,
+                participants: mentioned,
+            })
+            .await?;
+        }
 
         Ok(sent)
     }

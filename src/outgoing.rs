@@ -1,4 +1,4 @@
-use crate::NewAttachment;
+use crate::{Messageable, NewAttachment, ParticipantRef};
 
 /// A message about to be sent. A plain `&str` or `String` becomes a text
 /// message; use the builder for other types, extra data, attachments or a
@@ -17,6 +17,9 @@ pub struct OutgoingMessage {
     /// The message this one replies to, which must be in the same
     /// conversation.
     pub reply_to_id: Option<i64>,
+    /// Participants the message mentions. Only people in the conversation
+    /// are stored; see [`mention`](Self::mention).
+    pub mentions: Vec<ParticipantRef>,
 }
 
 impl OutgoingMessage {
@@ -28,6 +31,7 @@ impl OutgoingMessage {
             data: None,
             attachments: Vec::new(),
             reply_to_id: None,
+            mentions: Vec::new(),
         }
     }
 
@@ -54,6 +58,21 @@ impl OutgoingMessage {
     /// Makes the message a reply to `message_id`.
     pub fn reply_to(mut self, message_id: i64) -> Self {
         self.reply_to_id = Some(message_id);
+        self
+    }
+
+    /// Mentions a participant. The package doesn't read `@names` out of the
+    /// body, since only the app knows its usernames: resolve them and pass
+    /// who they are here. Mentions of people outside the conversation, and
+    /// of the sender, are dropped.
+    pub fn mention(mut self, who: &impl Messageable) -> Self {
+        self.mentions.push(who.participant_ref());
+        self
+    }
+
+    /// Mentions several participants; see [`mention`](Self::mention).
+    pub fn mentions(mut self, people: impl IntoIterator<Item = ParticipantRef>) -> Self {
+        self.mentions.extend(people);
         self
     }
 }

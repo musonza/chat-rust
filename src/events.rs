@@ -346,3 +346,69 @@ pub struct MessageUnflagged {
     /// Who withdrew the flag.
     pub by: ParticipantRef,
 }
+
+/// `by` pinned a message for everyone in the conversation. Broadcast on the
+/// conversation's channel.
+#[derive(Debug, Clone, Event)]
+#[event(broadcast)]
+pub struct MessagePinned {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub by: ParticipantRef,
+}
+
+impl Broadcast for MessagePinned {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![conversation_channel(self.conversation_id)?])
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled()
+    }
+}
+
+/// `by` unpinned a message. Broadcast on the conversation's channel. Unsending
+/// a pinned message unpins it without this event; [`MessageUnsent`] covers it.
+#[derive(Debug, Clone, Event)]
+#[event(broadcast)]
+pub struct MessageUnpinned {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub by: ParticipantRef,
+}
+
+impl Broadcast for MessageUnpinned {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![conversation_channel(self.conversation_id)?])
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled()
+    }
+}
+
+/// A message mentioned these participants. Broadcast on each one's own
+/// channel, so their app can badge the conversation even when it isn't open.
+/// The message itself arrives with [`MessageSent`].
+#[derive(Debug, Clone, Event)]
+#[event(broadcast)]
+pub struct ParticipantsMentioned {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub by: ParticipantRef,
+    pub participants: Vec<ParticipantRef>,
+}
+
+impl Broadcast for ParticipantsMentioned {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(self
+            .participants
+            .iter()
+            .filter_map(participant_channel)
+            .collect())
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled() && !self.participants.is_empty()
+    }
+}

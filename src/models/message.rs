@@ -10,7 +10,9 @@ use crate::events::{
     MessageDeletedForParticipant, MessageEdited, MessageFlagged, MessageReactionAdded,
     MessageReactionRemoved, MessageRestoredForParticipant, MessageUnflagged, MessageUnsent,
 };
-use crate::models::{Attachment, MessageDeletion, MessageFlag, Participant, Reaction};
+use crate::models::{
+    Attachment, Mention, MessageDeletion, MessageFlag, MessagePin, Participant, Reaction,
+};
 use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
 
 /// A message in a conversation. Load messages through [`Conversation`]
@@ -225,7 +227,7 @@ impl Message {
         self.ensure_participant(who).await
     }
 
-    async fn ensure_participant(&self, who: &ParticipantRef) -> laravel::Result<()> {
+    pub(crate) async fn ensure_participant(&self, who: &ParticipantRef) -> laravel::Result<()> {
         let member = Participant::query()
             .filter(Participant::conversation_id.eq(self.conversation_id) & Participant::of(who))
             .exists()
@@ -500,7 +502,7 @@ impl Message {
     /// and bots don't see them. Broadcasts [`MessageUnsent`].
     ///
     /// Flags stay, so moderators can see a flagged message was unsent, but
-    /// its text is gone.
+    /// its text is gone. Pins and mentions go.
     pub async fn unsend(&mut self, who: &impl Messageable) -> laravel::Result<()> {
         let who = who.participant_ref();
         self.ensure_can_change(&who).await?;
@@ -523,6 +525,16 @@ impl Message {
 
             Attachment::query()
                 .filter(Attachment::message_id.eq(self.id))
+                .delete()
+                .await?;
+
+            // An unsent message is no longer pinned, and mentions nobody.
+            MessagePin::query()
+                .filter(MessagePin::message_id.eq(self.id))
+                .delete()
+                .await?;
+            Mention::query()
+                .filter(Mention::message_id.eq(self.id))
                 .delete()
                 .await?;
 

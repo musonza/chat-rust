@@ -28,6 +28,27 @@ Each new `laravel-rust` minor version means a new minor version here.
   `GET .../messages/{message}/replies`. Message responses include
   `reply_count` and a `reply_to` preview. New `ChatError` variant
   `InvalidReplyTarget`.
+- Unread notifications: register an `UnreadNotifier` with
+  `app.chat_notify_unread(..)` and members who leave a message unread for
+  `CHAT_NOTIFY_AFTER_MINUTES` (default 10) get one `UnreadMessages`
+  notification per burst of messages, by mail, SMS or Slack.
+  `UnreadMessages` builds all three; `CHAT_NOTIFY_PREVIEWS` and
+  `CHAT_CONVERSATION_URL` shape it. The queued job is `NotifyUnread`.
+- Muting: `Conversation::mute` and `unmute`, with an optional end time, and
+  `PUT` / `DELETE /conversations/{id}/mute`. Muted members are only
+  notified about messages that mention them.
+- Mentions: `OutgoingMessage::mention` and `mentions` (and `mentions` on the
+  send route) store who a message mentions in a new `chat_mentions` table.
+  `Message::mentions`, `Message::mentions_among`,
+  `Conversation::unread_mention_count`, `mentions_of` and `GET /mentions`
+  read them; inbox entries carry `unread_mention_count`. New event
+  `ParticipantsMentioned`, broadcast on each mentioned member's channel.
+- Pins: `Message::pin`, `unpin`, `is_pinned` and `pinned_among`, and
+  `Conversation::pinned_messages`, in a new `chat_message_pins` table, with
+  routes and the `MessagePinned` and `MessageUnpinned` events. Members pin
+  conversations to the top of their own inbox with
+  `Conversation::pin_for` and `unpin_for` (`PUT` / `DELETE
+  /conversations/{id}/pin`). Message views carry `pinned` and `mentions`.
 
 - Edit and unsend: `Message::edit` and `Message::unsend`, for the sender
   only, with `PATCH /conversations/{id}/messages/{message}` and
@@ -60,6 +81,14 @@ Each new `laravel-rust` minor version means a new minor version here.
   (default 16 KiB, `0` for no limit). New `ChatError::DataTooLarge`.
 
 ### Changed
+
+- Migrations add `muted_at`, `muted_until`, `pinned_at` and
+  `notified_through_message_id` to `chat_participants`, and create
+  `chat_message_pins` and `chat_mentions`; run `laravel migrate`.
+- `OutgoingMessage` has a `mentions` field and `InboxEntry` an
+  `unread_mention_count` field.
+- The inbox lists pinned conversations first.
+- Unsending a message also unpins it and removes its mentions.
 
 - A migration adds `edited_at` and `unsent_at` to `chat_messages`; run
   `laravel migrate`.

@@ -32,6 +32,8 @@ pub struct InboxEntry {
     pub participant: Participant,
     /// How many messages from others they haven't read.
     pub unread_count: i64,
+    /// How many of the unread messages mention them.
+    pub unread_mention_count: i64,
 }
 
 #[derive(Debug, db::FromRow)]
@@ -40,8 +42,9 @@ struct UnreadRow {
     unread: i64,
 }
 
-/// `who`'s conversations, most recent activity first, each with its unread
-/// count. Three queries in all, however many conversations there are.
+/// `who`'s conversations, the ones they pinned first, then by most recent
+/// activity, each with its unread and unread-mention counts. At most five
+/// queries, however many conversations there are.
 pub async fn inbox(
     who: &impl Messageable,
     options: InboxOptions,
@@ -61,17 +64,31 @@ pub async fn inbox(
         return Ok(Vec::new());
     }
 
-    let ids: Vec<i64> = memberships.iter().map(|p| p.conversation_id).collect();
+    // Pinned conversations come first, then the rest, each by latest activity.
+    let (pinned, unpinned): (Vec<&Participant>, Vec<&Participant>) =
+        memberships.iter().partition(|p| p.is_pinned());
+    let mut conversations = Vec::new();
 
-    let conversations = Conversation::query()
-        .filter(Conversation::id.is_in(ids))
-        .order_by(Conversation::last_message_at.desc())
-        .order_by(Conversation::id.desc())
-        .limit(options.limit)
-        .get()
-        .await?;
+    for group in [pinned, unpinned] {
+        let room = options.limit.saturating_sub(conversations.len() as u64);
+        if group.is_empty() || room == 0 {
+            continue;
+        }
 
-    let unread = unread_by_conversation(who).await?;
+        let ids: Vec<i64> = group.iter().map(|p| p.conversation_id).collect();
+        conversations.extend(
+            Conversation::query()
+                .filter(Conversation::id.is_in(ids))
+                .order_by(Conversation::last_message_at.desc())
+                .order_by(Conversation::id.desc())
+                .limit(room)
+                .get()
+                .await?,
+        );
+    }
+
+    let unread = unread_by_conversation(who, false).await?;
+    let mentions = unread_by_conversation(who, true).await?;
     let mut memberships: HashMap<i64, Participant> = memberships
         .into_iter()
         .map(|p| (p.conversation_id, p))
@@ -82,11 +99,13 @@ pub async fn inbox(
         .filter_map(|conversation| {
             let participant = memberships.remove(&conversation.id)?;
             let unread_count = unread.get(&conversation.id).copied().unwrap_or(0);
+            let unread_mention_count = mentions.get(&conversation.id).copied().unwrap_or(0);
 
             Some(InboxEntry {
                 conversation,
                 participant,
                 unread_count,
+                unread_mention_count,
             })
         })
         .collect())
@@ -94,12 +113,18 @@ pub async fn inbox(
 
 /// How many unread messages `who` has across all their conversations.
 pub async fn total_unread(who: &impl Messageable) -> laravel::Result<i64> {
-    Ok(unread_by_conversation(who).await?.values().sum())
+    Ok(unread_by_conversation(who, false).await?.values().sum())
 }
 
-async fn unread_by_conversation(who: &impl Messageable) -> laravel::Result<HashMap<i64, i64>> {
+/// Unread messages per conversation, or with `mentions_only` just the
+/// unread messages that mention `who`.
+async fn unread_by_conversation(
+    who: &impl Messageable,
+    mentions_only: bool,
+) -> laravel::Result<HashMap<i64, i64>> {
     let who = who.participant_ref();
     let (kind, id) = (who.kind.as_str(), who.id);
+    let mentions_only = i64::from(mentions_only);
 
     let rows = db::query!(
         "SELECT m.conversation_id AS conversation_id, COUNT(*) AS unread
@@ -115,6 +140,10 @@ async fn unread_by_conversation(who: &impl Messageable) -> laravel::Result<HashM
              SELECT d.message_id FROM chat_message_deletions d
              WHERE d.messageable_type = {kind} AND d.messageable_id = {id}
            )
+           AND ({mentions_only} = 0 OR m.id IN (
+             SELECT x.message_id FROM chat_mentions x
+             WHERE x.messageable_type = {kind} AND x.messageable_id = {id}
+           ))
          GROUP BY m.conversation_id"
     )
     .select_as::<UnreadRow>()

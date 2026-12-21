@@ -1,0 +1,30 @@
+use laravel::db::Transaction;
+
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("chat_mentions", |table| {
+            table.id();
+            table
+                .foreign_id("conversation_id")
+                .references("chat_conversations")
+                .cascade_on_delete();
+            table
+                .foreign_id("message_id")
+                .references("chat_messages")
+                .cascade_on_delete();
+            // Who the message mentions.
+            table.string("messageable_type");
+            table.big_integer("messageable_id");
+            table.timestamps();
+
+            // One row per person per message. Also serves lookups by message.
+            table
+                .unique(["message_id", "messageable_type", "messageable_id"])
+                .name("chat_mentions_once_unique");
+            // A participant's mentions, newest first, per conversation.
+            table
+                .index(["messageable_type", "messageable_id", "conversation_id", "message_id"])
+                .name("chat_mentions_participant_index");
+        })
+        .await
+}

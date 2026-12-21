@@ -29,6 +29,8 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+mod pins_and_mutes;
+
 use crate::models::attachment::INLINE_IMAGES;
 use crate::{
     Attachment, ChatConfig, ChatError, Conversation, ConversationChanges, DetailsMap, InboxEntry,
@@ -119,6 +121,7 @@ where
         "/conversations/{conversation}/messages/{message}/flag",
         unflag::<U>,
     );
+    pins_and_mutes::register::<U>(route);
 }
 
 /// Refuses a malformed `X-Socket-ID` header with a 400 before the request
@@ -220,6 +223,10 @@ struct SendMessage {
     #[serde(default)]
     #[validate(max_items(10))]
     files: Vec<UploadedFile>,
+    /// Ids of members the message mentions, of the logged-in user's type.
+    #[serde(default)]
+    #[validate(max_items(100))]
+    mentions: Vec<i64>,
 }
 
 #[laravel::input]
@@ -285,6 +292,10 @@ struct MessageView {
     reply_count: u64,
     /// The message this one replies to, when the user can see it.
     reply_to: Option<ReplyPreview>,
+    /// Whether the message is pinned in the conversation.
+    pinned: bool,
+    /// Who the message mentions.
+    mentions: Vec<ParticipantRef>,
 }
 
 /// An attachment with a signed link that expires after
@@ -364,6 +375,8 @@ async fn message_views(
     let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
     let mut reactions = Message::reaction_summaries(&ids, me).await?;
     let flagged = Message::flagged_by(&ids, me).await?;
+    let pinned = Message::pinned_among(&ids).await?;
+    let mut mentions = Message::mentions_among(&ids).await?;
     let details = participant_details(messages.iter().map(Message::sender)).await?;
     let mut attachments = Attachment::for_messages(&ids).await?;
     let reply_counts = Message::reply_counts(&ids).await?;
@@ -404,6 +417,8 @@ async fn message_views(
             attachments: files,
             reply_count: reply_counts.get(&message.id).copied().unwrap_or(0),
             reply_to,
+            pinned: pinned.contains(&message.id),
+            mentions: mentions.remove(&message.id).unwrap_or_default(),
             message,
         });
     }
@@ -719,6 +734,7 @@ async fn send<U: Authenticatable + Messageable>(
     for file in &input.files {
         outgoing = outgoing.attach(NewAttachment::upload(file));
     }
+    outgoing = outgoing.mentions(same_kind(&me, &input.mentions));
 
     let message = conversation.send(&me, outgoing).await?;
     let mut views = message_views(vec![message], &me).await?;

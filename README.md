@@ -68,8 +68,11 @@ team.remove_participants(&[carol.participant_ref()]).await?;
 dm.clear(&bob).await?;      // hides history for Bob only
 dm.archive(&bob).await?;
 
-// Inbox: most recent activity first, with unread counts, in three queries
+// Inbox: pinned conversations first, then most recent activity, with unread
+// and unread-mention counts
 let entries = inbox(&bob, InboxOptions::default()).await?;
+team.pin_for(&bob).await?;          // to the top of Bob's inbox only
+team.mute(&bob, None).await?;       // no unread notifications, except mentions
 
 // Reactions: one of each per person per message
 let message = &page[0];
@@ -78,6 +81,15 @@ message.toggle_reaction(&bob, "🎉").await?;
 let summary = message.reaction_summary(&bob).await?;        // [{ reaction, count, reacted }]
 let ids: Vec<i64> = page.iter().map(|m| m.id).collect();
 let by_message = Message::reaction_summaries(&ids, &bob).await?; // a whole page in one query
+
+// Mentions: the app resolves @names, the package stores who was mentioned
+team.send(&alice, OutgoingMessage::text("@bob can you check?").mention(&bob)).await?;
+let mentioned = team.unread_mention_count(&bob).await?;
+let feed = musonza_chat::mentions_of(&bob, MessagePage::latest(25)).await?;
+
+// Pinned messages, for everyone in the conversation
+message.pin(&bob).await?;
+let pinned = team.pinned_messages(&carol).await?;   // most recently pinned first
 
 // Edit and unsend: only the sender, while still a member
 let mut mine = dm.send(&alice, "Helo").await?;
@@ -131,6 +143,47 @@ Files are written with the framework's storage to `CHAT_ATTACHMENTS_DISK` (the d
 Whether a file is an image is read from its contents, not its name or claimed type. JPEG, PNG, GIF and WebP images open in the browser; every other file, SVG included, downloads as `application/octet-stream`, so an uploaded page can't run on your domain. File names are kept for display only. Unsending a message deletes its files. Attachments aren't encrypted by `CHAT_ENCRYPT_MESSAGES`; use an encrypted bucket if you need that.
 
 Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
+
+## Mentions and pins
+
+Mentions are stored as data, not parsed from the text: only the app knows its usernames, so it resolves `@bob` to a participant and passes it with `OutgoingMessage::mention` (or `mentions: [ids]` on the send route). Mentions of people outside the conversation, and of the sender, are dropped. Each mentioned member gets a `ParticipantsMentioned` broadcast on their own channel, an unread mention count in their inbox, and an entry in `mentions_of` (`GET /mentions`); mentions also get through a mute. Editing a message leaves its mentions as they were; unsending removes them.
+
+Any member can pin or unpin a message, for everyone (`MessagePinned`, `MessageUnpinned`). Unsending a message unpins it. Pinning a conversation is personal: it moves that conversation to the top of the member's own inbox and nobody else's. Pinned conversations count towards the inbox `limit`.
+
+## Unread notifications
+
+Tell people about messages they haven't read, by email, SMS or Slack, after the messages sit unread for a while. The package knows participants only as a `ParticipantRef`, so you register a notifier that finds the user and sends `UnreadMessages`, a ready-made Laravel for Rust notification that already builds the email, the text message and the Slack message:
+
+```rust
+use laravel::notification::{self, Mail, Notification};
+use musonza_chat::{RegistersUnreadNotifier, UnreadMessages};
+
+impl Notification<User> for UnreadMessages {
+    type Channels = Mail; // or (Mail, Sms, Slack), with channels() to follow each user's settings
+}
+
+// src/app.rs
+.with_services(|app| {
+    app.chat_notify_unread(|unread: UnreadMessages| async move {
+        if let Some(user) = User::find(unread.recipient.id).await? {
+            notification::to(&user).send(unread).await?;
+        }
+        Ok(())
+    });
+})
+```
+
+After each message a queued job waits `CHAT_NOTIFY_AFTER_MINUTES` (default 10) and then notifies every member who still hasn't read it. One notification covers everything they haven't read, so a burst of messages leads to one email, and the next comes only when newer messages arrive. Nobody hears about their own messages, registered bots are never notified, and members who muted the conversation (`conversation.mute(&who, until)`, or `PUT /conversations/{id}/mute` with optional `minutes`) only hear about messages that mention them.
+
+`UnreadMessages` carries the recipient, the conversation, `unread_count`, `mentioned`, up to five of the newest unread messages with plain-text bodies, the senders' [details](#participant-details) and a link, so you can build your own wording or templates instead. Its `subject()` reads like "3 new messages in Trip" or "Ada mentioned you in Trip".
+
+| Variable | Default | Does |
+| --- | --- | --- |
+| `CHAT_NOTIFY_AFTER_MINUTES` | `10` | How long a message sits unread before its recipients are notified |
+| `CHAT_NOTIFY_PREVIEWS` | `true` | Quote messages in notifications. Turn it off to keep message text out of email, SMS and Slack, for example with `CHAT_ENCRYPT_MESSAGES` on |
+| `CHAT_CONVERSATION_URL` | empty | A link to put in notifications, with `{conversation}` for the id, such as `https://example.com/chat/{conversation}` |
+
+Read state is the signal: someone with the conversation open marks it read and isn't notified. The delay needs a real queue connection (`database`, Redis or SQS); the `sync` queue runs jobs at once and ignores delays.
 
 ## Adding and removing members
 
@@ -309,7 +362,7 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 
 | Method | Path | Does |
 | --- | --- | --- |
-| GET | `/conversations?archived=&limit=` | Inbox with unread counts and each conversation's participants |
+| GET | `/conversations?archived=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts and each conversation's participants |
 | POST | `/conversations` | Start a group (`participant_ids`, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
 | GET | `/conversations/{id}` | Conversation, participants, unread count |
 | PATCH | `/conversations/{id}` | Rename or replace data (`name`, `data`); admins only in a group |
@@ -317,13 +370,18 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
 | GET | `/messages/search?q=&conversation_id=&before=&limit=` | Search messages I can see, newest first, across my conversations or in one |
-| GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions, `flagged` (by me), `attachments` (with signed `url`s), `reply_count` and a `reply_to` preview; ones I deleted are left out |
-| POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`, `reply_to_id`). Send as `multipart/form-data` with `files[]` to attach files; without a `type`, that makes an `image` message when every file is an image, and a `file` message otherwise |
+| GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions, `flagged` (by me), `attachments` (with signed `url`s), `reply_count`, a `reply_to` preview, `pinned` and `mentions`; ones I deleted are left out |
+| POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`, `reply_to_id`, `mentions`: ids of members). Send as `multipart/form-data` with `files[]` to attach files; without a `type`, that makes an `image` message when every file is an image, and a `file` message otherwise |
 | GET | `/conversations/{id}/messages/{message}/replies?before=&limit=` | Replies to a message, newest first |
 | GET | `/conversations/{id}/messages/{message}/attachments/{attachment}` | The file itself, for members who can see the message (when a signed link has expired) |
 | POST | `/conversations/{id}/read` | Mark read |
 | POST | `/conversations/{id}/clear` | Clear history for me |
 | POST / DELETE | `/conversations/{id}/archive` | Archive / unarchive for me |
+| PUT / DELETE | `/conversations/{id}/mute` | Mute for me (optional `minutes`, otherwise until unmuted) / unmute |
+| PUT / DELETE | `/conversations/{id}/pin` | Pin to the top of my inbox / unpin |
+| GET | `/conversations/{id}/pins` | Pinned messages, most recently pinned first |
+| POST / DELETE | `/conversations/{id}/messages/{message}/pin` | Pin / unpin a message for everyone |
+| GET | `/mentions?before=&limit=` | Messages that mention me, newest first, across my conversations |
 | POST | `/conversations/{id}/messages/{message}/reactions` | React (`reaction`) |
 | DELETE | `/conversations/{id}/messages/{message}/reactions/{reaction}` | Remove my reaction |
 | PATCH | `/conversations/{id}/messages/{message}` | Edit my message (`body`) |
@@ -338,7 +396,7 @@ Every route needs a logged-in user, and conversation routes need that user to be
 
 Errors are a `ChatError` enum with HTTP statuses attached (403 when an action needs a member, an admin or the message's sender, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`. The routes check membership first and answer strangers with 404, so they only see the 403s as members. New variants may be added in minor versions, so match it with a `_` arm.
 
-Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageEdited`, `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessageFlagged`, `MessageUnflagged`.
+Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageEdited`, `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessagePinned`, `MessageUnpinned`, `ParticipantsMentioned`, `MessageFlagged`, `MessageUnflagged`.
 
 ## Live updates
 
@@ -346,9 +404,9 @@ Every event except `ConversationStarted`, `MessageFlagged` and `MessageUnflagged
 
 | Channel | Who may subscribe | Events |
 | --- | --- | --- |
-| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `ParticipantsJoined`, `ParticipantsLeft`, and a bot's [streamed reply](#streaming-replies) |
+| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, and a bot's [streamed reply](#streaming-replies) |
 | `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
-| `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message |
+| `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message; `ParticipantsMentioned` when a message mentions them |
 
 Register the authorization handlers with the app's channels, using the same user type as the routes:
 
@@ -422,6 +480,9 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 | Typing and online status | Not supported | A presence channel per conversation, with member details and typing whispers |
 | Editing group details | Any member can rename a group or change its data | Admins only, and `data` is capped at `CHAT_MAX_DATA_BYTES` |
 | Search | Not supported | Full-text search on PostgreSQL, MySQL and MariaDB, a word-match fallback on SQLite |
+| Mentions | Not supported | Stored per mentioned member, with unread mention counts, a mentions feed and a broadcast to whoever was mentioned |
+| Pins | Not supported | Pinned messages for everyone in a conversation, and conversations pinned to the top of one member's inbox |
+| Offline notifications | Not supported | `UnreadMessages` by mail, SMS or Slack after a delay, one per burst of messages, with per-member muting |
 | Flagging | A boolean on each recipient's notification row, no reason, nothing for moderators | One row per report with an optional reason, no flagging your own messages, `MessageFlagged` event, and a most-flagged queue |
 
 ## Tests

@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Mondays, for the longer fuzz and load runs.
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -117,3 +120,39 @@ jobs:
           tool: mdbook@0.5.4
       - run: mdbook build docs
       - run: python3 docs/check-links.py docs/book
+
+  stress:
+    name: fuzz and load (weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: chat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Use Postgres
+        if: matrix.database == 'postgres'
+        run: echo "TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/chat_test" >> "$GITHUB_ENV"
+      - name: Fuzz with a fresh seed
+        run: |
+          echo "FUZZ_SEED=$GITHUB_RUN_ID" | tee -a "$GITHUB_ENV"
+          FUZZ_SEED=$GITHUB_RUN_ID FUZZ_CASES=5000 cargo test --locked --test fuzz_search --test fuzz_attachments
+      - name: Load at ten times the CI size
+        run: CHAT_LOAD_SCALE=10 cargo test --locked --test load_broadcasting -- --nocapture

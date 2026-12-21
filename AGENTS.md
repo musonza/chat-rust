@@ -28,7 +28,7 @@
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.
 - `src/broadcasting.rs`: channel names (including the `chat.presence.{id}` presence channel), subscription authorization, `dispatch`, which leaves out the requesting browser tab, and `publish_now` for one-off broadcasts that skip the queue.
 - `database/migrations/`: one file per table or change, dated (`2026_12_20_00000N`, then later dates for later changes). Never edit a shipped migration; add one.
-- `tests/`: one file per feature, sharing `tests/common/mod.rs`.
+- `tests/`: one file per feature, sharing `tests/common/mod.rs`. `tests/fuzz_*.rs` draw generated input from `tests/common/fuzz.rs` (`FUZZ_SEED`, `FUZZ_CASES`); `tests/load_broadcasting.rs` runs against a stand-in Reverb (`CHAT_LOAD_SCALE`), one port per test because the framework's HTTP client pools connections across test runtimes.
 
 ## Conventions
 
@@ -36,6 +36,8 @@
 - Unsent messages stay as rows with `unsent_at` set and an empty body. Leave them out of anything counted as unread or shown to bots.
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.
+- Drop NUL characters from text that is stored or searched (`crate::text::without_nul`); PostgreSQL refuses them.
+- The PostgreSQL search expression in `src/search.rs` and the index built by the latest search-index migration must match, or search stops using the index.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.
 - Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.
 - Anything that shows a message to someone who joined later (previews, downloads) must respect `cleared_through_message_id`; see `Conversation::can_see`.

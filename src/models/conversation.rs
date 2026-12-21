@@ -439,7 +439,8 @@ impl Conversation {
         from: &impl Messageable,
         message: impl Into<OutgoingMessage>,
     ) -> laravel::Result<Message> {
-        let message = message.into();
+        let mut message = message.into();
+        message.body = crate::text::without_nul(message.body);
 
         if message.body.trim().is_empty() && message.attachments.is_empty() {
             return Err(ChatError::EmptyMessage.into());

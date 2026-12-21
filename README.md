@@ -142,7 +142,7 @@ for file in message.attachments().await? {
 
 Files are written with the framework's storage to `CHAT_ATTACHMENTS_DISK` (the default disk when unset), under `chat/{conversation_id}/` with random names, and reached through signed links that expire (`CHAT_ATTACHMENT_URL_MINUTES`, default 30). Keep the disk private: the default `local` disk is, and signs its links with `APP_KEY`; an S3 disk gives presigned links. A message with files may have an empty body, carries at most 10 files, and each file can be at most `CHAT_ATTACHMENT_MAX_KB` (default 10240; `0` turns the package's limit off, leaving the app's upload limit).
 
-Whether a file is an image is read from its contents, not its name or claimed type. JPEG, PNG, GIF and WebP images open in the browser; every other file, SVG included, downloads as `application/octet-stream`, so an uploaded page can't run on your domain. File names are kept for display only. Unsending a message deletes its files. Attachments aren't encrypted by `CHAT_ENCRYPT_MESSAGES`; use an encrypted bucket if you need that.
+Whether a file is an image is read from its contents, not its name or claimed type. JPEG, PNG, GIF and WebP images open in the browser; every other file, SVG included, downloads as `application/octet-stream`, so an uploaded page can't run on your domain. File names are kept for display only, as the last path segment without control or text-direction characters (which can make `exe.pdf` read as `fdp.exe`), at most 255 characters with the extension kept. A claimed type is kept only as a bare `type/subtype`. Unsending a message deletes its files. Attachments aren't encrypted by `CHAT_ENCRYPT_MESSAGES`; use an encrypted bucket if you need that.
 
 Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
 
@@ -235,7 +235,7 @@ The PostgreSQL index is built with the `CHAT_SEARCH_LANGUAGE` set when the migra
 ```sql
 drop index chat_messages_body_fulltext;
 create index chat_messages_body_fulltext on chat_messages
-    using gin ((to_tsvector('simple', coalesce("body", ''))));
+    using gin ((to_tsvector('simple', coalesce(translate("body", '<>', '  '), ''))));
 ```
 
 **Encrypted messages can't be searched.** With `CHAT_ENCRYPT_MESSAGES` on, bodies are ciphertext in the database, so search leaves those messages out. Messages stored before encryption was turned on stay searchable. If you need both, index the plain text in a search engine of your own (for example from a `MessageSent` listener) and accept that the engine then holds it.
@@ -524,7 +524,14 @@ Tests run against SQLite with `refresh_database`, each in its own transaction. T
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1/chat_test cargo test
 ```
 
-CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on both SQLite and Postgres, checks that the crate builds on Rust 1.99, and packages it with `cargo publish --dry-run --features sqlite`.
+The suite includes fuzz tests for search and attachments (`tests/fuzz_*.rs`) and broadcasting load tests (`tests/load_broadcasting.rs`, against a stand-in Reverb). Both run small by default. For a longer run, set `FUZZ_CASES` and `FUZZ_SEED` (a failing case prints its seed), and `CHAT_LOAD_SCALE`; `--nocapture` shows the load timings:
+
+```shell
+FUZZ_CASES=5000 FUZZ_SEED=42 cargo test --test fuzz_search --test fuzz_attachments
+CHAT_LOAD_SCALE=10 cargo test --test load_broadcasting -- --nocapture
+```
+
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on both SQLite and Postgres, checks that the crate builds on Rust 1.99, and packages it with `cargo publish --dry-run --features sqlite`. Every Monday it also runs the fuzz tests with a fresh seed and the load tests at ten times their size.
 
 To build the crate on its own, pick a driver: `cargo build --features sqlite`. `laravel-rust`'s `database` feature doesn't compile without one.
 

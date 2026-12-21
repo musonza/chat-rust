@@ -1,0 +1,426 @@
+//! Load tests for broadcasting: many messages at once, big groups, and a
+//! slow or missing Reverb, through the real publish path (signed HTTP
+//! requests to Reverb's events API) on the `sync` queue, where broadcasts
+//! are published by the request that causes them.
+//!
+//! A small stand-in for Reverb's HTTP API runs in the test process. It
+//! records every publish and can answer slowly. Set `CHAT_LOAD_SCALE` (say
+//! 10) for a heavier run; the default keeps CI quick. Each test prints its
+//! timings, which `cargo test -- --nocapture` shows.
+
+mod common;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use common::{HeaderGuard, User, user};
+use futures_util::future::join_all;
+use laravel::auth::Authenticate;
+use laravel::testing::prelude::*;
+use musonza_chat::NewConversation;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+
+/// One request to `POST /apps/{app}/events`.
+#[derive(Clone, Debug)]
+struct Publish {
+    name: String,
+    channels: Vec<String>,
+    data: Value,
+    socket_id: Option<String>,
+}
+
+#[derive(Default)]
+struct Reverb {
+    publishes: Mutex<HashMap<String, Vec<Publish>>>,
+    delays: Mutex<HashMap<String, Duration>>,
+}
+
+impl Reverb {
+    fn publishes(&self, app: &str) -> Vec<Publish> {
+        self.publishes
+            .lock()
+            .unwrap()
+            .get(app)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn named(&self, app: &str, name: &str) -> Vec<Publish> {
+        self.publishes(app)
+            .into_iter()
+            .filter(|publish| publish.name == name)
+            .collect()
+    }
+}
+
+/// The stand-in Reverb's state, and the runtime its listeners run on, which
+/// lives as long as the test binary.
+fn server() -> &'static (tokio::runtime::Handle, Arc<Reverb>) {
+    static SERVER: OnceLock<(tokio::runtime::Handle, Arc<Reverb>)> = OnceLock::new();
+
+    SERVER.get_or_init(|| {
+        let (sender, handle) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("a runtime");
+            sender
+                .send(runtime.handle().clone())
+                .expect("a waiting test");
+            runtime.block_on(std::future::pending::<()>());
+        });
+
+        (
+            handle.recv().expect("a runtime"),
+            Arc::new(Reverb::default()),
+        )
+    })
+}
+
+fn reverb() -> &'static Arc<Reverb> {
+    &server().1
+}
+
+/// Starts a listener for one test and returns its port. Each test gets its
+/// own port because the framework's HTTP client keeps connections in a
+/// pool shared by the whole binary, and a pooled connection dies with the
+/// test runtime that opened it.
+fn listen() -> u16 {
+    let (handle, state) = server();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    listener
+        .set_nonblocking(true)
+        .expect("a non-blocking socket");
+    let port = listener.local_addr().expect("an address").port();
+    let state = Arc::clone(state);
+
+    handle.spawn(async move {
+        let listener = TcpListener::from_std(listener).expect("a listener");
+        loop {
+            let (stream, _) = listener.accept().await.expect("a connection");
+            tokio::spawn(serve(stream, Arc::clone(&state)));
+        }
+    });
+
+    port
+}
+
+/// Answers keep-alive HTTP/1.1 requests on one connection.
+async fn serve(stream: tokio::net::TcpStream, reverb: Arc<Reverb>) {
+    let (read, mut write) = stream.into_split();
+    let mut reader = BufReader::new(read);
+
+    loop {
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).await.unwrap_or(0) == 0 {
+            return;
+        }
+
+        let mut length = 0;
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header).await.unwrap_or(0) == 0 {
+                return;
+            }
+            let header = header.trim_end();
+            if header.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = header.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap_or(0);
+            }
+        }
+
+        let mut body = vec![0; length];
+        if reader.read_exact(&mut body).await.is_err() {
+            return;
+        }
+
+        // POST /apps/{app}/events?auth_key=...
+        let app = request_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|path| path.strip_prefix("/apps/"))
+            .and_then(|path| path.split('/').next())
+            .unwrap_or_default()
+            .to_owned();
+        let event: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let publish = Publish {
+            name: event["name"].as_str().unwrap_or_default().to_owned(),
+            channels: event["channels"]
+                .as_array()
+                .map(|channels| {
+                    channels
+                        .iter()
+                        .filter_map(|channel| channel.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            data: event["data"]
+                .as_str()
+                .and_then(|data| serde_json::from_str(data).ok())
+                .unwrap_or(Value::Null),
+            socket_id: event["socket_id"].as_str().map(str::to_owned),
+        };
+
+        let delay = reverb.delays.lock().unwrap().get(&app).copied();
+        reverb
+            .publishes
+            .lock()
+            .unwrap()
+            .entry(app)
+            .or_default()
+            .push(publish);
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
+
+        let response =
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}";
+        if write.write_all(response.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// How many times bigger than the CI default to make each test.
+fn scale() -> usize {
+    std::env::var("CHAT_LOAD_SCALE")
+        .ok()
+        .and_then(|scale| scale.parse().ok())
+        .filter(|scale| *scale > 0)
+        .unwrap_or(1)
+}
+
+/// An app that publishes to the stand-in Reverb as Reverb app `app`, with
+/// each publish taking `delay`.
+fn configure(app: &str, delay: Option<Duration>) -> laravel::foundation::ApplicationBuilder {
+    let reverb = reverb();
+    let port = listen();
+    if let Some(delay) = delay {
+        reverb.delays.lock().unwrap().insert(app.to_owned(), delay);
+    }
+
+    common::configure()
+        .with_env("BROADCAST_CONNECTION", "reverb")
+        .with_env("REVERB_APP_ID", app)
+        .with_env("REVERB_APP_KEY", "load-key")
+        .with_env("REVERB_APP_SECRET", "load-secret")
+        .with_env("REVERB_HOST", "127.0.0.1")
+        .with_env("REVERB_PORT", port.to_string())
+        .with_env("REVERB_SCHEME", "http")
+        .with_services(|app| {
+            app.instance(HeaderGuard);
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route
+                    .middleware(Authenticate::via::<HeaderGuard>())
+                    .prefix("/chat")
+                    .group(|route| {
+                        musonza_chat::http::routes::<User>(route);
+                    });
+            });
+        })
+}
+
+fn burst_app() -> Application {
+    configure("load-burst", None).create()
+}
+
+fn big_group_app() -> Application {
+    configure("load-big-group", Some(Duration::from_millis(20))).create()
+}
+
+fn slow_reverb_app() -> Application {
+    configure("load-slow", Some(Duration::from_millis(50))).create()
+}
+
+fn reverb_down_app() -> Application {
+    configure("load-down", None)
+        // Nothing listens on port 1, so every publish is refused.
+        .with_env("REVERB_PORT", "1")
+        .create()
+}
+
+#[laravel::test(app = burst_app)]
+async fn a_burst_of_messages_publishes_each_once(app: Application) -> laravel::Result<()> {
+    let (members, messages, at_once) = (50i64, 200 * scale(), 20);
+    let group = NewConversation::group((1..=members).map(user))
+        .start()
+        .await?;
+    let path = format!("/api/chat/conversations/{}/messages", group.id);
+    let started = Instant::now();
+
+    let mut sent = HashSet::new();
+    for batch in (0..messages).collect::<Vec<_>>().chunks(at_once) {
+        let responses = join_all(batch.iter().map(|index| {
+            let sender = User {
+                id: (*index as i64 % members) + 1,
+            };
+            app.post(&path)
+                .acting_as(&sender)
+                .header("x-socket-id", format!("1234.{index}"))
+                .json(json!({ "body": format!("message {index}") }))
+                .into_future()
+        }))
+        .await;
+
+        for response in responses {
+            response.assert_created().assert_nothing_reported();
+            sent.insert(response.json()["id"].as_i64().expect("an id"));
+        }
+    }
+    let elapsed = started.elapsed();
+
+    let published = reverb().named("load-burst", "MessageSent");
+    let channel = format!("private-chat.conversations.{}", group.id);
+    let ids: Vec<i64> = published
+        .iter()
+        .map(|publish| publish.data["message"]["id"].as_i64().expect("an id"))
+        .collect();
+
+    assert_eq!(published.len(), messages, "one publish per message");
+    assert_eq!(ids.iter().copied().collect::<HashSet<_>>(), sent);
+    assert!(
+        published
+            .iter()
+            .all(|publish| publish.channels == [channel.clone()])
+    );
+    assert!(
+        published.iter().all(|publish| publish
+            .socket_id
+            .as_deref()
+            .is_some_and(|socket| socket.starts_with("1234."))),
+        "the sending tab is left out of every publish"
+    );
+    eprintln!(
+        "{messages} messages to {members} members in {elapsed:?} ({:.0}/s)",
+        messages as f64 / elapsed.as_secs_f64()
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = big_group_app)]
+async fn adding_hundreds_of_members_takes_a_few_publishes(app: Application) -> laravel::Result<()> {
+    let added = 300;
+    let group = NewConversation::group([user(1)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+    let before = reverb().publishes("load-big-group").len();
+    let started = Instant::now();
+
+    app.post(format!("/api/chat/conversations/{}/participants", group.id))
+        .acting_as(&User { id: 1 })
+        .json(json!({ "participant_ids": (2..2 + added).collect::<Vec<i64>>() }))
+        .await
+        .assert_successful()
+        .assert_nothing_reported();
+    let elapsed = started.elapsed();
+
+    let joined: Vec<Publish> = reverb().publishes("load-big-group")[before..]
+        .iter()
+        .filter(|publish| publish.name == "ParticipantsJoined")
+        .cloned()
+        .collect();
+    let channels: HashSet<&String> = joined
+        .iter()
+        .flat_map(|publish| &publish.channels)
+        .collect();
+    eprintln!(
+        "{added} members added with {} publishes in {elapsed:?}",
+        joined.len()
+    );
+
+    // The conversation's channel and each new member's own channel, every
+    // one exactly once, at most 100 to a request as Reverb allows.
+    assert_eq!(channels.len(), added as usize + 1);
+    assert_eq!(
+        joined
+            .iter()
+            .map(|publish| publish.channels.len())
+            .sum::<usize>(),
+        added as usize + 1
+    );
+    assert!(joined.iter().all(|publish| publish.channels.len() <= 100));
+    assert!(
+        joined.len() <= (added as usize + 1).div_ceil(100),
+        "{} publishes for {} channels",
+        joined.len(),
+        added + 1
+    );
+    // Four publishes at 20 ms each, with room for a slow CI machine.
+    assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+
+    Ok(())
+}
+
+#[laravel::test(app = slow_reverb_app)]
+async fn a_slow_reverb_slows_sends_but_loses_nothing(app: Application) -> laravel::Result<()> {
+    let messages = 20 * scale();
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+    let path = format!("/api/chat/conversations/{}/messages", group.id);
+    let started = Instant::now();
+
+    let responses = join_all((0..messages).map(|index| {
+        app.post(&path)
+            .acting_as(&User { id: 1 })
+            .json(json!({ "body": format!("slow {index}") }))
+            .into_future()
+    }))
+    .await;
+    for response in responses {
+        response.assert_created().assert_nothing_reported();
+    }
+    let elapsed = started.elapsed();
+
+    assert_eq!(reverb().named("load-slow", "MessageSent").len(), messages);
+    eprintln!("{messages} sends at 50 ms per publish in {elapsed:?}");
+
+    Ok(())
+}
+
+#[laravel::test(app = reverb_down_app)]
+async fn an_outage_under_load_fails_no_request(app: Application) -> laravel::Result<()> {
+    let (messages, added) = (50 * scale(), 300);
+    let group = NewConversation::group([user(1), user(2)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+    let base = format!("/api/chat/conversations/{}", group.id);
+    let started = Instant::now();
+
+    let responses = join_all((0..messages).map(|index| {
+        app.post(format!("{base}/messages"))
+            .acting_as(&User { id: 2 })
+            .json(json!({ "body": format!("into the void {index}") }))
+            .into_future()
+    }))
+    .await;
+    for response in responses {
+        response.assert_created();
+    }
+
+    app.post(format!("{base}/participants"))
+        .acting_as(&User { id: 1 })
+        .json(json!({ "participant_ids": (3..3 + added).collect::<Vec<i64>>() }))
+        .await
+        .assert_successful();
+    let elapsed = started.elapsed();
+
+    eprintln!("{messages} sends and {added} members added with Reverb down in {elapsed:?}");
+    // A refused connection fails fast; one attempt per event keeps an
+    // outage from multiplying by group size.
+    assert!(elapsed < Duration::from_secs(20), "took {elapsed:?}");
+
+    Ok(())
+}

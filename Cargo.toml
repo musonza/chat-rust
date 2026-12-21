@@ -29,5 +29,7 @@ serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite", "database-postgres"] }
-tokio = { version = "1", features = ["macros"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["macros", "net", "io-util", "rt-multi-thread", "time", "sync"] }

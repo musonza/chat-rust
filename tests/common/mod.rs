@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod fuzz;
+
 use laravel::auth::{Authenticatable, RequestGuard};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;

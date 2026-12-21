@@ -121,9 +121,28 @@ Each new `laravel-rust` minor version means a new minor version here.
   a direct conversation.
 - A migration adds a full-text index on `chat_messages.body` on PostgreSQL,
   MySQL and MariaDB; run `laravel migrate`.
+- A migration rebuilds the PostgreSQL search index (see Fixed); run
+  `laravel migrate`. If you rebuilt it yourself for another
+  `CHAT_SEARCH_LANGUAGE`, rebuild it again with the new expression in the
+  README.
 
 ### Fixed
 
+- A NUL character in a message body or search terms made PostgreSQL fail
+  the request (500), and on SQLite hid the message from search. NUL
+  characters are now dropped from bodies (on send and edit) and from search
+  terms.
+- On PostgreSQL, words after `<script>` or `<style>` in a message were left
+  out of the search index, so "use the <script> tag to load app.js" was
+  found only by "use". Search now reads `<` and `>` as spaces.
+- Attachment names drop text-direction characters (which can make
+  `exe.pdf` read as `fdp.exe`) and keep their extension when shortened to
+  255 characters. A claimed type that isn't a bare `type/subtype`, such as
+  an empty string or one with line breaks, is no longer stored; parameters
+  such as `; charset=utf-8` are dropped.
+- With broadcasts on the `sync` queue, an event for many channels (adding
+  300 members reaches 301) was published to Reverb one channel at a time.
+  It now goes in requests of up to 100 channels: 4 instead of 301.
 - With broadcasts on the `sync` queue, a failed publish (say Reverb is
   down) no longer fails a change that is already saved, or stops bots and
   other listeners from hearing about it. The error is reported instead.

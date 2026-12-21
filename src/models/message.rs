@@ -454,7 +454,7 @@ impl Message {
         body: impl Into<String>,
     ) -> laravel::Result<bool> {
         let who = who.participant_ref();
-        let body = body.into();
+        let body = crate::text::without_nul(body.into());
 
         if body.trim().is_empty() {
             return Err(ChatError::EmptyMessage.into());

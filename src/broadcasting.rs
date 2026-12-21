@@ -145,7 +145,7 @@ pub(crate) async fn dispatch<E: Broadcast>(event: E) -> laravel::Result<()> {
         let payload = event.broadcast_with()?;
 
         laravel::db::after_commit(move || async move {
-            if let Err(error) = publish_to_others(&channels, &name, &payload).await {
+            if let Err(error) = publish_to_others(channels, name, payload).await {
                 laravel::report(error);
             }
 
@@ -189,21 +189,48 @@ fn inline_reverb() -> Option<String> {
         .map(|(name, _)| name.clone())
 }
 
-/// Publishes to each private channel in turn, stopping at the first failure
-/// so an outage costs one attempt.
+/// Publishes one event's payload to all of its channels in as few requests
+/// as Reverb allows (100 channels each), rather than one per channel, so
+/// adding hundreds of members costs a handful of round trips.
 async fn publish_to_others(
-    channels: &[Channel],
-    name: &str,
-    payload: &serde_json::Value,
+    channels: Vec<Channel>,
+    name: String,
+    payload: serde_json::Value,
 ) -> laravel::Result<()> {
-    for channel in channels {
-        laravel::broadcast::private(channel.name())
-            .send_now(name, payload)
-            .to_others()
-            .await?;
+    laravel::broadcast::event(Relay {
+        channels,
+        name,
+        payload,
+    })
+    .to_others()
+    .await
+}
+
+/// A chat event's broadcast, published on its own so the event can then be
+/// dispatched to its listeners without publishing it again.
+#[derive(Debug, Clone, laravel::event::Event)]
+#[event(broadcast)]
+struct Relay {
+    #[event(skip)]
+    channels: Vec<Channel>,
+    #[event(skip)]
+    name: String,
+    #[event(skip)]
+    payload: serde_json::Value,
+}
+
+impl Broadcast for Relay {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(self.channels.clone())
     }
 
-    Ok(())
+    fn broadcast_as(&self) -> &str {
+        &self.name
+    }
+
+    fn broadcast_with(&self) -> laravel::Result<serde_json::Value> {
+        Ok(self.payload.clone())
+    }
 }
 
 /// Whether an `X-Socket-ID` value is well formed (`digits.digits`), as the

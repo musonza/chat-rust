@@ -27,6 +27,7 @@ mod outgoing;
 mod participant_ref;
 pub mod presence;
 mod search;
+mod text;
 
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};

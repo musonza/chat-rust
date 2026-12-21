@@ -125,7 +125,7 @@ impl NewAttachment {
             disk: disk_name.to_owned(),
             path,
             name: clean_name(&self.name),
-            mime_type: mime_type.map(|mime| mime.chars().take(100).collect()),
+            mime_type: mime_type.as_deref().and_then(clean_mime_type),
             size: self.size() as i64,
             is_image: format.is_some(),
         })
@@ -206,18 +206,67 @@ pub(crate) async fn remove(files: &[StoredFile]) {
     }
 }
 
-/// The name to keep: the last path segment, without control characters,
-/// at most 255 characters, and never empty.
+/// The most characters a stored file name keeps.
+const MAX_NAME_CHARS: usize = 255;
+
+/// The name to keep: the last path segment, without control or
+/// text-direction characters (which can disguise `exe.pdf` as `fdp.exe`),
+/// trimmed, at most 255 characters with its extension kept, and never
+/// empty.
 fn clean_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let cleaned: String = last.chars().filter(|c| !c.is_control()).take(255).collect();
+    let cleaned: String = last
+        .chars()
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .collect();
     let cleaned = cleaned.trim();
 
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
-        "file".to_owned()
-    } else {
-        cleaned.to_owned()
+        return "file".to_owned();
     }
+
+    if cleaned.chars().count() <= MAX_NAME_CHARS {
+        return cleaned.to_owned();
+    }
+
+    // Shorten the stem rather than cut the extension off.
+    let extension = cleaned
+        .rsplit_once('.')
+        .map(|(_, extension)| extension)
+        .filter(|extension| !extension.is_empty() && extension.chars().count() <= 16);
+    let shortened = match extension {
+        Some(extension) => {
+            let keep = MAX_NAME_CHARS - extension.chars().count() - 1;
+            let stem: String = cleaned.chars().take(keep).collect();
+            format!("{}.{extension}", stem.trim_end())
+        }
+        None => cleaned.chars().take(MAX_NAME_CHARS).collect(),
+    };
+
+    shortened.trim().to_owned()
+}
+
+/// Unicode characters that reorder the text around them.
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// A claimed type as a bare, lowercase `type/subtype`, such as
+/// `application/pdf`, without parameters. `None` when it isn't one.
+fn clean_mime_type(claimed: &str) -> Option<String> {
+    let essence = claimed.split(';').next().unwrap_or_default().trim();
+    let token = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&byte))
+    };
+
+    let (kind, subtype) = essence.split_once('/')?;
+    (essence.len() <= 100 && token(kind) && token(subtype)).then(|| essence.to_ascii_lowercase())
 }
 
 /// Reads an inline image format from the first bytes of a file.
@@ -255,6 +304,36 @@ mod tests {
         assert_eq!(clean_name("re\u{0}port\n.pdf"), "report.pdf");
         assert_eq!(clean_name(".."), "file");
         assert_eq!(clean_name(""), "file");
+        assert_eq!(clean_name("invoice\u{202e}fdp.exe"), "invoicefdp.exe");
+        assert_eq!(clean_name("  \u{2066} "), "file");
+    }
+
+    #[test]
+    fn long_names_keep_their_extension() {
+        let long = format!("{}.pdf", "a".repeat(400));
+        let kept = clean_name(&long);
+        assert_eq!(kept.chars().count(), 255);
+        assert!(kept.ends_with("a.pdf"));
+
+        let no_extension = "b".repeat(400);
+        assert_eq!(clean_name(&no_extension).chars().count(), 255);
+    }
+
+    #[test]
+    fn claimed_types_are_bare_media_types() {
+        assert_eq!(
+            clean_mime_type("Application/PDF"),
+            Some("application/pdf".into())
+        );
+        assert_eq!(
+            clean_mime_type("text/html; charset=utf-8"),
+            Some("text/html".into())
+        );
+        assert_eq!(clean_mime_type(""), None);
+        assert_eq!(clean_mime_type("pdf"), None);
+        assert_eq!(clean_mime_type("text/\0html"), None);
+        assert_eq!(clean_mime_type("a/b\r\nX-Evil: 1"), None);
+        assert_eq!(clean_mime_type(&format!("a/{}", "b".repeat(200))), None);
     }
 
     #[test]

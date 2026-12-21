@@ -161,6 +161,45 @@ async fn like_wildcards_are_plain_text(_app: Application) -> laravel::Result<()>
     Ok(())
 }
 
+#[laravel::test(app = create)]
+async fn words_after_html_like_tags_are_found(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation
+        .send(&user(2), "use the <script> tag to load bundle.js")
+        .await?;
+    conversation
+        .send(&user(2), "wrap it in<style>margins then")
+        .await?;
+
+    let hits = search_messages(&user(1), MessageSearch::new("bundle.js")).await?;
+    assert_eq!(bodies(&hits), ["use the <script> tag to load bundle.js"]);
+    let hits = search_messages(&user(1), MessageSearch::new("margins")).await?;
+    assert_eq!(bodies(&hits), ["wrap it in<style>margins then"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn nul_characters_are_dropped_from_bodies_and_terms(
+    _app: Application,
+) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    let mut sent = conversation.send(&user(2), "nul\0 byte here").await?;
+    assert_eq!(sent.body, "nul byte here");
+
+    sent.edit(&user(2), "edited\0 nul").await?;
+    assert_eq!(sent.body, "edited nul");
+
+    let hits = search_messages(&user(1), MessageSearch::new("edi\0ted")).await?;
+    assert_eq!(bodies(&hits), ["edited nul"]);
+    assert!(fails_with!(
+        search_messages(&user(1), MessageSearch::new("\0 \0")).await,
+        ChatError::EmptySearch
+    ));
+
+    Ok(())
+}
+
 #[laravel::test(app = encrypting)]
 async fn encrypted_messages_are_not_searchable(_app: Application) -> laravel::Result<()> {
     let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;

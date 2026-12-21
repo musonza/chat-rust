@@ -75,7 +75,8 @@ pub async fn search_messages(
     who: &impl Messageable,
     search: MessageSearch,
 ) -> laravel::Result<Vec<Message>> {
-    let terms = search.terms.trim();
+    let terms = crate::text::without_nul(search.terms);
+    let terms = terms.trim();
 
     if terms.is_empty() {
         return Err(ChatError::EmptySearch.into());
@@ -181,10 +182,16 @@ fn matching(terms: &str) -> laravel::Result<Condition> {
             let config = laravel::config().section::<ChatConfig>().clone();
             let language = config.search_language()?;
 
-            db::search([column], terms)
-                .language(language)
-                .websearch()
-                .into()
+            // `<` and `>` read as spaces, since PostgreSQL's parser drops
+            // the words after `<script>` or `<style>`. The index the
+            // migrations build uses this same expression.
+            db::search(
+                [db::raw!("translate(chat_messages.body, '<>', '  ')")],
+                terms,
+            )
+            .language(language)
+            .websearch()
+            .into()
         }
         Driver::MySql | Driver::MariaDb => db::search([column], terms).into(),
         _ => db::all(

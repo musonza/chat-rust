@@ -4,8 +4,8 @@ Every event except `ConversationStarted`, `MessageFlagged` and `MessageUnflagged
 
 | Channel | Who may subscribe | Events |
 | --- | --- | --- |
-| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, and a bot's [streamed reply](bots.md#streaming-replies) |
-| `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
+| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, `ParticipantTyping`, `PresenceChanged`, and a bot's [streamed reply](bots.md#streaming-replies) |
+| `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and client events (whispers) |
 | `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message; `ParticipantsMentioned` when a message mentions them |
 
 Register the authorization handlers with the app's channels, using the same user type as the routes:
@@ -32,25 +32,46 @@ useEcho(`chat.conversations.${id}`, ['MessageSent', 'MessagesRead', 'MessageReac
 
 ## Typing and online status
 
-Each conversation also has a presence channel, `chat.presence.{id}`, that only members may join. Reverb tells everyone on it who else is there, and members whisper typing indicators to each other without a round trip to your app. Each member appears as `{ kind, id, details }`, with `details` from your [participant details](participant-details.md) hook, under the id `kind:id` (such as `user:42`):
+The package answers three questions, each its own way:
+
+- **Who is typing?** `conversation.typing(&me, true)` (`POST /conversations/{id}/typing`) publishes `ParticipantTyping { conversation_id, participant, typing }` on the conversation's channel straight away, leaving out the sender's tab. The server checks membership and fills in `participant` from the logged-in user, so nobody can type as someone else, and inboxes, which listen on every conversation's channel, can show "typing…" in the list too. Nothing is stored.
+- **Who is online?** Each open app sends a heartbeat, `presence::heartbeat(&me)` (`POST /presence`), about every half `CHAT_ONLINE_SECONDS` (60 by default). Someone counts as online until that long after their latest one, or until `presence::go_offline` (`DELETE /presence`) when they close the app or sign out. Coming online and going offline publish `PresenceChanged { participant, online, last_seen_at, online_until }` on the channel of every conversation they are in. A tab that dies without a word just stops sending heartbeats, so clients show someone as offline once `online_until` passes. Someone with two tabs open who closes one shows as offline until the other's next heartbeat.
+- **When was someone last seen?** `presence::presence_of(&me, people)` and `presence::contacts_presence(&me)` (`GET /presence`, `GET /conversations/{id}/presence`) return a `PresenceStatus` with `online` and `last_seen_at`. Only people who share a conversation with the viewer are included, so strangers' habits stay private.
+
+```js
+// While the app is open.
+const beat = () => axios.post('/api/chat/presence');
+beat();
+const timer = setInterval(beat, 25_000);
+addEventListener('pagehide', () => fetch('/api/chat/presence', { method: 'DELETE', keepalive: true }));
+
+// At most every few seconds while the user types, and once with false when they stop or send.
+axios.post(`/api/chat/conversations/${id}/typing`, { typing: true });
+
+useEcho(`chat.conversations.${id}`, ['ParticipantTyping', 'PresenceChanged'], (event) => {
+    // event.participant, event.typing; or event.online, event.last_seen_at, event.online_until
+});
+```
+
+Bots don't send heartbeats or typing events; their `BotReplyStarted` serves as their typing indicator.
+
+Each conversation also has a presence channel, `chat.presence.{id}`, that only members may join, for "who has this conversation open right now". Reverb tells everyone on it who else is there. Each member appears as `{ kind, id, details }`, with `details` from your [participant details](participant-details.md) hook, under the id `kind:id` (such as `user:42`):
 
 ```js
 const { channel } = useEchoPresence(`chat.presence.${id}`);
 
 useEffect(() => {
     channel()
-        ?.here((members) => setOnline(members))
-        .joining((member) => setOnline((all) => [...all, member]))
-        .leaving((member) => setOnline((all) => all.filter((m) => m.id !== member.id)))
-        .listenForWhisper('typing', ({ id, typing }) => setTyping(id, typing));
+        ?.here((members) => setHere(members))
+        .joining((member) => setHere((all) => [...all, member]))
+        .leaving((member) => setHere((all) => all.filter((m) => m.id !== member.id)));
 }, [channel]);
-
-// In the composer, at most every few seconds while the user types:
-channel()?.whisper('typing', { id: `user:${me.id}`, typing: true });
 ```
 
-Whispers come from the browser, so treat them as hints: trust the sender's id from the presence member list, not from the whisper. Bots don't whisper; their `BotReplyStarted` serves as their typing indicator.
+Members on it can also whisper to each other without a round trip to your app, such as a cheaper typing indicator for very large groups. Whispers come from the browser, so treat them as hints: trust the sender's id from the presence member list, not from the whisper.
 
 Requests to the HTTP routes that carry an `X-Socket-ID` header leave that browser tab out of the broadcast, since it already has the change from the response. A malformed header is refused with a 400 before anything changes.
 
 A `MessagesRead` receipt goes out when someone's read position moves (`POST /read`); sending a message moves the sender's read position without a separate receipt. Members who are removed stay subscribed until their page leaves the channel, so clients should leave `chat.conversations.{id}` when a `ParticipantsLeft` names their own user. A participant whose `kind` has characters a channel name can't hold (anything other than ASCII letters, digits, `_` and `-`) gets no personal channel.
+
+For a worked example, see the [typing and who's online](../recipes/typing-and-presence.md) recipe.

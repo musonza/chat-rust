@@ -24,7 +24,7 @@ This crate is a redesign of [musonza/chat](https://github.com/musonza/chat) for 
 | Replies | Not supported | `reply_to_id`, reply counts for a page in one query, thread pages, and previews that respect hidden history |
 | Editing and unsending | Not supported | The sender edits (`edited_at`) or unsends for everyone (a placeholder stays), with an optional time limit |
 | Streaming bot replies | Not supported | `turn.stream()` shows a reply as it is written, then saves it once |
-| Typing and online status | Not supported | A presence channel per conversation, with member details and typing whispers |
+| Typing and online status | Not supported | Server-checked typing events that reach inboxes too, online status and last seen from heartbeats (shown only to people who share a conversation), and a presence channel per conversation for who has it open |
 | Editing group details | Any member can rename a group or change its data | Admins only, and `data` is capped at `CHAT_MAX_DATA_BYTES` |
 | Search | Not supported | Full-text search on PostgreSQL, MySQL and MariaDB, a word-match fallback on SQLite |
 | Mentions | Not supported | Stored per mentioned member, with unread mention counts, a mentions feed and a broadcast to whoever was mentioned |

@@ -43,6 +43,8 @@ Every payload carries `conversation_id`. Participants are `{ kind, id }` objects
 | `MessageRestoredForParticipant` | `message_id`, `participant` | That participant's own channel |
 | `MessageFlagged` | `message_id`, `by`, `reason` | Not broadcast |
 | `MessageUnflagged` | `message_id`, `by` | Not broadcast |
+| `ParticipantTyping` | `conversation_id`, `participant`, `typing` | The conversation, at once (not queued) |
+| `PresenceChanged` | `participant`, `online`, `last_seen_at`, `online_until` | Every conversation the participant is in, at once (not queued) |
 
 A bot's [streamed reply](../guides/bots.md#streaming-replies) adds `BotReplyStarted`, `BotReplyStatus`, `BotReplyDelta` and `BotReplyEnded` on the conversation's channel. They are published straight to the broadcast connection and are not app events.
 
@@ -50,8 +52,8 @@ A bot's [streamed reply](../guides/bots.md#streaming-replies) adds `BotReplyStar
 
 | Channel | Who may subscribe | Events |
 | --- | --- | --- |
-| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, and a bot's [streamed reply](../guides/bots.md#streaming-replies) |
-| `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
+| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, `ParticipantTyping`, `PresenceChanged`, and a bot's [streamed reply](../guides/bots.md#streaming-replies) |
+| `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and client events (whispers) |
 | `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message; `ParticipantsMentioned` when a message mentions them |
 
 Channel names in Rust come from `musonza_chat::broadcasting` (`conversation_channel`, `participant_channel` and `PRESENCE_CHANNEL`), and `broadcasting::channels::<User>(channel)` registers who may subscribe. The [Live updates](../guides/live-updates.md) guide covers subscribing from the browser.

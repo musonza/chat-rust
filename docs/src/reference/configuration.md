@@ -31,6 +31,7 @@ The package reads these from the environment (your `.env`) when the app starts. 
 | Variable | Default | Does |
 | --- | --- | --- |
 | `CHAT_BROADCAST` | `true` | Whether chat events go out over the app's broadcast connection at all |
+| `CHAT_ONLINE_SECONDS` | `60` | How long someone counts as online after a heartbeat; clients send one about every half of this. See [Typing and online status](../guides/live-updates.md#typing-and-online-status) |
 
 The connection itself is the framework's `BROADCAST_CONNECTION` (`discard` until you set it to `reverb`). `BROADCAST_QUEUE_CONNECTION=sync` publishes broadcasts from the request instead of a queue worker, which keeps live updates from waiting behind bot replies. See [Live updates](../guides/live-updates.md).
 

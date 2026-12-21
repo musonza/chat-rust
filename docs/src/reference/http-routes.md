@@ -34,6 +34,10 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | GET | `/conversations/{id}/pins` | Pinned messages, most recently pinned first |
 | POST / DELETE | `/conversations/{id}/messages/{message}/pin` | Pin / unpin a message for everyone |
 | GET | `/mentions?before=&limit=` | Messages that mention me, newest first, across my conversations |
+| POST | `/conversations/{id}/typing` | Tell the others I'm typing (`typing`, default `true`; `false` when I stop) |
+| GET | `/conversations/{id}/presence` | Online status and last seen of each member |
+| GET | `/presence` | Online status and last seen of everyone I share a conversation with, online first |
+| POST / DELETE | `/presence` | Heartbeat: keep me online for `CHAT_ONLINE_SECONDS` / go offline now |
 | POST | `/conversations/{id}/messages/{message}/reactions` | React (`reaction`) |
 | DELETE | `/conversations/{id}/messages/{message}/reactions/{reaction}` | Remove my reaction |
 | PATCH | `/conversations/{id}/messages/{message}` | Edit my message (`body`) |

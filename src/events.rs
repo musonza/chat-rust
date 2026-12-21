@@ -8,7 +8,7 @@ use laravel::event::Event;
 use serde::Serialize;
 
 use crate::broadcasting::{conversation_channel, participant_channel};
-use crate::models::Message;
+use crate::models::{Attachment, Message};
 use crate::{ChatConfig, ParticipantRef};
 
 /// Whether chat events broadcast at all, from `CHAT_BROADCAST`.
@@ -105,6 +105,9 @@ pub struct MessageSent {
     pub sender: ParticipantRef,
     /// The message, with its body as plain text.
     pub message: Message,
+    /// The files sent with it, without links: links expire, so clients ask
+    /// for the message (or the download route) when they show a file.
+    pub attachments: Vec<Attachment>,
 }
 
 impl Broadcast for MessageSent {

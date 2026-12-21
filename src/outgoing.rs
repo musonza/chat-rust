@@ -1,5 +1,8 @@
+use crate::NewAttachment;
+
 /// A message about to be sent. A plain `&str` or `String` becomes a text
-/// message; use the builder for other types or extra data.
+/// message; use the builder for other types, extra data, attachments or a
+/// reply.
 #[derive(Clone, Debug)]
 pub struct OutgoingMessage {
     /// The message type, `text` unless set with [`OutgoingMessage::kind`].
@@ -8,6 +11,12 @@ pub struct OutgoingMessage {
     pub body: String,
     /// Free-form JSON stored with the message.
     pub data: Option<serde_json::Value>,
+    /// Files to store and send with the message. With at least one, the
+    /// body may be empty.
+    pub attachments: Vec<NewAttachment>,
+    /// The message this one replies to, which must be in the same
+    /// conversation.
+    pub reply_to_id: Option<i64>,
 }
 
 impl OutgoingMessage {
@@ -17,6 +26,8 @@ impl OutgoingMessage {
             kind: "text".into(),
             body: body.into(),
             data: None,
+            attachments: Vec::new(),
+            reply_to_id: None,
         }
     }
 
@@ -30,6 +41,19 @@ impl OutgoingMessage {
     /// Attaches free-form JSON, such as an image URL or a link preview.
     pub fn data(mut self, data: serde_json::Value) -> Self {
         self.data = Some(data);
+        self
+    }
+
+    /// Adds a file. A message carries at most
+    /// [`MAX_ATTACHMENTS`](crate::attachments::MAX_ATTACHMENTS).
+    pub fn attach(mut self, attachment: NewAttachment) -> Self {
+        self.attachments.push(attachment);
+        self
+    }
+
+    /// Makes the message a reply to `message_id`.
+    pub fn reply_to(mut self, message_id: i64) -> Self {
+        self.reply_to_id = Some(message_id);
         self
     }
 }

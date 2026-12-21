@@ -96,6 +96,40 @@ let queue = Message::most_flagged(2, 50).await?; // flagged by 2+ people, most f
 
 Set `CHAT_EDIT_WINDOW_MINUTES` to limit how long after sending a message can be edited or unsent (default: no limit). An unsent message stays in the timeline with an empty `body`, no `data`, no reactions and `unsent_at` set, so clients can show "message unsent" in its place; it no longer counts as unread, and bots never see it. Flags on it stay, but its text is gone, so moderators who need the text should act on `MessageFlagged` when it arrives.
 
+### Replies and threads
+
+```rust
+let question = team.send(&alice, "Lunch?").await?;
+let answer = team.send(&bob, OutgoingMessage::text("Yes").reply_to(question.id)).await?;
+
+question.reply_count().await?;                                        // 1
+let counts = Message::reply_counts(&ids).await?;                       // a whole page in one query
+let thread = team.replies_for(&alice, question.id, MessagePage::latest(25)).await?; // newest first
+let previews = team.reply_previews(&alice, &page).await?;              // what each reply answers
+```
+
+A reply carries `reply_to_id` and stays in the main timeline too, so clients can show it as a quote (WhatsApp style) or hide replies and open a thread (Slack style). A reply must be to a message in the same conversation that the sender can see and that wasn't unsent. Reply counts leave out unsent replies. A preview is only given for a message the viewer can see, so a reply doesn't leak history from before someone joined.
+
+### Attachments
+
+```rust
+use musonza_chat::NewAttachment;
+
+// In a handler, from a multipart upload
+team.send(&alice, OutgoingMessage::text("The plan").attach(NewAttachment::upload(&file))).await?;
+
+// Or bytes the app made itself, such as a bot's chart
+team.send(&bot, OutgoingMessage::text("").kind("image").attach(NewAttachment::bytes(png, "chart.png"))).await?;
+
+for file in message.attachments().await? {
+    let link = file.url().await?; // signed, expires after CHAT_ATTACHMENT_URL_MINUTES
+}
+```
+
+Files are written with the framework's storage to `CHAT_ATTACHMENTS_DISK` (the default disk when unset), under `chat/{conversation_id}/` with random names, and reached through signed links that expire (`CHAT_ATTACHMENT_URL_MINUTES`, default 30). Keep the disk private: the default `local` disk is, and signs its links with `APP_KEY`; an S3 disk gives presigned links. A message with files may have an empty body, carries at most 10 files, and each file can be at most `CHAT_ATTACHMENT_MAX_KB` (default 10240; `0` turns the package's limit off, leaving the app's upload limit).
+
+Whether a file is an image is read from its contents, not its name or claimed type. JPEG, PNG, GIF and WebP images open in the browser; every other file, SVG included, downloads as `application/octet-stream`, so an uploaded page can't run on your domain. File names are kept for display only. Unsending a message deletes its files. Attachments aren't encrypted by `CHAT_ENCRYPT_MESSAGES`; use an encrypted bucket if you need that.
+
 Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
 
 ## Adding and removing members
@@ -283,8 +317,10 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
 | GET | `/messages/search?q=&conversation_id=&before=&limit=` | Search messages I can see, newest first, across my conversations or in one |
-| GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions and `flagged` (by me); ones I deleted are left out |
-| POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`) |
+| GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions, `flagged` (by me), `attachments` (with signed `url`s), `reply_count` and a `reply_to` preview; ones I deleted are left out |
+| POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`, `reply_to_id`). Send as `multipart/form-data` with `files[]` to attach files; without a `type`, that makes an `image` message when every file is an image, and a `file` message otherwise |
+| GET | `/conversations/{id}/messages/{message}/replies?before=&limit=` | Replies to a message, newest first |
+| GET | `/conversations/{id}/messages/{message}/attachments/{attachment}` | The file itself, for members who can see the message (when a signed link has expired) |
 | POST | `/conversations/{id}/read` | Mark read |
 | POST | `/conversations/{id}/clear` | Clear history for me |
 | POST / DELETE | `/conversations/{id}/archive` | Archive / unarchive for me |
@@ -379,6 +415,8 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 | Participant details | `getParticipantDetails()` per model, called once per participant | One batched hook call per response, added to participants and message senders |
 | Bots | Any model can be a participant; replying is up to the app | A `Bot` trait: the package decides when a bot is addressed and sends its reply from a queued job |
 | Delete for one user | A flag on that user's notification row, which only exists for messages sent while they were a member | A row only when someone deletes; undoable; excluded from unread counts too |
+| Attachments | A message type and your own `data`; storing files is up to the app | Files stored with the framework's storage, signed expiring links, images detected by content, deleted on unsend |
+| Replies | Not supported | `reply_to_id`, reply counts for a page in one query, thread pages, and previews that respect hidden history |
 | Editing and unsending | Not supported | The sender edits (`edited_at`) or unsends for everyone (a placeholder stays), with an optional time limit |
 | Streaming bot replies | Not supported | `turn.stream()` shows a reply as it is written, then saves it once |
 | Typing and online status | Not supported | A presence channel per conversation, with member details and typing whispers |

@@ -326,18 +326,19 @@ paths:
       tags: [Messages]
       operationId: sendMessage
       summary: Send a message
-      description: Also marks the conversation read for the sender. Bots in the conversation may answer on the queue.
+      description: |
+        Also marks the conversation read for the sender. Bots in the conversation may answer on the queue.
+        Send as `multipart/form-data` to attach up to 10 `files[]`, each at most `CHAT_ATTACHMENT_MAX_KB`.
+        A message needs a non-blank `body` or at least one file.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [body]
               properties:
                 body:
                   type: string
-                  minLength: 1
                   maxLength: 65535
                 type:
                   description: The message type. Defaults to `text`.
@@ -345,8 +346,30 @@ paths:
                   maxLength: 50
                 data:
                   description: Free-form JSON stored with the message.
+                reply_to_id:
+                  description: The message this one replies to, in the same conversation, visible to the sender and not unsent.
+                  type: [integer, 'null']
+                  format: int64
             example:
               body: Hello!
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                body:
+                  type: string
+                  maxLength: 65535
+                type:
+                  description: The message type. Without one, files make an `image` message when every file is an image, and a `file` message otherwise.
+                  type: string
+                  maxLength: 50
+                reply_to_id:
+                  type: integer
+                  format: int64
+                files[]:
+                  type: array
+                  maxItems: 10
+                  items: { type: string, format: binary }
       responses:
         '201':
           description: Sent.
@@ -357,6 +380,68 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/messages/{message}/replies:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Messages]
+      operationId: listReplies
+      summary: A page of replies to a message, newest first
+      description: |
+        Leaves out replies the user deleted for themselves or cleared. A
+        message the user can't see, such as one from before they joined, is a 404.
+      parameters:
+        - name: before
+          in: query
+          description: Only replies older than this message id.
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: The replies.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MessageView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/messages/{message}/attachments/{attachment}:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - name: attachment
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Messages]
+      operationId: downloadAttachment
+      summary: Download a file sent with a message
+      description: |
+        For when an attachment's signed `url` has expired. JPEG, PNG, GIF and
+        WebP images are sent inline with their type; every other file as an
+        `application/octet-stream` download. A message the user can't see is a 404.
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            image/*:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /conversations/{conversation}/read:
     parameters:
@@ -773,7 +858,7 @@ components:
 
     Message:
       type: object
-      required: [id, conversation_id, sender_type, sender_id, type, body, is_encrypted, data, edited_at, unsent_at, created_at, updated_at]
+      required: [id, conversation_id, sender_type, sender_id, type, body, is_encrypted, data, reply_to_id, edited_at, unsent_at, created_at, updated_at]
       properties:
         id: { type: integer, format: int64 }
         conversation_id: { type: integer, format: int64 }
@@ -790,6 +875,10 @@ components:
           type: boolean
         data:
           description: Free-form JSON sent with the message, or `null`.
+        reply_to_id:
+          description: The message this one replies to, or `null`. Stays set when that message is unsent.
+          type: [integer, 'null']
+          format: int64
         edited_at:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         unsent_at:
@@ -801,7 +890,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/Message'
         - type: object
-          required: [sender_details, reactions, flagged]
+          required: [sender_details, reactions, flagged, attachments, reply_count, reply_to]
           properties:
             sender_details:
               description: What the `ParticipantDetails` hook returns for the sender, or `null`.
@@ -811,6 +900,60 @@ components:
             flagged:
               description: Whether the logged-in user flagged this message.
               type: boolean
+            attachments:
+              description: The files sent with the message, in the order they were attached. Empty once unsent.
+              type: array
+              items: { $ref: '#/components/schemas/AttachmentView' }
+            reply_count:
+              description: How many replies the message has, leaving out unsent ones.
+              type: integer
+              minimum: 0
+            reply_to:
+              description: A preview of the message this one replies to, or `null` when it isn't a reply or the user can't see that message.
+              oneOf: [{ $ref: '#/components/schemas/ReplyPreview' }, { type: 'null' }]
+
+    AttachmentView:
+      type: object
+      required: [id, message_id, name, mime_type, size, is_image, created_at, updated_at, url]
+      properties:
+        id: { type: integer, format: int64 }
+        message_id: { type: integer, format: int64 }
+        name:
+          description: The file name from the sender's device. Show it, but never use it as a path.
+          type: string
+        mime_type:
+          description: The type read from the file, or else the one the sender's device claimed.
+          type: [string, 'null']
+        size:
+          description: Bytes.
+          type: integer
+          format: int64
+        is_image:
+          description: Whether the contents are a JPEG, PNG, GIF or WebP image, which open inline.
+          type: boolean
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+        url:
+          description: A signed link to the file that expires after `CHAT_ATTACHMENT_URL_MINUTES`.
+          type: string
+          format: uri
+
+    ReplyPreview:
+      type: object
+      required: [id, sender_type, sender_id, type, body, attachment_count, unsent_at]
+      properties:
+        id: { type: integer, format: int64 }
+        sender_type: { type: string }
+        sender_id: { type: integer, format: int64 }
+        type: { type: string }
+        body:
+          description: The first 200 characters of the plain text. Empty when unsent.
+          type: string
+        attachment_count:
+          type: integer
+          minimum: 0
+        unsent_at:
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
 
     ReactionSummary:
       type: object

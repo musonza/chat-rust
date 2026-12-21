@@ -17,7 +17,8 @@
 
 ## Layout
 
-- `src/models/`: `Conversation`, `Participant`, `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`.
+- `src/models/`: `Conversation`, `Participant`, `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`, `Attachment`.
+- `src/attachments.rs`: `NewAttachment`, limits, and writing files to the storage disk.
 - `src/search.rs`: message search; full-text on PostgreSQL/MySQL, a word-match fallback on SQLite.
 - `src/http.rs`: routes that act as the logged-in user; non-members get 404. `openapi.yaml` documents them.
 - `src/details.rs`: the `ParticipantDetails` hook for names and avatars.
@@ -35,4 +36,5 @@
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.
 - Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.
+- Anything that shows a message to someone who joined later (previews, downloads) must respect `cleared_through_message_id`; see `Conversation::can_see`.
 - Keep the README in step with public API changes, including the "What changed" table.

@@ -22,17 +22,19 @@
 
 use laravel::auth::{Authenticatable, Authenticated};
 use laravel::config::Section;
-use laravel::http::{Created, Next, NoContent, Request, Response};
+use laravel::http::{Created, Next, NoContent, Request, Response, UploadedFile};
 use laravel::prelude::*;
+use laravel::storage::FileResponse;
 use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::models::attachment::INLINE_IMAGES;
 use crate::{
-    ChatConfig, ChatError, Conversation, ConversationChanges, DetailsMap, InboxEntry, InboxOptions,
-    Message, MessagePage, MessageSearch, Messageable, NewConversation, OutgoingMessage,
-    Participant, ParticipantRef, ReactionSummary, Role, inbox, participant_details,
-    search_messages,
+    Attachment, ChatConfig, ChatError, Conversation, ConversationChanges, DetailsMap, InboxEntry,
+    InboxOptions, Message, MessagePage, MessageSearch, Messageable, NewAttachment, NewConversation,
+    OutgoingMessage, Participant, ParticipantRef, ReactionSummary, ReplyPreview, Role, inbox,
+    participant_details, search_messages,
 };
 
 /// Registers the chat routes for the user type `U`.
@@ -70,6 +72,14 @@ where
     route.get("/messages/search", search::<U>);
     route.get("/conversations/{conversation}/messages", messages::<U>);
     route.post("/conversations/{conversation}/messages", send::<U>);
+    route.get(
+        "/conversations/{conversation}/messages/{message}/replies",
+        replies::<U>,
+    );
+    route.get(
+        "/conversations/{conversation}/messages/{message}/attachments/{attachment}",
+        download_attachment::<U>,
+    );
 
     route.post("/conversations/{conversation}/read", mark_read::<U>);
     route.post("/conversations/{conversation}/clear", clear::<U>);
@@ -194,15 +204,22 @@ struct SearchQuery {
     limit: u64,
 }
 
+/// Sent as JSON, or as `multipart/form-data` to attach `files[]`.
 #[laravel::input]
 #[validate(anyone)]
 struct SendMessage {
-    #[validate(required, max_length(65535))]
+    /// May be empty when files are attached.
+    #[serde(default)]
+    #[validate(max_length(65535))]
     body: String,
     #[serde(rename = "type")]
     #[validate(max_length(50))]
     kind: Option<String>,
     data: Option<serde_json::Value>,
+    reply_to_id: Option<i64>,
+    #[serde(default)]
+    #[validate(max_items(10))]
+    files: Vec<UploadedFile>,
 }
 
 #[laravel::input]
@@ -263,6 +280,20 @@ struct MessageView {
     reactions: Vec<ReactionSummary>,
     /// Whether the logged-in user has flagged this message.
     flagged: bool,
+    attachments: Vec<AttachmentView>,
+    /// How many replies the message has, leaving out unsent ones.
+    reply_count: u64,
+    /// The message this one replies to, when the user can see it.
+    reply_to: Option<ReplyPreview>,
+}
+
+/// An attachment with a signed link that expires after
+/// `CHAT_ATTACHMENT_URL_MINUTES`.
+#[derive(Serialize)]
+struct AttachmentView {
+    #[serde(flatten)]
+    attachment: Attachment,
+    url: String,
 }
 
 #[derive(Serialize)]
@@ -334,21 +365,49 @@ async fn message_views(
     let mut reactions = Message::reaction_summaries(&ids, me).await?;
     let flagged = Message::flagged_by(&ids, me).await?;
     let details = participant_details(messages.iter().map(Message::sender)).await?;
+    let mut attachments = Attachment::for_messages(&ids).await?;
+    let reply_counts = Message::reply_counts(&ids).await?;
+    // Search pages span conversations, so previews are found per conversation.
+    let mut previews = HashMap::new();
+    let mut conversation_ids: Vec<i64> = messages
+        .iter()
+        .filter(|m| m.reply_to_id.is_some())
+        .map(|m| m.conversation_id)
+        .collect();
+    conversation_ids.sort_unstable();
+    conversation_ids.dedup();
+    for conversation_id in conversation_ids {
+        let conversation = Conversation::find_or_fail(conversation_id).await?;
+        let replies: Vec<Message> = messages
+            .iter()
+            .filter(|m| m.conversation_id == conversation_id)
+            .cloned()
+            .collect();
+        previews.extend(conversation.reply_previews(me, &replies).await?);
+    }
 
-    Ok(messages
-        .into_iter()
-        .map(|message| {
-            let reactions = reactions.remove(&message.id).unwrap_or_default();
-            let flagged = flagged.contains(&message.id);
-            let sender_details = details.get(&message.sender()).cloned();
-            MessageView {
-                message,
-                sender_details,
-                reactions,
-                flagged,
-            }
-        })
-        .collect())
+    let mut views = Vec::with_capacity(messages.len());
+    for message in messages {
+        let mut files = Vec::new();
+        for attachment in attachments.remove(&message.id).unwrap_or_default() {
+            let url = attachment.url().await?;
+            files.push(AttachmentView { attachment, url });
+        }
+
+        let reply_to = message
+            .reply_to_id
+            .and_then(|id| previews.get(&id).cloned());
+        views.push(MessageView {
+            reactions: reactions.remove(&message.id).unwrap_or_default(),
+            flagged: flagged.contains(&message.id),
+            sender_details: details.get(&message.sender()).cloned(),
+            attachments: files,
+            reply_count: reply_counts.get(&message.id).copied().unwrap_or(0),
+            reply_to,
+            message,
+        });
+    }
+    Ok(views)
 }
 
 // ---------------------------------------------------------------- handlers
@@ -554,6 +613,58 @@ async fn messages<U: Authenticatable + Messageable>(
     Ok(Json(message_views(messages, &me).await?))
 }
 
+/// `GET /conversations/{conversation}/messages/{message}/replies?before=&limit=`:
+/// the replies to a message, newest first, paged like the messages route.
+async fn replies<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+    Query(query): Query<MessagesQuery>,
+) -> laravel::Result<Json<Vec<MessageView>>> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    if conversation
+        .visible_message(&me, message_id)
+        .await?
+        .is_none()
+    {
+        return Err(laravel::abort(404));
+    }
+
+    let page = MessagePage {
+        before: query.before,
+        limit: query.limit,
+    };
+    let replies = conversation.replies_for(&me, message_id, page).await?;
+
+    Ok(Json(message_views(replies, &me).await?))
+}
+
+/// `GET /conversations/{conversation}/messages/{message}/attachments/{attachment}`:
+/// sends the file to a member who can see the message: inline for images,
+/// as a download otherwise. Use it when a signed link has expired.
+async fn download_attachment<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id, attachment_id)): Params<(i64, i64, i64)>,
+) -> laravel::Result<FileResponse> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    if conversation
+        .visible_message(&me, message_id)
+        .await?
+        .is_none()
+    {
+        return Err(laravel::abort(404));
+    }
+
+    Attachment::query()
+        .filter(Attachment::id.eq(attachment_id) & Attachment::message_id.eq(message_id))
+        .first_or_fail()
+        .await?
+        .response()
+}
+
 /// `GET /messages/search?q=&conversation_id=&before=&limit=`: messages the
 /// user can see whose body matches `q`, newest first, across their
 /// conversations or in one. Pass the last id as `before` for the next page.
@@ -590,9 +701,23 @@ async fn send<U: Authenticatable + Messageable>(
     let mut outgoing = OutgoingMessage::text(input.body);
     if let Some(kind) = input.kind {
         outgoing = outgoing.kind(kind);
+    } else if !input.files.is_empty() {
+        // Without a type, files make an `image` message when every one is
+        // an image, and a `file` message otherwise.
+        let all_images = input.files.iter().all(|file| {
+            file.extension()
+                .is_some_and(|found| INLINE_IMAGES.contains(&found))
+        });
+        outgoing = outgoing.kind(if all_images { "image" } else { "file" });
     }
     if let Some(data) = input.data {
         outgoing = outgoing.data(data);
+    }
+    if let Some(reply_to_id) = input.reply_to_id {
+        outgoing = outgoing.reply_to(reply_to_id);
+    }
+    for file in &input.files {
+        outgoing = outgoing.attach(NewAttachment::upload(file));
     }
 
     let message = conversation.send(&me, outgoing).await?;

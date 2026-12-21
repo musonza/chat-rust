@@ -60,8 +60,8 @@ pub enum ChatError {
     #[status(403)]
     NotAnAdmin,
 
-    /// A message body was empty or only whitespace. Status 422.
-    #[error("A message body can't be empty.")]
+    /// A message had neither a body nor an attachment. Status 422.
+    #[error("A message needs a body or an attachment.")]
     #[status(422)]
     EmptyMessage,
 
@@ -108,4 +108,21 @@ pub enum ChatError {
     #[error("Search terms can't be empty.")]
     #[status(422)]
     EmptySearch,
+
+    /// A reply named a message outside the conversation, one the sender
+    /// can't see, or one that doesn't exist. Status 422.
+    #[error("A reply must be to a message in the same conversation.")]
+    #[status(422)]
+    InvalidReplyTarget,
+
+    /// A message had more files than [`MAX_ATTACHMENTS`](crate::attachments::MAX_ATTACHMENTS).
+    /// Status 422.
+    #[error("A message can carry at most {0} attachments.")]
+    #[status(422)]
+    TooManyAttachments(usize),
+
+    /// A file was larger than `CHAT_ATTACHMENT_MAX_KB`, given here. Status 422.
+    #[error("An attachment can be at most {0} KB.")]
+    #[status(422)]
+    AttachmentTooLarge(u64),
 }

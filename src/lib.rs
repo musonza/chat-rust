@@ -11,6 +11,7 @@
 //! let inbox = musonza_chat::inbox(&bob, InboxOptions::default()).await?;
 //! ```
 
+pub mod attachments;
 pub mod bots;
 pub mod broadcasting;
 mod config;
@@ -29,6 +30,7 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 
+pub use attachments::NewAttachment;
 pub use bots::{Bot, BotTurn, Bots, Incoming, RegistersBots, ReplyStream, TranscriptLine};
 pub use config::{ChatConfig, MemberRemoval, Role};
 pub use details::{
@@ -38,8 +40,8 @@ pub use details::{
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
 pub use models::{
-    Conversation, FlaggedMessage, Message, MessageDeletion, MessageFlag, Participant, Reaction,
-    ReactionSummary,
+    Attachment, Conversation, FlaggedMessage, Message, MessageDeletion, MessageFlag, Participant,
+    Reaction, ReactionSummary, ReplyPreview,
 };
 pub use models::{ConversationChanges, MessagePage};
 pub use new_conversation::NewConversation;

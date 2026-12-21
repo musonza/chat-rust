@@ -10,7 +10,7 @@ use crate::events::{
     MessageDeletedForParticipant, MessageEdited, MessageFlagged, MessageReactionAdded,
     MessageReactionRemoved, MessageRestoredForParticipant, MessageUnflagged, MessageUnsent,
 };
-use crate::models::{MessageDeletion, MessageFlag, Participant, Reaction};
+use crate::models::{Attachment, MessageDeletion, MessageFlag, Participant, Reaction};
 use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
 
 /// A message in a conversation. Load messages through [`Conversation`]
@@ -44,6 +44,10 @@ pub struct Message {
     pub is_encrypted: bool,
     /// Free-form JSON sent with the message, such as an image URL.
     pub data: Option<serde_json::Value>,
+    /// The message this one replies to, if any. It stays set when that
+    /// message is unsent.
+    #[default]
+    pub reply_to_id: Option<i64>,
     /// When the sender last edited the message, if ever.
     #[default]
     pub edited_at: Option<Timestamp>,
@@ -66,6 +70,46 @@ pub struct FlaggedMessage {
     pub message: Message,
     /// How many participants flagged it.
     pub flag_count: i64,
+}
+
+/// A short look at the message a reply answers, for showing above the reply.
+#[derive(Clone, Debug, Serialize)]
+pub struct ReplyPreview {
+    /// The answered message's id.
+    pub id: i64,
+    /// The kind of participant who sent it, such as `user`.
+    pub sender_type: String,
+    /// The id of the participant who sent it.
+    pub sender_id: i64,
+    /// The message type, such as `text` or `image`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The first 200 characters of the plain text; empty when unsent.
+    pub body: String,
+    /// How many files it carries.
+    pub attachment_count: u64,
+    /// When the sender unsent it, if they did.
+    pub unsent_at: Option<Timestamp>,
+}
+
+impl ReplyPreview {
+    pub(crate) fn of(message: &Message, attachment_count: u64) -> Self {
+        Self {
+            id: message.id,
+            sender_type: message.sender_type.clone(),
+            sender_id: message.sender_id,
+            kind: message.kind.clone(),
+            body: message.body.chars().take(200).collect(),
+            attachment_count,
+            unsent_at: message.unsent_at,
+        }
+    }
+}
+
+#[derive(Debug, db::FromRow)]
+struct ReplyCountRow {
+    reply_to_id: i64,
+    replies: i64,
 }
 
 #[derive(Debug, db::FromRow)]
@@ -105,6 +149,51 @@ impl Message {
     /// Whether the sender has edited this message.
     pub fn is_edited(&self) -> bool {
         self.edited_at.is_some()
+    }
+
+    /// Whether this message replies to another.
+    pub fn is_reply(&self) -> bool {
+        self.reply_to_id.is_some()
+    }
+
+    /// The files sent with this message, in the order they were attached.
+    /// Unsent messages have none.
+    pub async fn attachments(&self) -> laravel::Result<Vec<Attachment>> {
+        Attachment::query()
+            .filter(Attachment::message_id.eq(self.id))
+            .order_by(Attachment::id)
+            .get()
+            .await
+    }
+
+    /// How many replies each of `message_ids` has, in one query, leaving out
+    /// unsent replies. Messages without replies are left out of the map.
+    pub async fn reply_counts(message_ids: &[i64]) -> laravel::Result<HashMap<i64, u64>> {
+        if message_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let rows: Vec<ReplyCountRow> = db::table("chat_messages")
+            .select(("reply_to_id", db::col("*").count().alias("replies")))
+            .filter(
+                db::col("reply_to_id").is_in(message_ids.to_vec()) & db::col("unsent_at").is_null(),
+            )
+            .group_by(["reply_to_id"])
+            .get()
+            .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.reply_to_id, row.replies as u64))
+            .collect())
+    }
+
+    /// How many replies this message has, leaving out unsent ones.
+    pub async fn reply_count(&self) -> laravel::Result<u64> {
+        Ok(Message::reply_counts(&[self.id])
+            .await?
+            .remove(&self.id)
+            .unwrap_or(0))
     }
 
     /// Replaces an encrypted `body` with its plain text. The crate's own
@@ -404,8 +493,9 @@ impl Message {
     }
 
     /// Unsends a message `who` sent, for everyone: its body and data are
-    /// emptied and its reactions removed, while the row stays so clients can
-    /// show "message unsent" in its place. The same rules as
+    /// emptied, its reactions removed and its attachments deleted from
+    /// storage, while the row stays so clients can show "message unsent" in
+    /// its place. Replies to it keep their `reply_to_id`. The same rules as
     /// [`edit`](Self::edit) apply. Unsent messages don't count as unread,
     /// and bots don't see them. Broadcasts [`MessageUnsent`].
     ///
@@ -414,6 +504,8 @@ impl Message {
     pub async fn unsend(&mut self, who: &impl Messageable) -> laravel::Result<()> {
         let who = who.participant_ref();
         self.ensure_can_change(&who).await?;
+
+        let attachments = self.attachments().await?;
 
         db::transaction(async |_| {
             update!(self {
@@ -429,9 +521,16 @@ impl Message {
                 .delete()
                 .await?;
 
+            Attachment::query()
+                .filter(Attachment::message_id.eq(self.id))
+                .delete()
+                .await?;
+
             Ok(())
         })
         .await?;
+
+        Attachment::delete_files(&attachments).await;
 
         dispatch(MessageUnsent {
             conversation_id: self.conversation_id,

@@ -1,10 +1,12 @@
+use std::collections::HashMap;
+
 use laravel::db;
 use laravel::model::{create, model, update};
 use laravel::time::Timestamp;
 
 use crate::broadcasting::dispatch;
 use crate::events::{MessageSent, MessagesRead, ParticipantsJoined, ParticipantsLeft};
-use crate::models::{Message, Participant};
+use crate::models::{Attachment, Message, Participant, ReplyPreview};
 use crate::{
     ChatConfig, ChatError, MemberRemoval, Messageable, OutgoingMessage, ParticipantRef, Role,
 };
@@ -366,8 +368,12 @@ impl Conversation {
 
     /// Sends a message from `from`, who must be a participant.
     ///
-    /// This writes one message row, whatever the size of the conversation.
-    /// The sender's own read position moves past their message.
+    /// This writes one message row, whatever the size of the conversation,
+    /// plus a row per attachment. Attachments are written to storage first;
+    /// if saving the message then fails, they are deleted again. A reply
+    /// must be to a message in this conversation that `from` can see and
+    /// that wasn't unsent. The sender's own read position moves past their
+    /// message.
     pub async fn send(
         &mut self,
         from: &impl Messageable,
@@ -375,15 +381,20 @@ impl Conversation {
     ) -> laravel::Result<Message> {
         let message = message.into();
 
-        if message.body.trim().is_empty() {
+        if message.body.trim().is_empty() && message.attachments.is_empty() {
             return Err(ChatError::EmptyMessage.into());
         }
 
         let config = laravel::config().section::<ChatConfig>().clone();
         config.check_data_size(message.data.as_ref())?;
+        crate::attachments::check(&message.attachments)?;
 
         let sender = from.participant_ref();
         let mut participant = self.require_participation(&sender).await?;
+
+        if let Some(parent_id) = message.reply_to_id {
+            self.ensure_can_reply_to(&participant, parent_id).await?;
+        }
 
         let encrypt = config.encrypt_messages;
         let stored_body = if encrypt {
@@ -392,7 +403,9 @@ impl Conversation {
             message.body.clone()
         };
 
-        let mut sent = db::transaction(async |_| {
+        let files = crate::attachments::store_all(self.id, &message.attachments).await?;
+
+        let saved = db::transaction(async |_| {
             let sent = create!(Message {
                 conversation_id: self.id,
                 sender_type: sender.kind.as_str(),
@@ -401,8 +414,25 @@ impl Conversation {
                 body: stored_body.as_str(),
                 is_encrypted: encrypt,
                 data: message.data.clone(),
+                reply_to_id: message.reply_to_id,
             })
             .await?;
+
+            let mut attachments = Vec::with_capacity(files.len());
+            for file in &files {
+                attachments.push(
+                    create!(Attachment {
+                        message_id: sent.id,
+                        disk: file.disk.as_str(),
+                        path: file.path.as_str(),
+                        name: file.name.as_str(),
+                        mime_type: file.mime_type.clone(),
+                        size: file.size,
+                        is_image: file.is_image,
+                    })
+                    .await?,
+                );
+            }
 
             update!(self {
                 last_message_id: sent.id,
@@ -415,9 +445,17 @@ impl Conversation {
             })
             .await?;
 
-            Ok(sent)
+            Ok((sent, attachments))
         })
-        .await?;
+        .await;
+
+        let (mut sent, attachments) = match saved {
+            Ok(saved) => saved,
+            Err(error) => {
+                crate::attachments::remove(&files).await;
+                return Err(error);
+            }
+        };
 
         // Hand back the plain text, as every read path does.
         sent.body = message.body;
@@ -427,11 +465,144 @@ impl Conversation {
             message_id: sent.id,
             sender,
             message: sent.clone(),
+            attachments,
         };
         event.publish_now().await;
         dispatch(event).await?;
 
         Ok(sent)
+    }
+
+    /// Checks that `participant` may reply to `parent_id`: it is in this
+    /// conversation, they can see it, and it wasn't unsent.
+    async fn ensure_can_reply_to(
+        &self,
+        participant: &Participant,
+        parent_id: i64,
+    ) -> laravel::Result<()> {
+        let parent = Message::query()
+            .filter(Message::id.eq(parent_id) & Message::conversation_id.eq(self.id))
+            .first()
+            .await?;
+
+        let Some(parent) = parent else {
+            return Err(ChatError::InvalidReplyTarget.into());
+        };
+
+        if !Self::can_see(participant, &parent).await? {
+            return Err(ChatError::InvalidReplyTarget.into());
+        }
+
+        if parent.is_unsent() {
+            return Err(ChatError::MessageUnsent.into());
+        }
+
+        Ok(())
+    }
+
+    /// Whether `participant` can see `message`: it isn't from before they
+    /// cleared the conversation (or joined, when new members don't see
+    /// history), and they didn't delete it for themselves.
+    async fn can_see(participant: &Participant, message: &Message) -> laravel::Result<bool> {
+        if message.id <= participant.cleared_through_message_id.unwrap_or(0) {
+            return Ok(false);
+        }
+
+        Ok(!message.is_deleted_for(&participant.who()).await?)
+    }
+
+    /// A message of this conversation that `who` can see, with its body as
+    /// plain text. Others, and messages that don't exist, are `None`.
+    pub async fn visible_message(
+        &self,
+        who: &impl Messageable,
+        message_id: i64,
+    ) -> laravel::Result<Option<Message>> {
+        let participant = self.require_participation(who).await?;
+        let message = Message::query()
+            .filter(Message::id.eq(message_id) & Message::conversation_id.eq(self.id))
+            .first()
+            .await?;
+
+        match message {
+            Some(mut message) if Self::can_see(&participant, &message).await? => {
+                message.decrypt()?;
+                Ok(Some(message))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The replies to `message_id` that `who` can see, newest first, paged
+    /// like [`messages_for`](Self::messages_for).
+    pub async fn replies_for(
+        &self,
+        who: &impl Messageable,
+        message_id: i64,
+        page: MessagePage,
+    ) -> laravel::Result<Vec<Message>> {
+        let participant = self.require_participation(who).await?;
+
+        let mut condition = Message::conversation_id.eq(self.id)
+            & Message::reply_to_id.eq(message_id)
+            & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0))
+            & Message::id.is_not_in(Message::deleted_ids_for(&participant.who()));
+
+        if let Some(before) = page.before {
+            condition &= Message::id.lt(before);
+        }
+
+        let mut messages = Message::query()
+            .filter(condition)
+            .order_by(Message::id.desc())
+            .limit(page.limit)
+            .get()
+            .await?;
+
+        Message::decrypt_all(&mut messages)?;
+
+        Ok(messages)
+    }
+
+    /// Previews of the messages that `replies` answer, keyed by the answered
+    /// message's id, in a few queries for the whole page. A message `who`
+    /// can't see, such as one from before they joined, gets no preview, so
+    /// a reply doesn't leak hidden history.
+    pub async fn reply_previews(
+        &self,
+        who: &impl Messageable,
+        replies: &[Message],
+    ) -> laravel::Result<HashMap<i64, ReplyPreview>> {
+        let mut parent_ids: Vec<i64> = replies.iter().filter_map(|m| m.reply_to_id).collect();
+        parent_ids.sort_unstable();
+        parent_ids.dedup();
+
+        if parent_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let participant = self.require_participation(who).await?;
+        let mut parents = Message::query()
+            .filter(
+                Message::conversation_id.eq(self.id)
+                    & Message::id.is_in(parent_ids)
+                    & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0))
+                    & Message::id.is_not_in(Message::deleted_ids_for(&participant.who())),
+            )
+            .get()
+            .await?;
+        Message::decrypt_all(&mut parents)?;
+
+        let ids: Vec<i64> = parents.iter().map(|m| m.id).collect();
+        let attachments = Attachment::for_messages(&ids).await?;
+
+        Ok(parents
+            .iter()
+            .map(|parent| {
+                let count = attachments.get(&parent.id).map_or(0, Vec::len) as u64;
+                (parent.id, ReplyPreview::of(parent, count))
+            })
+            .collect())
     }
 
     /// The messages `who` can see, newest first. Messages from before they

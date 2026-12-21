@@ -48,6 +48,21 @@ pub struct ChatConfig {
     /// MySQL and SQLite ignore it.
     #[env("CHAT_SEARCH_LANGUAGE", default = "english")]
     pub search_language: String,
+
+    /// The storage disk for message attachments. Empty, the default, means
+    /// the app's default disk (`FILESYSTEM_DISK`). Keep it a private disk:
+    /// files are reached through signed links.
+    #[env("CHAT_ATTACHMENTS_DISK", default = "")]
+    pub attachments_disk: String,
+
+    /// The largest attachment, in kilobytes. `0` means no limit of the
+    /// package's own; the app's upload limit still applies.
+    #[env("CHAT_ATTACHMENT_MAX_KB", default = 10240)]
+    pub attachment_max_kb: u64,
+
+    /// How many minutes a signed attachment link works.
+    #[env("CHAT_ATTACHMENT_URL_MINUTES", default = 30)]
+    pub attachment_url_minutes: u64,
 }
 
 impl ChatConfig {

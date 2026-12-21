@@ -10,6 +10,25 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Added
 
+- Attachments: `OutgoingMessage::attach` with `NewAttachment::upload` (a
+  multipart upload) or `NewAttachment::bytes`, stored with the framework's
+  storage on `CHAT_ATTACHMENTS_DISK` and reached through signed links
+  (`Attachment::url`, `CHAT_ATTACHMENT_URL_MINUTES`). Images are detected
+  by content and open inline; other files download. At most 10 files per
+  message, each up to `CHAT_ATTACHMENT_MAX_KB`. A message with files may
+  have an empty body. Unsending deletes the files. The send route takes
+  `files[]` as `multipart/form-data`, message responses include
+  `attachments`, and `GET .../messages/{message}/attachments/{attachment}`
+  serves a file to members. `MessageSent` gains `attachments`. New table
+  `chat_attachments`; new `ChatError` variants `TooManyAttachments` and
+  `AttachmentTooLarge`.
+- Replies: `OutgoingMessage::reply_to`, `Message::reply_to_id`,
+  `Message::reply_count` and `Message::reply_counts`,
+  `Conversation::replies_for` and `Conversation::reply_previews`, and
+  `GET .../messages/{message}/replies`. Message responses include
+  `reply_count` and a `reply_to` preview. New `ChatError` variant
+  `InvalidReplyTarget`.
+
 - Edit and unsend: `Message::edit` and `Message::unsend`, for the sender
   only, with `PATCH /conversations/{id}/messages/{message}` and
   `POST .../unsend`. Edits set `edited_at`; an unsent message keeps its

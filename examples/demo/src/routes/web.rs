@@ -2,6 +2,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{chat, mailbox, sessions};
+use crate::http::middleware::PublicDemo;
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -19,8 +20,9 @@ pub fn routes(route: &mut Router) {
         route.post("/demo/ada", chat::talk_to_ada);
 
         // The package's JSON API, acting as the logged-in user, behind the
-        // session and its CSRF protection.
-        route.prefix("/api/chat").group(|route| {
+        // session and its CSRF protection. `PublicDemo` adds the guards for
+        // a demo strangers can use, when `DEMO_PUBLIC` is on.
+        route.prefix("/api/chat").middleware(PublicDemo).group(|route| {
             musonza_chat::http::routes::<User>(route);
         });
     });

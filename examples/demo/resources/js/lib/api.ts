@@ -62,6 +62,21 @@ export interface Attachment {
     url?: string;
 }
 
+/**
+ * What the public demo sends in place of files (see DEPLOY.md): their names
+ * and sizes, never their contents. `auto_body` marks a body the chat screen
+ * wrote ("Shared photo.png") because the sender typed none.
+ */
+export interface DemoUpload {
+    auto_body: boolean;
+    files: { name: string; size: number; is_image: boolean }[];
+}
+
+export function demoUpload(message: Pick<Message, 'data'>): DemoUpload | null {
+    const upload = (message.data as { demo_upload?: DemoUpload } | null)?.demo_upload;
+    return upload && Array.isArray(upload.files) ? upload : null;
+}
+
 export interface ReplyPreview {
     id: number;
     sender_type: string;
@@ -128,6 +143,10 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
         body: body === undefined ? undefined : form ? body : JSON.stringify(body),
     });
 
+    if (response.status === 429) {
+        const wait = Number(response.headers.get('Retry-After')) || 60;
+        throw new Error(`Slow down a little: the public demo limits how fast you can send. Try again in ${wait}s.`);
+    }
     if (!response.ok) {
         const error = await response.json().catch(() => ({}));
         throw new Error(error.message ?? `${method} ${path} failed (${response.status})`);

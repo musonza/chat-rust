@@ -28,4 +28,16 @@ pub struct Demo {
     /// public demo starts fresh. Needs the scheduler running.
     #[env("DEMO_RESET_DAILY", default = false)]
     pub reset_daily: bool,
+    /// Guards for a demo strangers can use: no real uploads (files become
+    /// placeholders), profanity masked in what people write, and the rate
+    /// limits below. Off locally.
+    #[env("DEMO_PUBLIC", default = false)]
+    pub public: bool,
+    /// Messages sent or edited per person per minute, in a public demo.
+    #[env("DEMO_MESSAGES_PER_MINUTE", default = 20)]
+    pub messages_per_minute: u32,
+    /// Typing events per person per minute, in a public demo. The chat
+    /// screen sends at most one every 2.5 seconds, 24 a minute.
+    #[env("DEMO_TYPING_PER_MINUTE", default = 30)]
+    pub typing_per_minute: u32,
 }

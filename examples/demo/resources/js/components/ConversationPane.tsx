@@ -1,3 +1,4 @@
+import { usePage } from '@inertiajs/react';
 import { echo } from '@laravel/echo-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -5,6 +6,7 @@ import {
     api,
     chat,
     type Conversation,
+    type DemoUpload,
     type Details,
     isMuted,
     key,
@@ -82,6 +84,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
     const newestId = useRef<number | null>(null);
     const jumping = useRef(false);
     const meKey = key(me);
+    const { public_demo: publicDemo } = usePage<{ public_demo: boolean }>().props;
 
     const base = chat(`/conversations/${id}`);
 
@@ -437,7 +440,25 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
         setError(null);
         const ids = mentions.filter((m) => m.kind === me.kind).map((m) => m.id);
         let payload: FormData | object;
-        if (files.length > 0) {
+        if (files.length > 0 && publicDemo) {
+            // The public demo never uploads: it sends the files' names and
+            // sizes, and everyone sees a placeholder.
+            const upload: DemoUpload = {
+                auto_body: !body,
+                files: files.map((file) => ({
+                    name: file.name,
+                    size: file.size,
+                    is_image: file.type.startsWith('image/'),
+                })),
+            };
+            payload = {
+                body: body || (files.length === 1 ? `Shared ${files[0].name}` : `Shared ${files.length} files`),
+                type: upload.files.every((file) => file.is_image) ? 'image' : 'file',
+                data: { demo_upload: upload },
+                mentions: ids,
+                reply_to_id: replyTo,
+            };
+        } else if (files.length > 0) {
             const form = new FormData();
             form.append('body', body);
             files.forEach((file) => form.append('files[]', file));

@@ -91,6 +91,6 @@ Without a key, the canned Ada uses the same tools for "find …", "what did I mi
 
 ## Host it
 
-[DEPLOY.md](DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour so strangers can't run up the bill.
+[DEPLOY.md](DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour so strangers can't run up the bill.
 
 The sign-in page lets anyone be anyone, which is fine for a demo and nothing else. A real app would use the starter kit's login.

@@ -1,4 +1,4 @@
-import { type Attachment, attachmentUrl, fileSize, type Message } from '../lib/api';
+import { type Attachment, attachmentUrl, type DemoUpload, demoUpload, fileSize, type Message } from '../lib/api';
 
 /**
  * A message's text with its @mentions highlighted, then its files: images
@@ -17,10 +17,13 @@ export default function MessageBody({
     const files = message.attachments ?? [];
     const images = files.filter((file) => file.is_image);
     const others = files.filter((file) => !file.is_image);
+    const upload = demoUpload(message);
+    const showBody = message.body && !upload?.auto_body;
 
     return (
         <>
-            {message.body && <Highlighted text={message.body} names={names} mine={mine} />}
+            {showBody && <Highlighted text={message.body} names={names} mine={mine} />}
+            {upload && <Placeholders upload={upload} mine={mine} spaced={Boolean(showBody)} />}
             {images.length > 0 && (
                 <div className={`grid gap-1 ${message.body ? 'mt-2' : ''} ${images.length > 1 ? 'grid-cols-2' : ''}`}>
                     {images.map((image) => (
@@ -38,6 +41,45 @@ export default function MessageBody({
                 <FileChip key={file.id} message={message} file={file} mine={mine} />
             ))}
         </>
+    );
+}
+
+/** The public demo's stand-ins for files it never uploaded. */
+function Placeholders({ upload, mine, spaced }: { upload: DemoUpload; mine: boolean; spaced: boolean }) {
+    const muted = mine ? 'text-indigo-100' : 'text-slate-500';
+    return (
+        <div className={spaced ? 'mt-2' : ''}>
+            <div className={`grid items-start gap-1 ${upload.files.length > 1 ? 'grid-cols-2' : ''}`}>
+                {upload.files.map((file, index) =>
+                    file.is_image ? (
+                        <figure key={index} className="overflow-hidden rounded-lg bg-white">
+                            <img
+                                src="/images/upload-placeholder.svg"
+                                alt={`Placeholder for ${file.name}`}
+                                className="max-h-60 w-full object-cover"
+                            />
+                            <figcaption className="truncate px-2 py-1 text-xs text-slate-600">
+                                {file.name} · {fileSize(file.size)}
+                            </figcaption>
+                        </figure>
+                    ) : (
+                        <div
+                            key={index}
+                            className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${
+                                mine ? 'bg-indigo-500' : 'bg-slate-100'
+                            }`}
+                        >
+                            <span className="text-lg">📄</span>
+                            <span className="min-w-0">
+                                <span className="block truncate font-medium">{file.name}</span>
+                                <span className={`block text-xs ${muted}`}>{fileSize(file.size)} · placeholder</span>
+                            </span>
+                        </div>
+                    ),
+                )}
+            </div>
+            <p className={`mt-1 text-xs italic ${muted}`}>Placeholder: real uploads are off in the public demo.</p>
+        </div>
     );
 }
 

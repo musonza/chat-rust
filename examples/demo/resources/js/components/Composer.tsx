@@ -1,3 +1,4 @@
+import { usePage } from '@inertiajs/react';
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { type Details, fileSize, type Ref } from '../lib/api';
@@ -39,6 +40,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const input = useRef<HTMLInputElement>(null);
     const picker = useRef<HTMLInputElement>(null);
     const caretAfterPick = useRef<number | null>(null);
+    const { public_demo: publicDemo } = usePage<{ public_demo: boolean }>().props;
 
     // Put the caret after a picked @name before the next keystroke lands.
     useLayoutEffect(() => {
@@ -152,6 +154,11 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                             </button>
                         </div>
                     ))}
+                    {publicDemo && (
+                        <p className="basis-full text-xs text-slate-500">
+                            Public demo: these files stay on your device. Everyone sees a placeholder instead.
+                        </p>
+                    )}
                 </div>
             )}
             <form

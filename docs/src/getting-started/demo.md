@@ -94,4 +94,4 @@ The [Claude assistant recipe](../recipes/claude-assistant.md) walks through a sm
 
 ## Hosting it
 
-[DEPLOY.md](https://github.com/musonza/chat-rust/blob/main/examples/demo/DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour. The sign-in page lets anyone be anyone, which is fine for a demo and nothing else.
+[DEPLOY.md](https://github.com/musonza/chat-rust/blob/main/examples/demo/DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour. The sign-in page lets anyone be anyone, which is fine for a demo and nothing else.

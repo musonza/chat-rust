@@ -5,7 +5,11 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
 ## Before you open it to the public
 
 - **Anyone can be anyone.** The sign-in page lists the seeded people and lets a visitor pick one. That is the point of the demo, but it means visitors see and post as each other.
-- **Visitors can upload files.** Keep `CHAT_ATTACHMENT_MAX_KB` small and reset the data daily (`DEMO_RESET_DAILY=true`).
+- **Strangers write things.** Set `DEMO_PUBLIC=true`. Then:
+  - **No real uploads.** The chat screen never sends a file. It sends the file's name and size, and everyone sees a placeholder image or file card that says real uploads are off. The chat API refuses uploads outright (422), so nothing a visitor picks is stored or served. People running the demo locally keep real uploads.
+  - **Profanity is masked** (`f***`) in message bodies and edits, group names, reactions and placeholder file names, using the [rustrict](https://crates.io/crates/rustrict) filter. It catches common spellings and dodges, not everything.
+  - **Rate limits per person:** `DEMO_MESSAGES_PER_MINUTE` (default 20) for sending and editing messages, and `DEMO_TYPING_PER_MINUTE` (default 30) for typing events. Past the limit the API answers 429 and the chat screen asks the visitor to slow down.
+- **Reset the data daily** (`DEMO_RESET_DAILY=true`), so whatever slips through is gone by the next morning.
 - **Claude costs money.** With `ANTHROPIC_API_KEY` set, every question to Ada is a paid API call. Set `ADA_HOURLY_LIMIT` so that, past that many answers in an hour, Ada falls back to her canned answers. Leave the key out and Ada stays canned, for free.
 - **No real email goes out.** The unread-message notifier only writes to the demo's own mailbox page.
 
@@ -44,6 +48,10 @@ CHAT_CONVERSATION_URL=https://<your-domain>/chat?conversation={conversation}
 CHAT_ATTACHMENT_MAX_KB=2048
 
 DEMO_RESET_DAILY=true
+# Placeholders instead of uploads, masked profanity, and per-person limits.
+DEMO_PUBLIC=true
+DEMO_MESSAGES_PER_MINUTE=20
+DEMO_TYPING_PER_MINUTE=30
 
 # Optional: Ada with Claude, capped per hour.
 ANTHROPIC_API_KEY=
@@ -52,7 +60,7 @@ ADA_HOURLY_LIMIT=30
 
 ### Uploads
 
-Uploads go to the app's local disk. That is fine for a demo with one replica and a daily reset, but the files go away on each deploy, and a second replica wouldn't see the first one's files. To keep them, attach an Object Storage bucket, add the `s3` feature to `laravel-rust` in `Cargo.toml` and set `CHAT_ATTACHMENTS_DISK` to the bucket's disk name. (This path hasn't been tried with the demo yet.)
+With `DEMO_PUBLIC=true` nothing is uploaded, so there is nothing to keep. Without it, uploads go to the app's local disk. That is fine for a demo with one replica and a daily reset, but the files go away on each deploy, and a second replica wouldn't see the first one's files. To keep them, attach an Object Storage bucket, add the `s3` feature to `laravel-rust` in `Cargo.toml` and set `CHAT_ATTACHMENTS_DISK` to the bucket's disk name. (This path hasn't been tried with the demo yet.)
 
 ## Elsewhere
 

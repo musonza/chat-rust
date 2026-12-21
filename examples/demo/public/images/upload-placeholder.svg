@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270" viewBox="0 0 480 270" role="img" aria-label="Placeholder image">
+  <rect width="480" height="270" fill="#eef2ff"/>
+  <g fill="none" stroke="#a5b4fc" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="180" y="60" width="120" height="90" rx="10"/>
+    <circle cx="210" cy="88" r="10"/>
+    <path d="M186 142l36-34 26 24 16-14 30 24"/>
+  </g>
+  <text x="240" y="195" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="600" fill="#4338ca">Placeholder image</text>
+  <text x="240" y="222" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#6366f1">Real uploads are off in the public demo</text>
+</svg>

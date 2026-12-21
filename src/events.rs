@@ -352,8 +352,11 @@ pub struct MessageUnflagged {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessagePinned {
+    /// The conversation the message is in.
     pub conversation_id: i64,
+    /// The message.
     pub message_id: i64,
+    /// Who did it.
     pub by: ParticipantRef,
 }
 
@@ -372,8 +375,11 @@ impl Broadcast for MessagePinned {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessageUnpinned {
+    /// The conversation the message is in.
     pub conversation_id: i64,
+    /// The message.
     pub message_id: i64,
+    /// Who did it.
     pub by: ParticipantRef,
 }
 
@@ -393,9 +399,13 @@ impl Broadcast for MessageUnpinned {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct ParticipantsMentioned {
+    /// The conversation the message is in.
     pub conversation_id: i64,
+    /// The message that mentions them.
     pub message_id: i64,
+    /// Who sent the message.
     pub by: ParticipantRef,
+    /// Who the message mentions.
     pub participants: Vec<ParticipantRef>,
 }
 

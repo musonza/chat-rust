@@ -73,6 +73,7 @@ const PREVIEW_LIMIT: u64 = 5;
 pub struct UnreadMessages {
     /// Who to notify.
     pub recipient: ParticipantRef,
+    /// The conversation the unread messages are in.
     pub conversation: Conversation,
     /// How many messages they haven't read.
     pub unread_count: u64,
@@ -315,7 +316,9 @@ pub(crate) async fn on_message_sent(
 /// still hasn't read it.
 #[derive(Debug, Queueable)]
 pub struct NotifyUnread {
+    /// The conversation the message was sent in.
     pub conversation_id: i64,
+    /// The message to check: members who have read past it are skipped.
     pub message_id: i64,
 }
 

@@ -10,12 +10,19 @@ use crate::{Messageable, ParticipantRef};
 /// One participant mentioned in one message.
 #[model(table = "chat_mentions")]
 pub struct Mention {
+    /// The row's id.
     pub id: i64,
+    /// The conversation the message is in.
     pub conversation_id: i64,
+    /// The message that mentions someone.
     pub message_id: i64,
+    /// The mentioned participant's type, as in [`ParticipantRef::kind`].
     pub messageable_type: String,
+    /// The mentioned participant's id.
     pub messageable_id: i64,
+    /// When the message was sent.
     pub created_at: Timestamp,
+    /// When the row was last changed.
     pub updated_at: Timestamp,
 }
 

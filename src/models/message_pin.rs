@@ -11,12 +11,19 @@ use crate::{ChatError, Messageable, ParticipantRef};
 /// A message pinned in its conversation, for everyone in it.
 #[model(table = "chat_message_pins")]
 pub struct MessagePin {
+    /// The row's id.
     pub id: i64,
+    /// The conversation the message is pinned in.
     pub conversation_id: i64,
+    /// The pinned message.
     pub message_id: i64,
+    /// The type of the participant who pinned it.
     pub pinned_by_type: String,
+    /// The id of the participant who pinned it.
     pub pinned_by_id: i64,
+    /// When it was pinned.
     pub created_at: Timestamp,
+    /// When the row was last changed.
     pub updated_at: Timestamp,
 }
 
@@ -92,6 +99,7 @@ impl Message {
         Ok(true)
     }
 
+    /// Whether the message is pinned in its conversation.
     pub async fn is_pinned(&self) -> laravel::Result<bool> {
         MessagePin::query()
             .filter(MessagePin::message_id.eq(self.id))

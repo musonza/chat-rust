@@ -69,6 +69,7 @@ impl Participant {
                 .is_none_or(|until| until > laravel::now().timestamp())
     }
 
+    /// Whether the participant pinned the conversation to the top of their inbox.
     pub fn is_pinned(&self) -> bool {
         self.pinned_at.is_some()
     }

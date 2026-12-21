@@ -28,7 +28,9 @@
 //! connection while the app broadcasts its own.
 
 use laravel::auth::{Authenticatable, Authenticated};
-use laravel::broadcast::{Channel, Channels, Member};
+use laravel::broadcast::{Broadcast, Channel, Channels, Member};
+use laravel::config::broadcasting::ConnectionConfig as BroadcastConnection;
+use laravel::config::queue::ConnectionConfig as QueueConnection;
 use laravel::prelude::*;
 use serde::Serialize;
 
@@ -125,8 +127,83 @@ async fn participant<U: Authenticatable + Messageable>(
 /// Dispatches a chat event, leaving out the browser tab that sent the
 /// current request (its `X-Socket-ID` header), which already shows the
 /// change. Outside a request, everyone receives it.
-pub(crate) async fn dispatch<E: laravel::broadcast::Broadcast>(event: E) -> laravel::Result<()> {
-    laravel::broadcast::event(event).to_others().await
+///
+/// The change is already saved, so a broadcast that fails must not fail it.
+/// The framework publishes before it runs an event's listeners, and on the
+/// `sync` queue a failed publish is the dispatch's error, which would also
+/// skip the listeners, bots among them. So in that setup this publishes the
+/// event itself, reports a failure, and dispatches the event for its
+/// listeners only. Their errors are still returned.
+pub(crate) async fn dispatch<E: Broadcast>(event: E) -> laravel::Result<()> {
+    let Some(discard) = inline_reverb() else {
+        return laravel::broadcast::event(event).to_others().await;
+    };
+
+    if event.broadcast_when() {
+        let channels = event.broadcast_on()?;
+        let name = event.broadcast_as().to_owned();
+        let payload = event.broadcast_with()?;
+
+        laravel::db::after_commit(move || async move {
+            if let Err(error) = publish_to_others(&channels, &name, &payload).await {
+                laravel::report(error);
+            }
+
+            Ok(())
+        })
+        .await?;
+    }
+
+    laravel::broadcast::event(event)
+        .to_others()
+        .via(discard)
+        .await
+}
+
+/// When broadcasts go to Reverb from the code that causes them, because
+/// their queue connection is `sync`, the name of a connection that discards
+/// broadcasts. `None` when a worker delivers them, or nothing is sent.
+fn inline_reverb() -> Option<String> {
+    let config = laravel::config();
+    let broadcasting = &config.broadcasting;
+    let queue = broadcasting
+        .queue_connection
+        .as_ref()
+        .unwrap_or(&config.queue.default);
+
+    let inline = matches!(
+        broadcasting.connections.get(&broadcasting.default),
+        Some(BroadcastConnection::Reverb(_))
+    ) && matches!(
+        config.queue.connections.get(queue),
+        Some(QueueConnection::Sync)
+    );
+    if !inline {
+        return None;
+    }
+
+    broadcasting
+        .connections
+        .iter()
+        .find(|(_, connection)| matches!(connection, BroadcastConnection::Discard))
+        .map(|(name, _)| name.clone())
+}
+
+/// Publishes to each private channel in turn, stopping at the first failure
+/// so an outage costs one attempt.
+async fn publish_to_others(
+    channels: &[Channel],
+    name: &str,
+    payload: &serde_json::Value,
+) -> laravel::Result<()> {
+    for channel in channels {
+        laravel::broadcast::private(channel.name())
+            .send_now(name, payload)
+            .to_others()
+            .await?;
+    }
+
+    Ok(())
 }
 
 /// Whether an `X-Socket-ID` value is well formed (`digits.digits`), as the

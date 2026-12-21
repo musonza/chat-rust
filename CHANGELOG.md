@@ -100,6 +100,14 @@ Each new `laravel-rust` minor version means a new minor version here.
 - A migration adds a full-text index on `chat_messages.body` on PostgreSQL,
   MySQL and MariaDB; run `laravel migrate`.
 
+### Fixed
+
+- With broadcasts on the `sync` queue, a failed publish (say Reverb is
+  down) no longer fails a change that is already saved, or stops bots and
+  other listeners from hearing about it. The error is reported instead.
+  In this setup `broadcast::fake()` also records each publish by name, next
+  to the event itself.
+
 ## [0.1.0]
 
 First release, built on `laravel-rust` 0.4 (beta).

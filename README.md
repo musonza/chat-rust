@@ -420,6 +420,8 @@ Register the authorization handlers with the app's channels, using the same user
 
 Then set `BROADCAST_CONNECTION=reverb` and the `REVERB_*` variables as in the [broadcasting guide](https://github.com/laravel/rust-framework/blob/0.x/docs/broadcasting.md). Until then broadcasts go to `discard`, the framework's default. Set `CHAT_BROADCAST=false` to keep chat events off a connection the app uses for its own broadcasts.
 
+A queue worker delivers broadcasts by default. With `BROADCAST_QUEUE_CONNECTION=sync` they are published by the request that causes them. If that fails (say Reverb is down), the error is reported and the change still succeeds; clients catch up when they next load the conversation.
+
 In the browser, with Echo configured with `namespace: false`:
 
 ```js

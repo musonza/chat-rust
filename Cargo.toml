@@ -10,7 +10,7 @@ documentation = "https://docs.rs/musonza-chat"
 readme = "README.md"
 keywords = ["chat", "messaging", "laravel", "conversations", "realtime"]
 categories = ["web-programming", "database"]
-include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
+include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md", "openapi.yaml"]
 
 [features]
 # Pick the database driver your app uses. Apps that already turn on the

@@ -9,6 +9,8 @@
 - CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite and Postgres. Run fmt and clippy before pushing.
 - `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
 - `cargo publish` needs `--features sqlite` so its verify build has a driver. CI runs `cargo publish --dry-run --features sqlite`.
+- `#![warn(missing_docs)]` is on, and CI turns warnings into errors: document every public item.
+- `openapi.yaml` describes the routes in `src/http.rs`. Change it with any route, input or response change; `tests/openapi.rs` fails when the two list different routes.
 - Public enums are `#[non_exhaustive]`; HTTP handlers and their request and view types stay private to `src/http.rs`.
 - Record user-visible changes in CHANGELOG.md under Unreleased.
 - `laravel-rust` is a beta. Check its source in `~/.cargo/registry` rather than guessing at an API.
@@ -16,7 +18,7 @@
 ## Layout
 
 - `src/models/`: `Conversation`, `Participant`, `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`.
-- `src/http.rs`: routes that act as the logged-in user; non-members get 404.
+- `src/http.rs`: routes that act as the logged-in user; non-members get 404. `openapi.yaml` documents them.
 - `src/details.rs`: the `ParticipantDetails` hook for names and avatars.
 - `src/bots.rs`: the `Bot` trait, the `Bots` registry, the `ReplyAsBot` job and `ReplyStream` (streamed replies, published with `broadcasting::publish_now`).
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.

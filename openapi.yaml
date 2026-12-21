@@ -1,0 +1,773 @@
+openapi: 3.1.0
+info:
+  title: musonza-chat
+  version: 0.1.0
+  summary: JSON routes mounted by `musonza_chat::http::routes`.
+  description: |
+    The routes act as the logged-in user. The application mounts them under
+    its own prefix and authentication middleware, so the server URL and the
+    security scheme below are examples: `/api/chat` matches the README, and
+    a bearer token stands in for whatever guard the app uses (session
+    cookies work the same way).
+
+    Every route needs a logged-in user. Conversation routes also need that
+    user to be a participant; anyone else gets `404`, so conversation ids
+    can't be probed. Participant ids in requests and paths are ids of the
+    same user type as the logged-in user.
+
+    Send an `X-Socket-ID` header (the Echo socket id) to keep the change
+    from being broadcast back to the tab that made it.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /api/chat
+    description: Wherever the application mounts the routes.
+security:
+  - bearerAuth: []
+tags:
+  - name: Conversations
+  - name: Participants
+  - name: Messages
+  - name: Reactions
+  - name: Moderation
+
+paths:
+  /conversations:
+    get:
+      tags: [Conversations]
+      operationId: listConversations
+      summary: The user's inbox
+      description: Conversations, most recent activity first, each with the user's unread count and every participant.
+      parameters:
+        - name: archived
+          in: query
+          description: List archived conversations instead of active ones.
+          schema: { type: boolean, default: false }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - $ref: '#/components/parameters/SocketId'
+      responses:
+        '200':
+          description: The inbox.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/InboxEntry' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    post:
+      tags: [Conversations]
+      operationId: startConversation
+      summary: Start a conversation
+      description: |
+        Starts a group, or a direct conversation with `direct: true` and
+        exactly one other participant. The user is always included and
+        becomes the group's first admin. A direct conversation that already
+        exists is returned with `200`.
+      parameters:
+        - $ref: '#/components/parameters/SocketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                participant_ids:
+                  description: The other participants.
+                  type: array
+                  maxItems: 500
+                  items: { type: integer, format: int64 }
+                  default: []
+                direct:
+                  type: boolean
+                  default: false
+                public:
+                  description: Make a group public.
+                  type: boolean
+                  default: false
+                name:
+                  type: [string, 'null']
+                  maxLength: 255
+                data:
+                  description: Free-form JSON stored on the conversation.
+            example:
+              participant_ids: [2, 3]
+              name: Trip
+      responses:
+        '200':
+          description: The direct conversation already existed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationView' }
+        '201':
+          description: Started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Conversations]
+      operationId: showConversation
+      summary: One conversation
+      responses:
+        '200':
+          description: The conversation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Conversations]
+      operationId: updateConversation
+      summary: Rename a conversation or replace its data
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: [string, 'null']
+                  maxLength: 255
+                data:
+                  description: Replaces the stored JSON.
+      responses:
+        '200':
+          description: The updated conversation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/participants:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Participants]
+      operationId: addParticipants
+      summary: Add people to a group
+      description: With `CHAT_MEMBER_REMOVAL=admins`, only admins may add people. Direct conversations can't gain members.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [participant_ids]
+              properties:
+                participant_ids:
+                  type: array
+                  maxItems: 500
+                  items: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: The conversation with its new members.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/participants/{participant}:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Participant'
+      - $ref: '#/components/parameters/SocketId'
+    delete:
+      tags: [Participants]
+      operationId: removeParticipant
+      summary: Leave, or remove someone
+      description: Leaves when `participant` is the logged-in user. Removing someone else follows `CHAT_MEMBER_REMOVAL` (`leave_only` by default, `admins` or `any_member`).
+      responses:
+        '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/participants/{participant}/role:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Participant'
+      - $ref: '#/components/parameters/SocketId'
+    put:
+      tags: [Participants]
+      operationId: setRole
+      summary: Make someone an admin or a member
+      description: Only admins may change roles.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '200':
+          description: The changed participant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParticipantView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/messages:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Messages]
+      operationId: listMessages
+      summary: A page of messages, newest first
+      description: |
+        Leaves out messages the user deleted for themselves or cleared.
+        Pass the last id of a page as `before` to get the next, older page.
+      parameters:
+        - name: before
+          in: query
+          description: Only messages older than this message id.
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: The messages.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MessageView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    post:
+      tags: [Messages]
+      operationId: sendMessage
+      summary: Send a message
+      description: Also marks the conversation read for the sender. Bots in the conversation may answer on the queue.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 65535
+                type:
+                  description: The message type. Defaults to `text`.
+                  type: [string, 'null']
+                  maxLength: 50
+                data:
+                  description: Free-form JSON stored with the message.
+            example:
+              body: Hello!
+      responses:
+        '201':
+          description: Sent.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/read:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Conversations]
+      operationId: markRead
+      summary: Mark every message read
+      responses:
+        '204': { description: Marked read. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/clear:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Conversations]
+      operationId: clearConversation
+      summary: Clear the user's history
+      description: Hides every message so far from the user only.
+      responses:
+        '204': { description: Cleared. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/archive:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Conversations]
+      operationId: archiveConversation
+      summary: Archive for the user
+      responses:
+        '204': { description: Archived. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Conversations]
+      operationId: unarchiveConversation
+      summary: Unarchive for the user
+      responses:
+        '204': { description: Back in the inbox. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/messages/{message}:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - $ref: '#/components/parameters/SocketId'
+    patch:
+      tags: [Messages]
+      operationId: editMessage
+      summary: Edit a message
+      description: Only the sender may edit, and only within `CHAT_EDIT_WINDOW_MINUTES` when that is set. Unsent messages can't be edited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 65535
+      responses:
+        '200':
+          description: The edited message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [Messages]
+      operationId: deleteMessage
+      summary: Delete a message for the user only
+      description: Everyone else still sees it. Undo with `restore`.
+      responses:
+        '204': { description: Deleted for the user. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/messages/{message}/unsend:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Messages]
+      operationId: unsendMessage
+      summary: Unsend a message for everyone
+      description: Only the sender may unsend, within `CHAT_EDIT_WINDOW_MINUTES` when that is set. The message stays in the timeline with an empty body and `unsent_at` set.
+      responses:
+        '204': { description: Unsent. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/messages/{message}/restore:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Messages]
+      operationId: restoreMessage
+      summary: Undo deleting a message for the user
+      responses:
+        '204': { description: Restored. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/messages/{message}/reactions:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Reactions]
+      operationId: addReaction
+      summary: React to a message
+      description: Reacting twice with the same reaction keeps one and returns `added false`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reaction]
+              properties:
+                reaction:
+                  type: string
+                  minLength: 1
+                  maxLength: 50
+            example:
+              reaction: "👍"
+      responses:
+        '200':
+          description: The message's reactions after the change.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added, reactions]
+                properties:
+                  added:
+                    description: Whether this request added the reaction.
+                    type: boolean
+                  reactions:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReactionSummary' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/messages/{message}/reactions/{reaction}:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - name: reaction
+        in: path
+        required: true
+        description: The reaction to take back, URL-encoded.
+        schema: { type: string }
+      - $ref: '#/components/parameters/SocketId'
+    delete:
+      tags: [Reactions]
+      operationId: removeReaction
+      summary: Take a reaction back
+      responses:
+        '204': { description: 'Removed, or there was nothing to remove.' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/messages/{message}/flag:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Moderation]
+      operationId: flagMessage
+      summary: Report a message
+      description: Flagging twice keeps the first report. Flags are not broadcast, so other members don't see who reported what.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: [string, 'null']
+                  maxLength: 500
+      responses:
+        '204': { description: Flagged. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Validation failed, or the user tried to flag their own message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [Moderation]
+      operationId: unflagMessage
+      summary: Withdraw a report
+      responses:
+        '204': { description: Withdrawn. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: An example. The application's own authentication middleware decides.
+
+  parameters:
+    Conversation:
+      name: conversation
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    Participant:
+      name: participant
+      in: path
+      required: true
+      description: The participant's user id (not the participant row id).
+      schema: { type: integer, format: int64 }
+    Message:
+      name: message
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    SocketId:
+      name: X-Socket-ID
+      in: header
+      required: false
+      description: The Echo socket id of the tab making the request, `digits.digits`. Broadcasts leave that tab out.
+      schema: { type: string, pattern: '^\d+\.\d+$' }
+      example: '1234.5678'
+
+  responses:
+    Unauthenticated:
+      description: No logged-in user.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: Unauthenticated. }
+    Forbidden:
+      description: The user may not do this, such as a member who isn't an admin changing roles.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: Only admins can change roles in this conversation. }
+    NotFound:
+      description: No such conversation or message, or the user isn't a participant.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    BadSocketId:
+      description: A malformed `X-Socket-ID` header. Nothing was changed.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 'X-Socket-ID must have the form `digits.digits`.' }
+    ValidationFailed:
+      description: |
+        The input failed validation (with `errors` per field), or the change
+        isn't allowed, such as an empty message or a direct conversation
+        with more than one other participant (with only `message`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            message: The body field is required.
+            errors:
+              body: [The body field is required.]
+
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+        errors:
+          description: Validation messages per field, on validation failures only.
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+
+    Timestamp:
+      type: string
+      format: date-time
+      example: '2026-12-21T03:08:09.288716Z'
+
+    Role:
+      type: string
+      enum: [member, admin]
+
+    Conversation:
+      type: object
+      required: [id, name, private, direct_key, data, last_message_id, last_message_at, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: [string, 'null'] }
+        private:
+          description: '`false` for public groups.'
+          type: boolean
+        direct_key:
+          description: Set only on direct conversations, such as `user:1|user:2`.
+          type: [string, 'null']
+        data:
+          description: Free-form JSON stored on the conversation, or `null`.
+        last_message_id: { type: [integer, 'null'], format: int64 }
+        last_message_at:
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+
+    Participant:
+      type: object
+      required: [id, conversation_id, messageable_type, messageable_id, role, last_read_message_id, cleared_through_message_id, archived_at, settings, created_at, updated_at]
+      properties:
+        id:
+          description: The participant row id.
+          type: integer
+          format: int64
+        conversation_id: { type: integer, format: int64 }
+        messageable_type:
+          description: The member's model type, such as `user` or `bot`.
+          type: string
+        messageable_id:
+          description: The member's id.
+          type: integer
+          format: int64
+        role: { $ref: '#/components/schemas/Role' }
+        last_read_message_id:
+          description: The newest message the member has read. Later messages from others are unread.
+          type: [integer, 'null']
+          format: int64
+        cleared_through_message_id:
+          description: The member no longer sees this message or any before it.
+          type: [integer, 'null']
+          format: int64
+        archived_at:
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        settings:
+          description: Free-form per-member JSON, or `null`.
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+
+    ParticipantView:
+      allOf:
+        - $ref: '#/components/schemas/Participant'
+        - type: object
+          required: [details]
+          properties:
+            details:
+              description: What the app's `ParticipantDetails` hook returns for this member, such as a name and avatar, or `null`.
+
+    ConversationView:
+      allOf:
+        - $ref: '#/components/schemas/Conversation'
+        - type: object
+          required: [participants, unread_count]
+          properties:
+            participants:
+              type: array
+              items: { $ref: '#/components/schemas/ParticipantView' }
+            unread_count:
+              type: integer
+              minimum: 0
+
+    InboxEntry:
+      type: object
+      required: [conversation, participant, unread_count, participants]
+      properties:
+        conversation: { $ref: '#/components/schemas/Conversation' }
+        participant:
+          description: The logged-in user's own membership.
+          allOf: [{ $ref: '#/components/schemas/Participant' }]
+        unread_count:
+          type: integer
+          minimum: 0
+        participants:
+          description: Everyone in the conversation, so a client can show who a direct conversation is with.
+          type: array
+          items: { $ref: '#/components/schemas/ParticipantView' }
+
+    Message:
+      type: object
+      required: [id, conversation_id, sender_type, sender_id, type, body, is_encrypted, data, edited_at, unsent_at, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        conversation_id: { type: integer, format: int64 }
+        sender_type: { type: string }
+        sender_id: { type: integer, format: int64 }
+        type:
+          description: The message type, such as `text`.
+          type: string
+        body:
+          description: Always plain text, even when stored encrypted. Empty when unsent.
+          type: string
+        is_encrypted:
+          description: Whether the database stores the body encrypted.
+          type: boolean
+        data:
+          description: Free-form JSON sent with the message, or `null`.
+        edited_at:
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        unsent_at:
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+
+    MessageView:
+      allOf:
+        - $ref: '#/components/schemas/Message'
+        - type: object
+          required: [sender_details, reactions, flagged]
+          properties:
+            sender_details:
+              description: What the `ParticipantDetails` hook returns for the sender, or `null`.
+            reactions:
+              type: array
+              items: { $ref: '#/components/schemas/ReactionSummary' }
+            flagged:
+              description: Whether the logged-in user flagged this message.
+              type: boolean
+
+    ReactionSummary:
+      type: object
+      required: [reaction, count, reacted]
+      properties:
+        reaction: { type: string }
+        count:
+          type: integer
+          minimum: 1
+        reacted:
+          description: Whether the logged-in user left this reaction.
+          type: boolean

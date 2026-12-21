@@ -26,6 +26,9 @@ Each new `laravel-rust` minor version means a new minor version here.
   conversation open and for typing indicators (client whispers). Members
   join with their participant details.
 - `BotTurn::new`, for testing bots.
+- `openapi.yaml`, an OpenAPI 3.1 spec for the JSON routes, shipped with the
+  crate. A test keeps it in step with the routes.
+- Rustdoc for every public item, enforced with `missing_docs`.
 
 ### Changed
 

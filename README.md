@@ -258,6 +258,8 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | POST | `/conversations/{id}/messages/{message}/restore` | Undo a delete for me |
 | POST / DELETE | `/conversations/{id}/messages/{message}/flag` | Flag (optional `reason`, up to 500 characters) / withdraw my flag |
 
+[`openapi.yaml`](openapi.yaml) describes every route, its inputs, responses and errors as an OpenAPI 3.1 spec, ready for Swagger UI, Redoc or a client generator. Set its server URL to wherever you mount the routes.
+
 Every route needs a logged-in user, and conversation routes need that user to be a member: anyone else gets a 404, so conversation ids can't be probed. Unlike the PHP routes, clients never say who they are in the request body; the sender is always the logged-in user.
 
 Errors are a `ChatError` enum with HTTP statuses attached (403 when an action needs a member, an admin or the message's sender, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`. The routes check membership first and answer strangers with 404, so they only see the 403s as members. New variants may be added in minor versions, so match it with a `_` arm.

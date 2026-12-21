@@ -16,6 +16,9 @@
 //! `User` must implement [`Messageable`]. Every route requires a logged-in
 //! user, and conversation routes require that user to be a participant.
 //! Participant ids in request bodies are ids of the same user type.
+//!
+//! `openapi.yaml`, at the root of the crate, describes every route as an
+//! OpenAPI 3.1 spec.
 
 use laravel::auth::{Authenticatable, Authenticated};
 use laravel::config::Section;

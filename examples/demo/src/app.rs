@@ -1,6 +1,8 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
-use musonza_chat::{ChatServiceProvider, RegistersBots, RegistersParticipantKinds, RegistersUnreadNotifier};
+use musonza_chat::{
+    ChatServiceProvider, RefreshParticipantMeta, RegistersBots, RegistersParticipantKinds, RegistersUnreadNotifier,
+};
 
 use crate::chat::{self, Ada};
 use crate::config::services::Demo;
@@ -26,6 +28,8 @@ pub fn configure() -> ApplicationBuilder {
             app.chat_notify_unread(chat::notify);
         })
         .with_schedule(|schedule, config| {
+            // Keep the names and avatars stored with each membership fresh.
+            schedule.job(RefreshParticipantMeta::default()).daily();
             // A public demo starts fresh every day (see DEPLOY.md).
             if config.get::<Demo>().is_some_and(|demo| demo.reset_daily) {
                 schedule

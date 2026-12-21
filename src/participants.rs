@@ -41,7 +41,8 @@
 //! their memberships as [`Participant::meta`](crate::Participant::meta), so
 //! lists of members show names without calling the resolver. Turn that off
 //! with `CHAT_PARTICIPANT_META=false`, and refresh it after someone changes
-//! their name with [`refresh_meta`].
+//! their name with [`refresh_meta`], or keep them fresh in the background
+//! by scheduling the [`RefreshParticipantMeta`] job.
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -50,6 +51,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use laravel::container::Registrar;
+use laravel::queue::{Queueable, job};
 
 use crate::details::DetailsMap;
 use crate::models::Participant;
@@ -396,14 +398,126 @@ pub async fn refresh_meta(people: &[ParticipantRef]) -> laravel::Result<()> {
     }
 
     let details = crate::participant_details(people.iter().cloned()).await?;
+    store_meta(details).await?;
+
+    Ok(())
+}
+
+/// Stores each participant's details as the `meta` of all their
+/// memberships. Returns how many memberships changed.
+async fn store_meta(details: DetailsMap) -> laravel::Result<u64> {
+    let now = laravel::now().timestamp();
+    let mut changed = 0;
 
     for (who, meta) in details {
-        Participant::query()
+        changed += Participant::query()
             .filter(Participant::of(&who))
             .update()
             .meta(Some(meta))
+            .meta_refreshed_at(Some(now))
             .await?;
     }
 
-    Ok(())
+    Ok(changed)
+}
+
+/// Refreshes snapshots older than `older_than` (or never filled in), a
+/// page of `batch_size` memberships at a time: each page's participants go
+/// to their resolvers in one call per kind, and what comes back is stored
+/// on every membership of those participants. Returns how many memberships
+/// changed.
+///
+/// Participants a resolver no longer finds, and kinds whose resolver fails,
+/// keep their snapshot and are tried again on the next run. Resolvers
+/// wrapped in [`cached`] answer from the cache where they can. Does nothing
+/// with `CHAT_PARTICIPANT_META` off.
+pub async fn refresh_stale_meta(older_than: Duration, batch_size: u64) -> laravel::Result<u64> {
+    if !keeps_meta() {
+        return Ok(0);
+    }
+
+    let age = laravel::time::SignedDuration::try_from(older_than)
+        .unwrap_or(laravel::time::SignedDuration::MAX);
+    let cutoff = laravel::now().timestamp() - age;
+    let batch_size = batch_size.max(1);
+    let mut after = 0_i64;
+    let mut changed = 0;
+
+    loop {
+        let page = Participant::query()
+            .filter(
+                Participant::id.gt(after)
+                    & (Participant::meta_refreshed_at.is_null()
+                        | Participant::meta_refreshed_at.lt(cutoff)),
+            )
+            .order_by(Participant::id)
+            .limit(batch_size)
+            .get()
+            .await?;
+
+        let Some(last) = page.last() else {
+            break;
+        };
+        after = last.id;
+
+        let people: Vec<ParticipantRef> = page.iter().map(Participant::who).collect();
+        let details = crate::participant_details(people).await?;
+        changed += store_meta(details).await?;
+
+        if (page.len() as u64) < batch_size {
+            break;
+        }
+    }
+
+    Ok(changed)
+}
+
+/// A queued job that refreshes stale participant snapshots with
+/// [`refresh_stale_meta`]. Nothing runs it unless the app schedules it:
+///
+/// ```ignore
+/// .with_schedule(|schedule, _| {
+///     schedule.job(RefreshParticipantMeta::default()).daily();
+/// })
+/// ```
+#[derive(Debug, Queueable)]
+pub struct RefreshParticipantMeta {
+    /// Snapshots older than this many seconds are refreshed. One day by default.
+    pub older_than_secs: u64,
+    /// How many memberships are read, and sent to the resolvers, at a time.
+    /// 500 by default.
+    pub batch_size: u64,
+}
+
+impl Default for RefreshParticipantMeta {
+    fn default() -> Self {
+        Self {
+            older_than_secs: 86_400,
+            batch_size: 500,
+        }
+    }
+}
+
+impl RefreshParticipantMeta {
+    /// Refreshes snapshots older than `age`.
+    pub fn older_than(age: Duration) -> Self {
+        Self {
+            older_than_secs: age.as_secs(),
+            ..Self::default()
+        }
+    }
+
+    /// Reads this many memberships at a time.
+    pub fn batch_size(mut self, batch_size: u64) -> Self {
+        self.batch_size = batch_size;
+        self
+    }
+}
+
+#[job(name = "musonza_chat.refresh_participant_meta", tries = 1)]
+impl RefreshParticipantMeta {
+    async fn handle(self) -> laravel::Result<()> {
+        refresh_stale_meta(Duration::from_secs(self.older_than_secs), self.batch_size).await?;
+        Ok(())
+    }
 }

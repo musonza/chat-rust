@@ -8,7 +8,8 @@ use common::{HeaderGuard, User, user};
 use laravel::auth::Authenticate;
 use laravel::testing::prelude::*;
 use musonza_chat::participants::{
-    ResolveFuture, accept_if, cached, check, fail_open, refresh_meta,
+    RefreshParticipantMeta, ResolveFuture, accept_if, cached, check, fail_open, refresh_meta,
+    refresh_stale_meta,
 };
 use musonza_chat::{
     Bot, BotTurn, ChatError, Conversation, NewConversation, OutgoingMessage, Participant,
@@ -303,6 +304,73 @@ async fn cached_resolvers_ask_once_per_id(_app: Application) -> laravel::Result<
     let second = resolver.resolve("user", &ids).await?;
     assert_eq!(second, first);
     assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+    Ok(())
+}
+
+async fn set_meta(who: &ParticipantRef, meta: serde_json::Value) -> laravel::Result<()> {
+    Participant::query()
+        .filter(Participant::of(who))
+        .update()
+        .meta(Some(meta))
+        .await?;
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn stale_snapshots_are_refreshed_in_pages(app: Application) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1), user(2), ParticipantRef::new("sso", "ada")])
+        .start()
+        .await?;
+    NewConversation::group([user(1), user(3)]).start().await?;
+    set_meta(&user(1), json!({ "name": "stale" })).await?;
+    set_meta(&user(2), json!({ "name": "stale" })).await?;
+
+    // Nothing is a day old yet.
+    assert_eq!(refresh_stale_meta(Duration::from_secs(86_400), 1).await?, 0);
+
+    app.travel(2.days());
+    // Bob was refreshed just now, so only he keeps his (wrong) name.
+    refresh_meta(&[user(2)]).await?;
+    set_meta(&user(2), json!({ "name": "Bobby" })).await?;
+
+    // A page of one at a time still reaches everyone; Alice's two
+    // memberships are updated together.
+    let changed = refresh_stale_meta(Duration::from_secs(86_400), 1).await?;
+    assert_eq!(changed, 3);
+
+    let members = group.participants().await?;
+    assert_eq!(members[0].meta, Some(json!({ "name": "Alice" })));
+    assert_eq!(members[1].meta, Some(json!({ "name": "Bobby" })));
+    // The fail-open kind has no resolver answer, so it is left alone.
+    assert!(members[2].meta.is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn the_job_runs_the_refresh(app: Application) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+    set_meta(&user(1), json!({ "name": "stale" })).await?;
+    app.travel(2.days());
+
+    laravel::queue::dispatch(RefreshParticipantMeta::older_than(Duration::from_secs(
+        3_600,
+    )))
+    .await?;
+
+    let members = group.participants().await?;
+    assert_eq!(members[0].meta, Some(json!({ "name": "Alice" })));
+
+    Ok(())
+}
+
+#[laravel::test(app = without_meta)]
+async fn no_refresh_without_snapshots(app: Application) -> laravel::Result<()> {
+    NewConversation::group([user(1), user(2)]).start().await?;
+    app.travel(2.days());
+
+    assert_eq!(refresh_stale_meta(Duration::from_secs(60), 100).await?, 0);
 
     Ok(())
 }

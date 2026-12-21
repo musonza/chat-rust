@@ -25,6 +25,10 @@ Each new `laravel-rust` minor version means a new minor version here.
 - A `meta` snapshot of each member's details on `chat_participants`, so
   member lists need no lookup (`CHAT_PARTICIPANT_META`, on by default), and
   `participants::refresh_meta` to update it after a rename.
+- The `RefreshParticipantMeta` job (and `participants::refresh_stale_meta`)
+  for apps to schedule: it refreshes snapshots older than a given age, in
+  pages, one resolver call per kind per page. New `meta_refreshed_at`
+  column on `chat_participants`.
 - `broadcasting::channel_segment`, which writes a kind or id in the
   characters channel names allow.
 

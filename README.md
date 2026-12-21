@@ -321,7 +321,19 @@ Call `musonza_chat::participants::check(&people).await?` to run the same check i
 
 ### Snapshots
 
-When someone joins a conversation, what their resolver returned is stored with the membership as `meta`, so member lists and inboxes show names without calling the resolver. Snapshots don't follow later changes by themselves: when someone renames themselves, call `musonza_chat::participants::refresh_meta(&[who]).await?`, for example from a listener on your own user-updated event. Set `CHAT_PARTICIPANT_META=false` to keep no snapshots and always ask the resolvers.
+When someone joins a conversation, what their resolver returned is stored with the membership as `meta`, so member lists and inboxes show names without calling the resolver. Snapshots don't follow later changes by themselves. When someone renames themselves, call `musonza_chat::participants::refresh_meta(&[who]).await?`, for example from a listener on your own user-updated event. To catch changes you don't hear about, such as names edited in another service, schedule the refresh job:
+
+```rust
+use musonza_chat::RefreshParticipantMeta;
+
+.with_schedule(|schedule, _| {
+    // Snapshots older than a day, 500 memberships per resolver call.
+    schedule.job(RefreshParticipantMeta::default()).daily();
+    // Or: RefreshParticipantMeta::older_than(Duration::from_secs(6 * 3600)).batch_size(200)
+})
+```
+
+It pages through memberships whose snapshot is older than the given age, asks each kind's resolver about a page's participants in one call (through `cached` where you used it), and updates every membership of the people it finds. Participants a resolver no longer finds, and kinds whose resolver fails, keep their snapshot and are tried again next run. Nothing runs unless you schedule it; `musonza_chat::participants::refresh_stale_meta(age, batch_size)` does the same work inline. Set `CHAT_PARTICIPANT_META=false` to keep no snapshots and always ask the resolvers.
 
 ### The details hook
 

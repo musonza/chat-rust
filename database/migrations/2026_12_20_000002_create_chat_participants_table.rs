@@ -22,6 +22,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             // A snapshot of who the participant is (name, avatar), from the
             // resolver for their kind, so lists need no lookup to show them.
             table.json("meta").nullable();
+            // When `meta` was last filled in, for the background refresh.
+            table.timestamp("meta_refreshed_at").nullable();
             table.timestamps();
 
             table

@@ -34,6 +34,10 @@ pub struct Participant {
     /// last [`refresh_meta`](crate::participants::refresh_meta). `None` with
     /// `CHAT_PARTICIPANT_META` off or no details.
     pub meta: Option<serde_json::Value>,
+    /// When [`meta`](Self::meta) was last filled in, by joining,
+    /// [`refresh_meta`](crate::participants::refresh_meta) or the
+    /// [`RefreshParticipantMeta`](crate::participants::RefreshParticipantMeta) job.
+    pub meta_refreshed_at: Option<Timestamp>,
     /// When the participant muted the conversation; see [`is_muted`](Self::is_muted).
     pub muted_at: Option<Timestamp>,
     /// When the mute ends. `None` with [`muted_at`](Self::muted_at) set

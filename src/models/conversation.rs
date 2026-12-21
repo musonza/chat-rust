@@ -228,6 +228,7 @@ impl Conversation {
         found: &crate::DetailsMap,
     ) -> laravel::Result<Vec<ParticipantRef>> {
         let keep_meta = crate::participants::keeps_meta();
+        let now = laravel::now().timestamp();
         let mut added = Vec::new();
         let see_history = laravel::config()
             .section::<ChatConfig>()
@@ -243,13 +244,15 @@ impl Conversation {
                 continue;
             }
 
+            let snapshot = keep_meta.then(|| found.get(who).cloned()).flatten();
             create!(Participant {
                 conversation_id: self.id,
                 messageable_type: who.kind.as_str(),
                 messageable_id: who.id.to_string(),
                 last_read_message_id: self.last_message_id,
                 cleared_through_message_id: cleared_through,
-                meta: keep_meta.then(|| found.get(who).cloned()).flatten(),
+                meta: snapshot.clone(),
+                meta_refreshed_at: snapshot.as_ref().map(|_| now),
             })
             .await?;
 

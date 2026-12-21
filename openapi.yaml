@@ -1039,7 +1039,7 @@ components:
 
     Participant:
       type: object
-      required: [id, conversation_id, messageable_type, messageable_id, role, last_read_message_id, cleared_through_message_id, archived_at, settings, muted_at, muted_until, pinned_at, notified_through_message_id, meta, created_at, updated_at]
+      required: [id, conversation_id, messageable_type, messageable_id, role, last_read_message_id, cleared_through_message_id, archived_at, settings, muted_at, muted_until, pinned_at, notified_through_message_id, meta, meta_refreshed_at, created_at, updated_at]
       properties:
         id:
           description: The participant row id.
@@ -1067,6 +1067,9 @@ components:
           description: Free-form per-member JSON, or `null`.
         meta:
           description: A snapshot of who the member is, from their kind's resolver when they joined, or `null`. Off with `CHAT_PARTICIPANT_META=false`.
+        meta_refreshed_at:
+          description: When `meta` was last filled in, or `null`.
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         muted_at:
           description: When the member muted the conversation, or `null`.
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]

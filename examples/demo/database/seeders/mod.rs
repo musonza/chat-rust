@@ -5,8 +5,9 @@ use musonza_chat::{Conversation, NewConversation, OutgoingMessage};
 use crate::chat::ada;
 use crate::models::User;
 
-/// Four people, a group with Ada in it, and a direct conversation with some
-/// history, so the demo has something to show on first sign-in.
+/// Four people, a group with Ada in it, a thread, a pinned message and a
+/// mention, and a direct conversation with some history, so the demo has
+/// something to show on first sign-in.
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
     let mut people = Vec::new();
@@ -28,9 +29,21 @@ pub async fn database() -> laravel::Result<()> {
         .start()
         .await?;
     team.add_participants(&[ada()]).await?;
-    team.send(alice, "Morning all! The chat demo is live.").await?;
-    team.send(bob, "Nice. Can I edit messages now?").await?;
-    team.send(carol, "Yes, hover one of yours. You can unsend too.").await?;
+    let live = team.send(alice, "Morning all! The chat demo is live.").await?;
+    live.pin(alice).await?;
+    let question = team.send(bob, "Nice. Can I edit messages now?").await?;
+    team.send(
+        carol,
+        OutgoingMessage::text("Yes, hover one of yours. You can unsend too.").reply_to(question.id),
+    )
+    .await?;
+    team.send(bob, OutgoingMessage::text("Found it, thanks!").reply_to(question.id))
+        .await?;
+    team.send(
+        carol,
+        OutgoingMessage::text("@Alice can you share the launch checklist?").mention(alice),
+    )
+    .await?;
     team.send(dan, "@ada what can you do?").await?;
 
     let mut dm = Conversation::find_or_start_direct(alice, bob).await?;

@@ -396,7 +396,7 @@ Every route needs a logged-in user, and conversation routes need that user to be
 
 Errors are a `ChatError` enum with HTTP statuses attached (403 when an action needs a member, an admin or the message's sender, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`. The routes check membership first and answer strangers with 404, so they only see the 403s as members. New variants may be added in minor versions, so match it with a `_` arm.
 
-Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageEdited`, `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessagePinned`, `MessageUnpinned`, `ParticipantsMentioned`, `MessageFlagged`, `MessageUnflagged`.
+Events, dispatched after each change commits: `ConversationStarted`, `ConversationUpdated`, `ParticipantRoleChanged`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageEdited`, `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessagePinned`, `MessageUnpinned`, `ParticipantsMentioned`, `MessageFlagged`, `MessageUnflagged`.
 
 ## Live updates
 
@@ -404,7 +404,7 @@ Every event except `ConversationStarted`, `MessageFlagged` and `MessageUnflagged
 
 | Channel | Who may subscribe | Events |
 | --- | --- | --- |
-| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, and a bot's [streamed reply](#streaming-replies) |
+| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, and a bot's [streamed reply](#streaming-replies) |
 | `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
 | `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message; `ParticipantsMentioned` when a message mentions them |
 

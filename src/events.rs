@@ -86,6 +86,52 @@ impl Broadcast for ParticipantsLeft {
     }
 }
 
+/// The conversation was renamed or its data replaced. Broadcast on the
+/// conversation's channel, with the conversation as it now is, so open pages
+/// and inboxes can show the new name.
+#[derive(Debug, Clone, Event)]
+#[event(broadcast)]
+pub struct ConversationUpdated {
+    /// The conversation it happened in.
+    pub conversation_id: i64,
+    /// The conversation's name now.
+    pub name: Option<String>,
+    /// The conversation's data now.
+    pub data: Option<serde_json::Value>,
+}
+
+impl Broadcast for ConversationUpdated {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![conversation_channel(self.conversation_id)?])
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled()
+    }
+}
+
+/// An admin changed a member's role. Broadcast on the conversation's channel.
+#[derive(Debug, Clone, Event)]
+#[event(broadcast)]
+pub struct ParticipantRoleChanged {
+    /// The conversation it happened in.
+    pub conversation_id: i64,
+    /// Whose role changed.
+    pub participant: ParticipantRef,
+    /// The new role, `admin` or `member`.
+    pub role: String,
+}
+
+impl Broadcast for ParticipantRoleChanged {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![conversation_channel(self.conversation_id)?])
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled()
+    }
+}
+
 /// Broadcast on the conversation's channel, with the whole message so pages
 /// can show it without fetching it.
 ///

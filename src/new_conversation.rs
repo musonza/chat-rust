@@ -147,9 +147,7 @@ impl NewConversation {
             conversation.insert_participants(&ordered).await?;
 
             if let (Some(creator), false) = (&self.creator, self.direct) {
-                conversation
-                    .set_role_unchecked(creator, Role::Admin)
-                    .await?;
+                conversation.write_role(creator, Role::Admin).await?;
             }
 
             Ok((conversation, ordered))

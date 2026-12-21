@@ -21,6 +21,9 @@ export interface Participant {
     messageable_id: number;
     role: string;
     last_read_message_id: number | null;
+    muted_at?: string | null;
+    muted_until?: string | null;
+    pinned_at?: string | null;
     details: Details | null;
 }
 
@@ -36,7 +39,10 @@ export interface Conversation {
 
 export interface InboxEntry {
     conversation: Omit<Conversation, 'participants' | 'unread_count'>;
+    /** My own membership: read position, mute and pin. */
+    participant: Participant;
     unread_count: number;
+    unread_mention_count: number;
     participants: Participant[];
 }
 
@@ -44,6 +50,26 @@ export interface Reaction {
     reaction: string;
     count: number;
     reacted: boolean;
+}
+
+export interface Attachment {
+    id: number;
+    message_id: number;
+    name: string;
+    mime_type: string | null;
+    size: number;
+    is_image: boolean;
+    url?: string;
+}
+
+export interface ReplyPreview {
+    id: number;
+    sender_type: string;
+    sender_id: number;
+    type: string;
+    body: string;
+    attachment_count: number;
+    unsent_at: string | null;
 }
 
 export interface Message {
@@ -54,11 +80,17 @@ export interface Message {
     type: string;
     body: string;
     data: unknown;
+    reply_to_id: number | null;
     edited_at: string | null;
     unsent_at: string | null;
     created_at: string;
     sender_details?: Details | null;
     reactions?: Reaction[];
+    attachments?: Attachment[];
+    reply_count?: number;
+    reply_to?: ReplyPreview | null;
+    pinned?: boolean;
+    mentions?: Ref[];
 }
 
 // ------------------------------------------------------------------ helpers
@@ -85,13 +117,15 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     };
     const socket = echo().socketId();
     if (socket) headers['X-Socket-ID'] = socket;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    // FormData sets its own multipart Content-Type, with the boundary.
+    const form = body instanceof FormData;
+    if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
 
     const response = await fetch(path, {
         method,
         credentials: 'same-origin',
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : form ? body : JSON.stringify(body),
     });
 
     if (!response.ok) {
@@ -103,6 +137,33 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 export const chat = (path: string) => `/api/chat${path}`;
+
+/**
+ * Where an attachment is served to members. Broadcast messages carry files
+ * without signed links, so the demo always uses this route, which works for
+ * both and never expires.
+ */
+export const attachmentUrl = (message: Pick<Message, 'conversation_id' | 'id'>, attachment: Attachment) =>
+    chat(`/conversations/${message.conversation_id}/messages/${message.id}/attachments/${attachment.id}`);
+
+export function fileSize(bytes: number) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function isMuted(participant: Participant | undefined) {
+    if (!participant?.muted_at) return false;
+    return !participant.muted_until || new Date(participant.muted_until) > new Date();
+}
+
+/** A one-line description of a message, for previews and search results. */
+export function summary(message: { body: string; unsent_at: string | null; attachments?: Attachment[] }) {
+    if (message.unsent_at) return 'Unsent message';
+    if (message.body) return message.body;
+    const files = message.attachments?.length ?? 0;
+    return files === 1 ? `📎 ${message.attachments![0].name}` : `📎 ${files} files`;
+}
 
 export function title(
     conversation: { name: string | null; direct_key: string | null },

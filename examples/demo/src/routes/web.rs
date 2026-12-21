@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{chat, sessions};
+use crate::http::handlers::{chat, mailbox, sessions};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -14,6 +14,7 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(Authenticate).group(|route| {
         route.get("/chat", chat::show);
+        route.get("/mailbox", mailbox::index);
         route.post("/logout", sessions::destroy);
         route.post("/demo/ada", chat::talk_to_ada);
 

@@ -5,10 +5,11 @@ use laravel::auth::Authenticate;
 use laravel::broadcast::{self, Channels};
 use laravel::testing::prelude::*;
 use musonza_chat::events::{
-    MessageDeletedForParticipant, MessageReactionAdded, MessageReactionRemoved,
-    MessageRestoredForParticipant, MessageSent, MessagesRead, ParticipantsJoined, ParticipantsLeft,
+    ConversationUpdated, MessageDeletedForParticipant, MessageReactionAdded,
+    MessageReactionRemoved, MessageRestoredForParticipant, MessageSent, MessagesRead,
+    ParticipantRoleChanged, ParticipantsJoined, ParticipantsLeft,
 };
-use musonza_chat::{Message, Messageable, NewConversation};
+use musonza_chat::{ConversationChanges, Message, Messageable, NewConversation, Role};
 use serde_json::json;
 
 fn create() -> Application {
@@ -68,6 +69,37 @@ async fn a_new_message_goes_to_the_conversation_channel(_app: Application) -> la
             && b.payload["message"]["type"] == "text"
             && b.payload["sender"] == json!({ "kind": "user", "id": 1 })
             && b.socket.is_none()
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn renames_and_role_changes_are_broadcast(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut group = NewConversation::group([user(1), user(2)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+
+    group
+        .update_details_as(&user(1), ConversationChanges::new().name("Ski trip"))
+        .await?;
+    group
+        .update_details_as(&user(1), ConversationChanges::new())
+        .await?;
+    group.set_role_as(&user(1), &user(2), Role::Admin).await?;
+
+    let channel = format!("private-chat.conversations.{}", group.id);
+    broadcasts.assert_broadcasted_times::<ConversationUpdated>(1);
+    broadcasts.assert_broadcasted_where::<ConversationUpdated>(|b| {
+        b.channels == [channel.clone()] && b.payload["name"] == "Ski trip"
+    });
+    broadcasts.assert_broadcasted_times::<ParticipantRoleChanged>(1);
+    broadcasts.assert_broadcasted_where::<ParticipantRoleChanged>(|b| {
+        b.channels == [channel.clone()]
+            && b.payload["participant"] == json!({ "kind": "user", "id": 2 })
+            && b.payload["role"] == "admin"
     });
 
     Ok(())

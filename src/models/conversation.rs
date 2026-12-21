@@ -6,7 +6,8 @@ use laravel::time::Timestamp;
 
 use crate::broadcasting::dispatch;
 use crate::events::{
-    MessageSent, MessagesRead, ParticipantsJoined, ParticipantsLeft, ParticipantsMentioned,
+    ConversationUpdated, MessageSent, MessagesRead, ParticipantRoleChanged, ParticipantsJoined,
+    ParticipantsLeft, ParticipantsMentioned,
 };
 use crate::models::{Attachment, Mention, Message, Participant, ReplyPreview};
 use crate::{
@@ -328,12 +329,22 @@ impl Conversation {
             .section::<ChatConfig>()
             .check_data_size(changes.data.as_ref())?;
 
+        if changes.name.is_none() && changes.data.is_none() {
+            return Ok(());
+        }
         if let Some(name) = changes.name {
             update!(self { name }).await?;
         }
         if let Some(data) = changes.data {
             update!(self { data }).await?;
         }
+
+        dispatch(ConversationUpdated {
+            conversation_id: self.id,
+            name: self.name.clone(),
+            data: self.data.clone(),
+        })
+        .await?;
 
         Ok(())
     }
@@ -362,6 +373,28 @@ impl Conversation {
             return Err(ChatError::DirectConversationIsFixed.into());
         }
 
+        let before = self.require_participation(target).await?.role;
+        let participant = self.write_role(target, role).await?;
+
+        if before != participant.role {
+            dispatch(ParticipantRoleChanged {
+                conversation_id: self.id,
+                participant: participant.who(),
+                role: participant.role.clone(),
+            })
+            .await?;
+        }
+
+        Ok(participant)
+    }
+
+    /// Stores `target`'s role without an event, for a conversation that is
+    /// still being set up.
+    pub(crate) async fn write_role(
+        &self,
+        target: &impl Messageable,
+        role: Role,
+    ) -> laravel::Result<Participant> {
         let mut participant = self.require_participation(target).await?;
         update!(participant {
             role: role.as_str()

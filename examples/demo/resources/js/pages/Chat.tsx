@@ -1,11 +1,24 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { echo, useConnectionStatus } from '@laravel/echo-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import Avatar from '../components/Avatar';
 import ConversationPane from '../components/ConversationPane';
+import { MessageHit } from '../components/MessageItem';
 import NewConversation from '../components/NewConversation';
-import { api, chat, type InboxEntry, key, participantKey, type Ref, title } from '../lib/api';
+import {
+    api,
+    chat,
+    type Details,
+    type InboxEntry,
+    isMuted,
+    key,
+    type Message,
+    participantKey,
+    type Ref,
+    senderKey,
+    title,
+} from '../lib/api';
 
 interface Props {
     me: Ref & { name: string };
@@ -13,10 +26,17 @@ interface Props {
     bot: Ref & { name: string };
 }
 
+type Tab = 'chats' | 'mentions';
+
 export default function Chat({ me, people, bot }: Props) {
     const [inbox, setInbox] = useState<InboxEntry[]>([]);
     const [openId, setOpenId] = useState<number | null>(null);
+    const [focus, setFocus] = useState<{ messageId: number; nonce: number } | null>(null);
     const [creating, setCreating] = useState(false);
+    const [tab, setTab] = useState<Tab>('chats');
+    const [query, setQuery] = useState('');
+    const [results, setResults] = useState<Message[] | null>(null);
+    const [mentions, setMentions] = useState<Message[]>([]);
     const status = useConnectionStatus();
     const openRef = useRef(openId);
     openRef.current = openId;
@@ -24,25 +44,55 @@ export default function Chat({ me, people, bot }: Props) {
     const loadInbox = useCallback(async () => {
         const entries = await api<InboxEntry[]>('GET', chat('/conversations?limit=50'));
         setInbox(entries);
-        setOpenId((current) => current ?? entries[0]?.conversation.id ?? null);
+        // Unread notification emails link here with ?conversation=.
+        const linked = Number(new URLSearchParams(window.location.search).get('conversation'));
+        setOpenId(
+            (current) =>
+                current ??
+                entries.find((entry) => entry.conversation.id === linked)?.conversation.id ??
+                entries[0]?.conversation.id ??
+                null,
+        );
+    }, []);
+
+    const loadMentions = useCallback(async () => {
+        setMentions(await api<Message[]>('GET', chat('/mentions?limit=50')));
     }, []);
 
     useEffect(() => {
         void loadInbox();
-    }, [loadInbox]);
+        void loadMentions();
+    }, [loadInbox, loadMentions]);
 
-    // My own channel says when I'm added to (or removed from) a conversation.
+    // My own channel: added to or removed from a conversation, or mentioned.
     useEffect(() => {
         const channel = echo().private(`chat.participants.${me.kind}.${me.id}`);
         const refresh = () => void loadInbox();
-        channel.listen('ParticipantsJoined', refresh).listen('ParticipantsLeft', refresh);
-        return () => {
-            channel.stopListening('ParticipantsJoined', refresh).stopListening('ParticipantsLeft', refresh);
+        const mentioned = (event: { conversation_id: number }) => {
+            void loadMentions();
+            if (openRef.current === event.conversation_id) return;
+            setInbox((entries) =>
+                entries.map((entry) =>
+                    entry.conversation.id === event.conversation_id
+                        ? { ...entry, unread_mention_count: entry.unread_mention_count + 1 }
+                        : entry,
+                ),
+            );
         };
-    }, [me, loadInbox]);
+        channel
+            .listen('ParticipantsJoined', refresh)
+            .listen('ParticipantsLeft', refresh)
+            .listen('ParticipantsMentioned', mentioned);
+        return () => {
+            channel
+                .stopListening('ParticipantsJoined', refresh)
+                .stopListening('ParticipantsLeft', refresh)
+                .stopListening('ParticipantsMentioned', mentioned);
+        };
+    }, [me, loadInbox, loadMentions]);
 
-    // Every conversation in the inbox: new messages bump it to the top and,
-    // unless it's open, add to its unread count.
+    // Every conversation in the inbox: new messages bump it to the top
+    // (below pinned ones) and, unless it's open, add to its unread count.
     const ids = inbox.map((entry) => entry.conversation.id).join(',');
     useEffect(() => {
         const channels = ids ? ids.split(',').map((id) => echo().private(`chat.conversations.${id}`)) : [];
@@ -66,17 +116,50 @@ export default function Chat({ me, people, bot }: Props) {
                     unread_count:
                         mine || openRef.current === event.conversation_id ? entry.unread_count : entry.unread_count + 1,
                 };
-                return [updated, ...entries.filter((_, i) => i !== index)];
+                const rest = entries.filter((_, i) => i !== index);
+                const pinned = updated.participant.pinned_at ? 0 : rest.filter((e) => e.participant.pinned_at).length;
+                return [...rest.slice(0, pinned), updated, ...rest.slice(pinned)];
             });
         };
-        channels.forEach((channel) => channel.listen('MessageSent', onMessage));
-        return () => channels.forEach((channel) => channel.stopListening('MessageSent', onMessage));
+        const onRenamed = (event: { conversation_id: number; name: string | null }) =>
+            setInbox((entries) =>
+                entries.map((entry) =>
+                    entry.conversation.id === event.conversation_id
+                        ? { ...entry, conversation: { ...entry.conversation, name: event.name } }
+                        : entry,
+                ),
+            );
+        channels.forEach((channel) =>
+            channel.listen('MessageSent', onMessage).listen('ConversationUpdated', onRenamed),
+        );
+        return () =>
+            channels.forEach((channel) =>
+                channel.stopListening('MessageSent', onMessage).stopListening('ConversationUpdated', onRenamed),
+            );
     }, [ids, me]);
 
-    const open = (id: number) => {
+    // Search every conversation as you type.
+    useEffect(() => {
+        const q = query.trim();
+        if (!q) {
+            setResults(null);
+            return;
+        }
+        const timer = setTimeout(() => {
+            void api<Message[]>('GET', chat(`/messages/search?q=${encodeURIComponent(q)}&limit=30`))
+                .then(setResults)
+                .catch(() => setResults([]));
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [query]);
+
+    const open = (id: number, messageId?: number) => {
         setOpenId(id);
+        setFocus(messageId ? { messageId, nonce: Date.now() } : null);
         setInbox((entries) =>
-            entries.map((entry) => (entry.conversation.id === id ? { ...entry, unread_count: 0 } : entry)),
+            entries.map((entry) =>
+                entry.conversation.id === id ? { ...entry, unread_count: 0, unread_mention_count: 0 } : entry,
+            ),
         );
     };
 
@@ -85,6 +168,18 @@ export default function Chat({ me, people, bot }: Props) {
         await loadInbox();
         open(id);
     };
+
+    const entryFor = (conversationId: number) => inbox.find((entry) => entry.conversation.id === conversationId);
+    const placeOf = (conversationId: number) => {
+        const entry = entryFor(conversationId);
+        return entry ? title(entry.conversation, entry.participants, me) : undefined;
+    };
+    const detailsOf = (message: Message) =>
+        message.sender_details ??
+        entryFor(message.conversation_id)?.participants.find((p) => participantKey(p) === senderKey(message))?.details;
+
+    const mentionBadge = inbox.reduce((sum, entry) => sum + entry.unread_mention_count, 0);
+    const words = query.trim().split(/\s+/).filter(Boolean);
 
     return (
         <>
@@ -101,7 +196,7 @@ export default function Chat({ me, people, bot }: Props) {
                                 {status === 'connected' ? 'Live' : status}
                             </div>
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex gap-1">
                             <button
                                 type="button"
                                 onClick={() => setCreating(true)}
@@ -109,6 +204,13 @@ export default function Chat({ me, people, bot }: Props) {
                             >
                                 New
                             </button>
+                            <Link
+                                href="/mailbox"
+                                title="The emails people get about unread messages"
+                                className="rounded-lg px-2 py-1.5 text-sm text-slate-500 hover:bg-slate-100"
+                            >
+                                ✉️
+                            </Link>
                             <button
                                 type="button"
                                 onClick={() => router.post('/logout')}
@@ -118,47 +220,118 @@ export default function Chat({ me, people, bot }: Props) {
                             </button>
                         </div>
                     </header>
-                    <ul className="flex-1 overflow-y-auto">
-                        {inbox.map((entry) => {
-                            const others = entry.participants.filter((p) => participantKey(p) !== key(me));
-                            const name = title(entry.conversation, entry.participants, me);
-                            const active = entry.conversation.id === openId;
-                            return (
-                                <li key={entry.conversation.id}>
-                                    <button
-                                        type="button"
-                                        onClick={() => open(entry.conversation.id)}
-                                        className={`flex w-full items-center gap-3 px-4 py-3 text-left ${active ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}
-                                    >
-                                        {entry.conversation.direct_key ? (
-                                            <Avatar details={others[0]?.details} />
-                                        ) : (
-                                            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
-                                                #
-                                            </span>
-                                        )}
-                                        <span className="min-w-0 flex-1">
-                                            <span className="block truncate font-medium">{name}</span>
-                                            <span className="block truncate text-xs text-slate-500">
-                                                {entry.conversation.direct_key
-                                                    ? 'Direct message'
-                                                    : `${entry.participants.length} members`}
-                                            </span>
+                    <div className="border-b border-slate-200 p-3">
+                        <input
+                            type="search"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            placeholder="Search all messages"
+                            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm focus:border-indigo-400 focus:bg-white focus:outline-none"
+                        />
+                        {results === null && (
+                            <div className="mt-3 flex gap-1 text-sm">
+                                <TabButton active={tab === 'chats'} onClick={() => setTab('chats')}>
+                                    Chats
+                                </TabButton>
+                                <TabButton active={tab === 'mentions'} onClick={() => setTab('mentions')}>
+                                    Mentions
+                                    {mentionBadge > 0 && (
+                                        <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">
+                                            {mentionBadge}
                                         </span>
-                                        {entry.unread_count > 0 && (
-                                            <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-xs font-semibold text-white">
-                                                {entry.unread_count}
+                                    )}
+                                </TabButton>
+                            </div>
+                        )}
+                    </div>
+
+                    {results !== null ? (
+                        <HitList
+                            empty={`No messages match “${query.trim()}”.`}
+                            heading={`${results.length}${results.length === 30 ? '+' : ''} result${results.length === 1 ? '' : 's'}`}
+                            messages={results}
+                            names={words}
+                            detailsOf={detailsOf}
+                            placeOf={placeOf}
+                            onPick={(message) => open(message.conversation_id, message.id)}
+                        />
+                    ) : tab === 'mentions' ? (
+                        <HitList
+                            empty="Nobody has mentioned you yet. Try @Alice in a group as someone else."
+                            messages={mentions}
+                            names={[`@${me.name.split(' ')[0]}`]}
+                            detailsOf={detailsOf}
+                            placeOf={placeOf}
+                            onPick={(message) => open(message.conversation_id, message.id)}
+                        />
+                    ) : (
+                        <ul className="flex-1 overflow-y-auto">
+                            {inbox.map((entry) => {
+                                const others = entry.participants.filter((p) => participantKey(p) !== key(me));
+                                const name = title(entry.conversation, entry.participants, me);
+                                const active = entry.conversation.id === openId;
+                                const muted = isMuted(entry.participant);
+                                return (
+                                    <li key={entry.conversation.id}>
+                                        <button
+                                            type="button"
+                                            onClick={() => open(entry.conversation.id)}
+                                            className={`flex w-full items-center gap-3 px-4 py-3 text-left ${active ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}
+                                        >
+                                            {entry.conversation.direct_key ? (
+                                                <Avatar details={others[0]?.details} />
+                                            ) : (
+                                                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
+                                                    #
+                                                </span>
+                                            )}
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block truncate font-medium">
+                                                    {name}
+                                                    {entry.participant.pinned_at && <span title="Pinned"> 📌</span>}
+                                                    {muted && <span title="Muted"> 🔕</span>}
+                                                </span>
+                                                <span className="block truncate text-xs text-slate-500">
+                                                    {entry.conversation.direct_key
+                                                        ? 'Direct message'
+                                                        : `${entry.participants.length} members`}
+                                                </span>
                                             </span>
-                                        )}
-                                    </button>
-                                </li>
-                            );
-                        })}
-                    </ul>
+                                            {entry.unread_mention_count > 0 && (
+                                                <span
+                                                    title="Mentions you"
+                                                    className="rounded-full bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-white"
+                                                >
+                                                    @
+                                                </span>
+                                            )}
+                                            {entry.unread_count > 0 && (
+                                                <span
+                                                    className={`rounded-full px-2 py-0.5 text-xs font-semibold text-white ${
+                                                        muted ? 'bg-slate-400' : 'bg-indigo-600'
+                                                    }`}
+                                                >
+                                                    {entry.unread_count}
+                                                </span>
+                                            )}
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
                 </aside>
                 <main className="flex min-w-0 flex-1 flex-col">
                     {openId ? (
-                        <ConversationPane key={openId} id={openId} me={me} onLeft={loadInbox} />
+                        <ConversationPane
+                            key={openId}
+                            id={openId}
+                            me={me}
+                            people={people}
+                            focus={focus}
+                            onLeft={loadInbox}
+                            onChanged={loadInbox}
+                        />
                     ) : (
                         <div className="m-auto text-slate-500">Pick a conversation, or start a new one.</div>
                     )}
@@ -168,5 +341,57 @@ export default function Chat({ me, people, bot }: Props) {
                 <NewConversation people={people} bot={bot} onClose={() => setCreating(false)} onStarted={started} />
             )}
         </>
+    );
+}
+
+function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className={`flex items-center rounded-lg px-3 py-1 font-medium ${
+                active ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-100'
+            }`}
+        >
+            {children}
+        </button>
+    );
+}
+
+function HitList({
+    heading,
+    empty,
+    messages,
+    names,
+    detailsOf,
+    placeOf,
+    onPick,
+}: {
+    heading?: string;
+    empty: string;
+    messages: Message[];
+    names: string[];
+    detailsOf: (message: Message) => Details | null | undefined;
+    placeOf: (conversationId: number) => string | undefined;
+    onPick: (message: Message) => void;
+}) {
+    if (messages.length === 0) return <p className="p-4 text-sm text-slate-500">{empty}</p>;
+    return (
+        <div className="flex-1 overflow-y-auto">
+            {heading && <p className="px-4 pt-3 text-xs font-medium text-slate-400 uppercase">{heading}</p>}
+            <ul className="divide-y divide-slate-100">
+                {messages.map((message) => (
+                    <li key={message.id}>
+                        <MessageHit
+                            message={message}
+                            details={detailsOf(message)}
+                            place={placeOf(message.conversation_id)}
+                            names={names}
+                            onClick={() => onPick(message)}
+                        />
+                    </li>
+                ))}
+            </ul>
+        </div>
     );
 }

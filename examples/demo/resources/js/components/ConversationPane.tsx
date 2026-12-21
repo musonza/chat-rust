@@ -1,23 +1,27 @@
 import { echo } from '@laravel/echo-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
     api,
     chat,
     type Conversation,
     type Details,
+    isMuted,
     key,
     type Message,
+    type Participant,
     participantKey,
     type Reaction,
     type Ref,
     senderKey,
-    timeOf,
     title,
 } from '../lib/api';
 import Avatar from './Avatar';
-
-const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '😮'];
+import Composer, { type ComposerHandle, type Mentionable } from './Composer';
+import GroupSettings from './GroupSettings';
+import MessageItem, { type MessageActions } from './MessageItem';
+import PinsPanel from './PinsPanel';
+import ThreadPanel from './ThreadPanel';
 
 interface Stream {
     id: string;
@@ -33,59 +37,132 @@ interface PresenceMember {
     details: Details | null;
 }
 
+type Panel = { kind: 'thread'; rootId: number } | { kind: 'pins' } | { kind: 'settings' } | null;
+
+const PAGE = 30;
+
+const MUTE_CHOICES: { label: string; minutes: number | null }[] = [
+    { label: 'For 1 hour', minutes: 60 },
+    { label: 'For 8 hours', minutes: 480 },
+    { label: 'Until I turn it back on', minutes: null },
+];
+
 interface Props {
     id: number;
     me: Ref & { name: string };
+    people: (Ref & { name: string })[];
+    /** A message to scroll to and highlight, from search, mentions or a pin. */
+    focus: { messageId: number; nonce: number } | null;
     onLeft: () => void;
+    /** Mute, pin or name changed: the inbox should refresh. */
+    onChanged: () => void;
 }
 
-export default function ConversationPane({ id, me, onLeft }: Props) {
+export default function ConversationPane({ id, me, people, focus, onLeft, onChanged }: Props) {
     const [conversation, setConversation] = useState<Conversation | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
     const [hasOlder, setHasOlder] = useState(false);
+    const [pins, setPins] = useState<Message[]>([]);
     const [streams, setStreams] = useState<Record<string, Stream>>({});
     const [online, setOnline] = useState<Record<string, PresenceMember>>({});
     const [typing, setTyping] = useState<Record<string, number>>({});
-    const [draft, setDraft] = useState('');
-    const [editing, setEditing] = useState<{ id: number; body: string } | null>(null);
+    const [panel, setPanel] = useState<Panel>(null);
+    const [highlight, setHighlight] = useState<number | null>(null);
+    const [muteMenu, setMuteMenu] = useState(false);
+    const [dragging, setDragging] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const bottom = useRef<HTMLDivElement>(null);
+    const composer = useRef<ComposerHandle>(null);
     const lastWhisper = useRef(0);
+    const newestId = useRef<number | null>(null);
+    const jumping = useRef(false);
     const meKey = key(me);
 
     const base = chat(`/conversations/${id}`);
 
     // ------------------------------------------------------------ loading
 
+    const loadPins = useCallback(() => void api<Message[]>('GET', `${base}/pins`).then(setPins), [base]);
+
     useEffect(() => {
         let cancelled = false;
         void (async () => {
             const [loaded, page] = await Promise.all([
                 api<Conversation>('GET', base),
-                api<Message[]>('GET', `${base}/messages?limit=30`),
+                api<Message[]>('GET', `${base}/messages?limit=${PAGE}`),
             ]);
             if (cancelled) return;
             setConversation(loaded);
             setMessages([...page].reverse());
-            setHasOlder(page.length === 30);
+            setHasOlder(page.length === PAGE);
             void api('POST', `${base}/read`);
         })();
+        loadPins();
         return () => {
             cancelled = true;
         };
-    }, [base]);
+    }, [base, loadPins]);
 
     const loadOlder = async () => {
         const oldest = messages[0];
         if (!oldest) return;
-        const page = await api<Message[]>('GET', `${base}/messages?limit=30&before=${oldest.id}`);
+        const page = await api<Message[]>('GET', `${base}/messages?limit=${PAGE}&before=${oldest.id}`);
         setMessages((current) => [...[...page].reverse(), ...current]);
-        setHasOlder(page.length === 30);
+        setHasOlder(page.length === PAGE);
     };
 
+    // Jump to a message: page back until it is loaded, then scroll to it.
+    const jumpTo = useCallback(
+        async (messageId: number) => {
+            jumping.current = true;
+            let loaded = messages;
+            let older = hasOlder;
+            for (let tries = 0; !loaded.some((m) => m.id === messageId) && older && tries < 10; tries++) {
+                const before = loaded[0]?.id;
+                const page = await api<Message[]>(
+                    'GET',
+                    `${base}/messages?limit=100${before ? `&before=${before}` : ''}`,
+                );
+                loaded = [...[...page].reverse(), ...loaded];
+                older = page.length === 100;
+            }
+            setMessages(loaded);
+            setHasOlder(older);
+            requestAnimationFrame(() => {
+                const element = document.getElementById(`message-${messageId}`);
+                if (!element) {
+                    setError("That message isn't here any more.");
+                    return;
+                }
+                element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setHighlight(messageId);
+                setTimeout(() => setHighlight((current) => (current === messageId ? null : current)), 2000);
+                setTimeout(() => (jumping.current = false), 500);
+            });
+        },
+        [base, messages, hasOlder],
+    );
+
+    const focusKey = focus ? `${focus.messageId}:${focus.nonce}` : null;
+    const handledFocus = useRef<string | null>(null);
     useEffect(() => {
-        bottom.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages.length, streams]);
+        if (!focus || !conversation || handledFocus.current === focusKey) return;
+        handledFocus.current = focusKey;
+        void jumpTo(focus.messageId);
+    }, [focusKey, focus, conversation, jumpTo]);
+
+    // Follow new messages at the bottom, but not older pages or jumps.
+    useEffect(() => {
+        const newest = messages[messages.length - 1]?.id ?? null;
+        const arrived = newest !== newestId.current;
+        newestId.current = newest;
+        if ((arrived || Object.keys(streams).length > 0) && !jumping.current && !focusPending()) {
+            bottom.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+        function focusPending() {
+            return focus !== null && handledFocus.current !== focusKey;
+        }
+    }, [messages, streams, focus, focusKey]);
 
     const detailsByKey = useMemo(() => {
         const map: Record<string, Details | null> = {};
@@ -93,15 +170,82 @@ export default function ConversationPane({ id, me, onLeft }: Props) {
         return map;
     }, [conversation]);
 
+    const nameOf = useCallback(
+        (senderType: string, senderId: number) => detailsByKey[`${senderType}:${senderId}`]?.name ?? 'Someone',
+        [detailsByKey],
+    );
+
+    // Everyone else here, mentionable by first name; bots by their handle.
+    const mentionable: Mentionable[] = useMemo(
+        () =>
+            (conversation?.participants ?? [])
+                .filter((p) => participantKey(p) !== meKey)
+                .map((p) => ({
+                    ref: { kind: p.messageable_type, id: p.messageable_id },
+                    handle: p.details?.bot
+                        ? (p.details.name ?? 'bot').toLowerCase()
+                        : (p.details?.name ?? `user${p.messageable_id}`).split(' ')[0],
+                    details: p.details,
+                })),
+        [conversation, meKey],
+    );
+    const mentionNames = useMemo(() => {
+        const names = (conversation?.participants ?? []).map((p) =>
+            p.details?.bot ? (p.details.name ?? '').toLowerCase() : (p.details?.name ?? '').split(' ')[0],
+        );
+        return names.filter(Boolean);
+    }, [conversation]);
+
     const upsert = useCallback((message: Message) => {
         setMessages((current) => {
             const index = current.findIndex((m) => m.id === message.id);
-            if (index === -1) return [...current, { reactions: [], ...message }];
+            if (index === -1) {
+                // A reply bumps its parent's reply count.
+                const withCount = message.reply_to_id
+                    ? current.map((m) =>
+                          m.id === message.reply_to_id ? { ...m, reply_count: (m.reply_count ?? 0) + 1 } : m,
+                      )
+                    : current;
+                return [...withCount, { reactions: [], ...message }];
+            }
             const next = [...current];
-            next[index] = { ...next[index], ...message, reactions: message.reactions ?? next[index].reactions };
+            const old = next[index];
+            next[index] = {
+                ...old,
+                ...message,
+                reactions: message.reactions ?? old.reactions,
+                reply_to: message.reply_to ?? old.reply_to,
+                reply_count: message.reply_count ?? old.reply_count,
+                pinned: message.pinned ?? old.pinned,
+            };
             return next;
         });
     }, []);
+
+    /** A broadcast message has no reply preview or links: fill them in from what's loaded. */
+    const fromBroadcast = useCallback(
+        (message: Message, attachments: Message['attachments']): Message => {
+            const parent = messages.find((m) => m.id === message.reply_to_id);
+            return {
+                ...message,
+                attachments: attachments ?? [],
+                reply_to: parent
+                    ? {
+                          id: parent.id,
+                          sender_type: parent.sender_type,
+                          sender_id: parent.sender_id,
+                          type: parent.type,
+                          body: parent.body.slice(0, 200),
+                          attachment_count: parent.attachments?.length ?? 0,
+                          unsent_at: parent.unsent_at,
+                      }
+                    : null,
+            };
+        },
+        [messages],
+    );
+    const fromBroadcastRef = useRef(fromBroadcast);
+    fromBroadcastRef.current = fromBroadcast;
 
     const setReadPosition = useCallback((who: string, messageId: number) => {
         setConversation(
@@ -117,6 +261,10 @@ export default function ConversationPane({ id, me, onLeft }: Props) {
         );
     }, []);
 
+    const setPinned = useCallback((messageId: number, pinned: boolean) => {
+        setMessages((current) => current.map((m) => (m.id === messageId ? { ...m, pinned } : m)));
+    }, []);
+
     // ------------------------------------------------------------ live events
 
     useEffect(() => {
@@ -124,8 +272,8 @@ export default function ConversationPane({ id, me, onLeft }: Props) {
         const reload = () => void api<Conversation>('GET', base).then(setConversation);
 
         const handlers: Record<string, (event: any) => void> = {
-            MessageSent: (e: { message: Message; sender: Ref }) => {
-                upsert(e.message);
+            MessageSent: (e: { message: Message; sender: Ref; attachments: Message['attachments'] }) => {
+                upsert(fromBroadcastRef.current(e.message, e.attachments));
                 setReadPosition(key(e.sender), e.message.id);
                 setTyping((t) => {
                     const { [key(e.sender)]: _, ...rest } = t;
@@ -134,20 +282,43 @@ export default function ConversationPane({ id, me, onLeft }: Props) {
                 if (key(e.sender) !== meKey && document.hasFocus()) void api('POST', `${base}/read`);
             },
             MessageEdited: (e: { message: Message }) => upsert(e.message),
-            MessageUnsent: (e: { message_id: number }) =>
+            MessageUnsent: (e: { message_id: number }) => {
                 setMessages((current) =>
                     current.map((m) =>
                         m.id === e.message_id
-                            ? { ...m, body: '', data: null, reactions: [], unsent_at: new Date().toISOString() }
+                            ? {
+                                  ...m,
+                                  body: '',
+                                  data: null,
+                                  reactions: [],
+                                  attachments: [],
+                                  pinned: false,
+                                  unsent_at: new Date().toISOString(),
+                              }
                             : m,
                     ),
-                ),
+                );
+                setPins((current) => current.filter((m) => m.id !== e.message_id));
+            },
             MessagesRead: (e: { by: Ref; last_read_message_id: number }) =>
                 setReadPosition(key(e.by), e.last_read_message_id),
             MessageReactionAdded: (e: { message_id: number; reaction: string; by: Ref }) =>
                 changeReaction(e.message_id, e.reaction, +1, key(e.by) === meKey),
             MessageReactionRemoved: (e: { message_id: number; reaction: string; by: Ref }) =>
                 changeReaction(e.message_id, e.reaction, -1, key(e.by) === meKey),
+            MessagePinned: (e: { message_id: number }) => {
+                setPinned(e.message_id, true);
+                loadPins();
+            },
+            MessageUnpinned: (e: { message_id: number }) => {
+                setPinned(e.message_id, false);
+                loadPins();
+            },
+            ConversationUpdated: (e: { name: string | null }) => {
+                setConversation((current) => current && { ...current, name: e.name });
+                onChanged();
+            },
+            ParticipantRoleChanged: reload,
             ParticipantsJoined: reload,
             ParticipantsLeft: (e: { participants: Ref[] }) => {
                 if (e.participants.some((p) => key(p) === meKey)) {
@@ -171,7 +342,7 @@ export default function ConversationPane({ id, me, onLeft }: Props) {
                         : s,
                 ),
             BotReplyEnded: (e: { stream_id: string; message: Message | null }) => {
-                if (e.message) upsert(e.message);
+                if (e.message) upsert(fromBroadcastRef.current(e.message, []));
                 setStreams((s) => {
                     const { [e.stream_id]: _, ...rest } = s;
                     return rest;
@@ -183,7 +354,7 @@ export default function ConversationPane({ id, me, onLeft }: Props) {
         return () => {
             Object.entries(handlers).forEach(([event, handler]) => channel.stopListening(event, handler));
         };
-    }, [id, base, meKey, upsert, setReadPosition, onLeft]);
+    }, [id, base, meKey, upsert, setReadPosition, setPinned, loadPins, onLeft, onChanged]);
 
     // ------------------------------------------------------------ presence and typing
 
@@ -256,54 +427,109 @@ export default function ConversationPane({ id, me, onLeft }: Props) {
         }
     };
 
-    const send = () =>
-        run(async () => {
-            const body = draft.trim();
-            if (!body) return;
-            setDraft('');
+    const send = async (body: string, files: File[], mentions: Ref[], replyTo?: number) => {
+        setError(null);
+        const ids = mentions.filter((m) => m.kind === me.kind).map((m) => m.id);
+        let payload: FormData | object;
+        if (files.length > 0) {
+            const form = new FormData();
+            form.append('body', body);
+            files.forEach((file) => form.append('files[]', file));
+            ids.forEach((mention) => form.append('mentions[]', String(mention)));
+            if (replyTo) form.append('reply_to_id', String(replyTo));
+            payload = form;
+        } else {
+            payload = { body, mentions: ids, reply_to_id: replyTo };
+        }
+        try {
             whisper(false);
-            const sent = await api<Message>('POST', `${base}/messages`, { body });
+            const sent = await api<Message>('POST', `${base}/messages`, payload);
             upsert(sent);
             setReadPosition(meKey, sent.id);
-        });
+        } catch (e) {
+            setError((e as Error).message);
+            throw e;
+        }
+    };
 
-    const toggleReaction = (message: Message, reaction: string) =>
-        run(async () => {
-            const mine = message.reactions?.find((r) => r.reaction === reaction)?.reacted;
-            if (mine) {
-                await api('DELETE', `${base}/messages/${message.id}/reactions/${encodeURIComponent(reaction)}`);
-                changeReaction(message.id, reaction, -1, true);
-            } else {
-                const result = await api<{ reactions: Reaction[] }>(
-                    'POST',
-                    `${base}/messages/${message.id}/reactions`,
-                    {
-                        reaction,
-                    },
-                );
-                upsert({ ...message, reactions: result.reactions });
-            }
-        });
+    const actions: MessageActions = {
+        react: (message, reaction) =>
+            void run(async () => {
+                const mine = message.reactions?.find((r) => r.reaction === reaction)?.reacted;
+                if (mine) {
+                    await api('DELETE', `${base}/messages/${message.id}/reactions/${encodeURIComponent(reaction)}`);
+                    changeReaction(message.id, reaction, -1, true);
+                } else {
+                    const result = await api<{ reactions: Reaction[] }>(
+                        'POST',
+                        `${base}/messages/${message.id}/reactions`,
+                        { reaction },
+                    );
+                    setMessages((current) =>
+                        current.map((m) => (m.id === message.id ? { ...m, reactions: result.reactions } : m)),
+                    );
+                }
+            }),
+        reply: (message) => setPanel({ kind: 'thread', rootId: message.id }),
+        pin: (message) =>
+            void run(async () => {
+                await api(message.pinned ? 'DELETE' : 'POST', `${base}/messages/${message.id}/pin`);
+                setPinned(message.id, !message.pinned);
+                loadPins();
+            }),
+        edit: (message, body) =>
+            run(async () => {
+                upsert(await api<Message>('PATCH', `${base}/messages/${message.id}`, { body }));
+            }),
+        unsend: (message) =>
+            void run(async () => {
+                await api('POST', `${base}/messages/${message.id}/unsend`);
+                upsert({
+                    ...message,
+                    body: '',
+                    data: null,
+                    reactions: [],
+                    attachments: [],
+                    pinned: false,
+                    unsent_at: new Date().toISOString(),
+                });
+                setPins((current) => current.filter((m) => m.id !== message.id));
+            }),
+        deleteForMe: (message) =>
+            void run(async () => {
+                await api('DELETE', `${base}/messages/${message.id}`);
+                setMessages((current) => current.filter((m) => m.id !== message.id));
+            }),
+        jumpTo: (messageId) => void jumpTo(messageId),
+    };
 
-    const saveEdit = () =>
-        run(async () => {
-            if (!editing) return;
-            const edited = await api<Message>('PATCH', `${base}/messages/${editing.id}`, { body: editing.body });
-            upsert(edited);
-            setEditing(null);
-        });
+    const mine = conversation?.participants.find((p) => participantKey(p) === meKey);
 
-    const unsend = (message: Message) =>
+    const mute = (minutes: number | null) =>
         run(async () => {
-            await api('POST', `${base}/messages/${message.id}/unsend`);
-            upsert({ ...message, body: '', data: null, reactions: [], unsent_at: new Date().toISOString() });
+            const row = await api<Participant>('PUT', `${base}/mute`, minutes ? { minutes } : {});
+            updateMine(row);
+            setMuteMenu(false);
         });
-
-    const deleteForMe = (message: Message) =>
+    const unmute = () =>
         run(async () => {
-            await api('DELETE', `${base}/messages/${message.id}`);
-            setMessages((current) => current.filter((m) => m.id !== message.id));
+            updateMine(await api<Participant>('DELETE', `${base}/mute`));
+            setMuteMenu(false);
         });
+    const togglePin = () =>
+        run(async () => {
+            updateMine(await api<Participant>(mine?.pinned_at ? 'DELETE' : 'PUT', `${base}/pin`));
+        });
+    function updateMine(row: Participant) {
+        setConversation(
+            (current) =>
+                current && {
+                    ...current,
+                    participants: current.participants.map((p) => (p.id === row.id ? { ...p, ...row } : p)),
+                },
+        );
+        onChanged();
+    }
 
     // ------------------------------------------------------------ render
 
@@ -311,226 +537,290 @@ export default function ConversationPane({ id, me, onLeft }: Props) {
 
     const others = conversation.participants.filter((p) => participantKey(p) !== meKey);
     const onlineKeys = new Set(Object.keys(online));
+    const here = others.filter((p) => onlineKeys.has(participantKey(p)));
     const typists = Object.keys(typing)
         .filter((k) => k !== meKey)
         .map((k) => detailsByKey[k]?.name ?? k);
     const lastMine = [...messages].reverse().find((m) => senderKey(m) === meKey && !m.unsent_at);
     const seenBy = lastMine
-        ? others.filter((p) => (p.last_read_message_id ?? 0) >= lastMine.id && !p.details?.bot)
+        ? others
+              .filter((p) => (p.last_read_message_id ?? 0) >= lastMine.id && !p.details?.bot)
+              .map((p) => p.details?.name?.split(' ')[0] ?? '')
         : [];
+    const muted = isMuted(mine);
+    const threadRoot = panel?.kind === 'thread' ? messages.find((m) => m.id === panel.rootId) : undefined;
 
     return (
-        <>
-            <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3">
-                <div>
-                    <h2 className="font-semibold">{title(conversation, conversation.participants, me)}</h2>
-                    <p className="text-xs text-slate-500">
-                        {others.filter((p) => onlineKeys.has(participantKey(p))).length > 0
-                            ? `${others
-                                  .filter((p) => onlineKeys.has(participantKey(p)))
-                                  .map((p) => p.details?.name)
-                                  .join(', ')} here now`
-                            : 'Nobody else here right now'}
-                    </p>
-                </div>
-                <div className="flex -space-x-2">
-                    {others.map((p) => (
-                        <Avatar
-                            key={p.id}
-                            details={p.details}
-                            size={8}
-                            online={p.details?.bot ? undefined : onlineKeys.has(participantKey(p))}
-                        />
-                    ))}
-                </div>
-            </header>
-
-            <div className="flex-1 space-y-1 overflow-y-auto px-6 py-4">
-                {hasOlder && (
-                    <button
-                        type="button"
-                        onClick={loadOlder}
-                        className="mx-auto mb-2 block text-sm text-indigo-600 hover:underline"
-                    >
-                        Load earlier messages
-                    </button>
+        <div className="flex min-h-0 flex-1">
+            <div
+                className="relative flex min-w-0 flex-1 flex-col"
+                onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('Files')) {
+                        e.preventDefault();
+                        setDragging(true);
+                    }
+                }}
+                onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+                }}
+                onDrop={(e) => {
+                    e.preventDefault();
+                    setDragging(false);
+                    composer.current?.addFiles(Array.from(e.dataTransfer.files));
+                    composer.current?.focus();
+                }}
+            >
+                {dragging && (
+                    <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-indigo-400 bg-indigo-50/80 text-lg font-medium text-indigo-700">
+                        Drop files to attach them
+                    </div>
                 )}
-                {messages.map((message, index) => {
-                    const mine = senderKey(message) === meKey;
-                    const details = message.sender_details ?? detailsByKey[senderKey(message)];
-                    const grouped = index > 0 && senderKey(messages[index - 1]) === senderKey(message);
-                    return (
-                        <div
-                            key={message.id}
-                            className={`group flex gap-2 ${mine ? 'flex-row-reverse' : ''} ${grouped ? '' : 'pt-3'}`}
-                        >
-                            <div className="w-8">{!grouped && !mine && <Avatar details={details} size={8} />}</div>
-                            <div className={`flex max-w-[70%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                                {!grouped && !mine && (
-                                    <span className="mb-0.5 text-xs font-medium text-slate-500">
-                                        {details?.name}
-                                        {details?.bot && (
-                                            <span className="ml-1 rounded bg-indigo-100 px-1 text-indigo-700">bot</span>
+                <header className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3">
+                    <div className="min-w-0">
+                        <h2 className="truncate font-semibold">
+                            {title(conversation, conversation.participants, me)}
+                            {muted && <span title="Muted"> 🔕</span>}
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                            {here.length > 0
+                                ? `${here.map((p) => p.details?.name).join(', ')} here now`
+                                : 'Nobody else here right now'}
+                        </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                        <div className="flex -space-x-2">
+                            {others.map((p) => (
+                                <Avatar
+                                    key={p.id}
+                                    details={p.details}
+                                    size={8}
+                                    online={p.details?.bot ? undefined : onlineKeys.has(participantKey(p))}
+                                />
+                            ))}
+                        </div>
+                        <div className="flex items-center gap-1 text-sm">
+                            <HeaderButton
+                                active={panel?.kind === 'pins'}
+                                title="Pinned messages"
+                                onClick={() => setPanel(panel?.kind === 'pins' ? null : { kind: 'pins' })}
+                            >
+                                📌 {pins.length}
+                            </HeaderButton>
+                            <HeaderButton
+                                active={Boolean(mine?.pinned_at)}
+                                title={
+                                    mine?.pinned_at
+                                        ? 'Unpin from the top of your inbox'
+                                        : 'Pin to the top of your inbox'
+                                }
+                                onClick={() => void togglePin()}
+                            >
+                                {mine?.pinned_at ? 'Unpin chat' : 'Pin chat'}
+                            </HeaderButton>
+                            <div className="relative">
+                                <HeaderButton
+                                    active={muted}
+                                    title="Notifications"
+                                    onClick={() => setMuteMenu(!muteMenu)}
+                                >
+                                    {muted ? '🔕 Muted' : '🔔'}
+                                </HeaderButton>
+                                {muteMenu && (
+                                    <div className="absolute right-0 z-20 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-1 text-sm shadow-lg">
+                                        <p className="px-3 py-2 text-xs text-slate-500">
+                                            Muted chats don't email you about unread messages, unless someone @mentions
+                                            you.
+                                        </p>
+                                        {muted ? (
+                                            <MenuItem onClick={() => void unmute()}>Unmute</MenuItem>
+                                        ) : (
+                                            MUTE_CHOICES.map((choice) => (
+                                                <MenuItem key={choice.label} onClick={() => void mute(choice.minutes)}>
+                                                    Mute {choice.label.toLowerCase()}
+                                                </MenuItem>
+                                            ))
                                         )}
-                                    </span>
-                                )}
-                                {editing?.id === message.id ? (
-                                    <div className="flex w-80 flex-col gap-1">
-                                        <textarea
-                                            autoFocus
-                                            value={editing.body}
-                                            onChange={(e) => setEditing({ ...editing, body: e.target.value })}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' && !e.shiftKey) {
-                                                    e.preventDefault();
-                                                    void saveEdit();
-                                                }
-                                                if (e.key === 'Escape') setEditing(null);
-                                            }}
-                                            className="rounded-xl border border-indigo-300 px-3 py-2 text-sm"
-                                        />
-                                        <span className="text-xs text-slate-400">Enter to save, Esc to cancel</span>
-                                    </div>
-                                ) : message.unsent_at ? (
-                                    <div className="rounded-2xl border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-400 italic">
-                                        {mine ? 'You unsent a message' : 'This message was unsent'}
-                                    </div>
-                                ) : (
-                                    <div
-                                        className={`rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap ${
-                                            mine ? 'bg-indigo-600 text-white' : 'bg-white text-slate-900 shadow-sm'
-                                        }`}
-                                    >
-                                        {message.body}
                                     </div>
                                 )}
-                                {(message.reactions?.length ?? 0) > 0 && (
-                                    <div className="mt-1 flex gap-1">
-                                        {message.reactions!.map((r) => (
-                                            <button
-                                                type="button"
-                                                key={r.reaction}
-                                                onClick={() => toggleReaction(message, r.reaction)}
-                                                className={`rounded-full border px-2 text-xs ${
-                                                    r.reacted
-                                                        ? 'border-indigo-300 bg-indigo-50'
-                                                        : 'border-slate-200 bg-white'
-                                                }`}
-                                            >
-                                                {r.reaction} {r.count}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                                <span className="mt-0.5 text-[11px] text-slate-400">
-                                    {timeOf(message.created_at)}
-                                    {message.edited_at && !message.unsent_at && ' · edited'}
-                                    {lastMine?.id === message.id && seenBy.length > 0 && (
-                                        <> · Seen by {seenBy.map((p) => p.details?.name?.split(' ')[0]).join(', ')}</>
-                                    )}
-                                </span>
                             </div>
-                            {!message.unsent_at && editing?.id !== message.id && (
-                                <div className="invisible flex items-center gap-0.5 self-center group-hover:visible">
-                                    {QUICK_REACTIONS.map((r) => (
-                                        <button
-                                            type="button"
-                                            key={r}
-                                            onClick={() => toggleReaction(message, r)}
-                                            className="rounded px-1 hover:bg-slate-200"
-                                        >
-                                            {r}
-                                        </button>
-                                    ))}
-                                    {mine && (
-                                        <>
-                                            <button
-                                                type="button"
-                                                onClick={() => setEditing({ id: message.id, body: message.body })}
-                                                className="rounded px-1.5 text-xs text-slate-500 hover:bg-slate-200"
-                                            >
-                                                Edit
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => unsend(message)}
-                                                className="rounded px-1.5 text-xs text-slate-500 hover:bg-slate-200"
-                                            >
-                                                Unsend
-                                            </button>
-                                        </>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => deleteForMe(message)}
-                                        className="rounded px-1.5 text-xs text-slate-500 hover:bg-slate-200"
-                                    >
-                                        Delete for me
-                                    </button>
-                                </div>
+                            {!conversation.direct_key && (
+                                <HeaderButton
+                                    active={panel?.kind === 'settings'}
+                                    title="Group settings"
+                                    onClick={() => setPanel(panel?.kind === 'settings' ? null : { kind: 'settings' })}
+                                >
+                                    ⚙
+                                </HeaderButton>
                             )}
                         </div>
-                    );
-                })}
+                    </div>
+                </header>
 
-                {Object.values(streams).map((stream) => {
-                    const details = detailsByKey[key(stream.bot)];
-                    return (
-                        <div key={stream.id} className="flex gap-2 pt-3">
-                            <div className="w-8">
-                                <Avatar details={details} size={8} />
-                            </div>
-                            <div className="flex max-w-[70%] flex-col items-start">
-                                <span className="mb-0.5 text-xs font-medium text-slate-500">
-                                    {details?.name ?? 'Bot'}
-                                    <span className="ml-1 rounded bg-indigo-100 px-1 text-indigo-700">bot</span>
-                                </span>
-                                <div className="rounded-2xl bg-white px-3 py-2 text-sm whitespace-pre-wrap text-slate-900 shadow-sm">
-                                    {stream.text || (
-                                        <span className="text-slate-400 italic">{stream.status ?? 'Typing…'}</span>
-                                    )}
-                                    {stream.text && (
-                                        <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-indigo-400 align-middle" />
-                                    )}
+                {pins[0] && (
+                    <button
+                        type="button"
+                        onClick={() => void jumpTo(pins[0].id)}
+                        className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-6 py-1.5 text-left text-xs text-amber-900 hover:bg-amber-100"
+                    >
+                        <span>📌</span>
+                        <span className="truncate">
+                            <span className="font-medium">{nameOf(pins[0].sender_type, pins[0].sender_id)}:</span>{' '}
+                            {pins[0].body || 'a file'}
+                        </span>
+                    </button>
+                )}
+
+                <div className="flex-1 space-y-1 overflow-y-auto px-6 py-4">
+                    {hasOlder && (
+                        <button
+                            type="button"
+                            onClick={loadOlder}
+                            className="mx-auto mb-2 block text-sm text-indigo-600 hover:underline"
+                        >
+                            Load earlier messages
+                        </button>
+                    )}
+                    {messages.map((message, index) => (
+                        <MessageItem
+                            key={message.id}
+                            message={message}
+                            mine={senderKey(message) === meKey}
+                            grouped={
+                                index > 0 &&
+                                senderKey(messages[index - 1]) === senderKey(message) &&
+                                !message.reply_to_id
+                            }
+                            details={message.sender_details ?? detailsByKey[senderKey(message)]}
+                            nameOf={nameOf}
+                            mentionNames={mentionNames}
+                            actions={actions}
+                            highlighted={highlight === message.id}
+                            seenBy={lastMine?.id === message.id ? seenBy : undefined}
+                        />
+                    ))}
+
+                    {Object.values(streams).map((stream) => {
+                        const details = detailsByKey[key(stream.bot)];
+                        return (
+                            <div key={stream.id} className="flex gap-2 pt-3">
+                                <div className="w-8">
+                                    <Avatar details={details} size={8} />
+                                </div>
+                                <div className="flex max-w-[70%] flex-col items-start">
+                                    <span className="mb-0.5 text-xs font-medium text-slate-500">
+                                        {details?.name ?? 'Bot'}
+                                        <span className="ml-1 rounded bg-indigo-100 px-1 text-indigo-700">bot</span>
+                                    </span>
+                                    <div className="rounded-2xl bg-white px-3 py-2 text-sm whitespace-pre-wrap text-slate-900 shadow-sm">
+                                        {stream.text || (
+                                            <span className="text-slate-400 italic">{stream.status ?? 'Typing…'}</span>
+                                        )}
+                                        {stream.text && (
+                                            <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-indigo-400 align-middle" />
+                                        )}
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                    );
-                })}
-                <div ref={bottom} />
+                        );
+                    })}
+                    <div ref={bottom} />
+                </div>
+
+                <footer className="border-t border-slate-200 bg-white px-6 py-3">
+                    <div className="h-5 text-xs text-slate-500">
+                        {typists.length > 0 && `${typists.join(', ')} ${typists.length === 1 ? 'is' : 'are'} typing…`}
+                    </div>
+                    {error && <p className="mb-2 text-sm text-rose-600">{error}</p>}
+                    <Composer
+                        ref={composer}
+                        people={mentionable}
+                        onTyping={whisper}
+                        onSend={(body, files, mentions) => send(body, files, mentions)}
+                        placeholder={
+                            conversation.direct_key
+                                ? 'Message (drop files to attach)'
+                                : 'Message the group: @ to mention someone, @ada for the bot'
+                        }
+                    />
+                </footer>
             </div>
 
-            <footer className="border-t border-slate-200 bg-white px-6 py-3">
-                <div className="h-5 text-xs text-slate-500">
-                    {typists.length > 0 && `${typists.join(', ')} ${typists.length === 1 ? 'is' : 'are'} typing…`}
-                </div>
-                {error && <p className="mb-2 text-sm text-rose-600">{error}</p>}
-                <form
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        void send();
+            {panel?.kind === 'thread' && threadRoot && (
+                <ThreadPanel
+                    key={threadRoot.id}
+                    base={base}
+                    root={threadRoot}
+                    timeline={messages}
+                    meKey={meKey}
+                    people={mentionable}
+                    detailsByKey={detailsByKey}
+                    nameOf={nameOf}
+                    mentionNames={mentionNames}
+                    actions={actions}
+                    send={send}
+                    onClose={() => setPanel(null)}
+                />
+            )}
+            {panel?.kind === 'pins' && (
+                <PinsPanel
+                    pins={pins}
+                    detailsByKey={detailsByKey}
+                    onJump={(messageId) => void jumpTo(messageId)}
+                    onUnpin={actions.pin}
+                    onClose={() => setPanel(null)}
+                />
+            )}
+            {panel?.kind === 'settings' && (
+                <GroupSettings
+                    base={base}
+                    conversation={conversation}
+                    me={me}
+                    people={people}
+                    onChanged={(updated) => {
+                        setConversation(updated);
+                        onChanged();
                     }}
-                    className="flex gap-2"
-                >
-                    <input
-                        value={draft}
-                        onChange={(e) => {
-                            setDraft(e.target.value);
-                            if (e.target.value) whisper(true);
-                        }}
-                        placeholder={
-                            conversation.direct_key ? 'Message' : 'Message the group (mention @ada for the bot)'
-                        }
-                        className="flex-1 rounded-xl border border-slate-300 px-4 py-2 text-sm focus:border-indigo-400 focus:outline-none"
-                    />
-                    <button
-                        type="submit"
-                        className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-                    >
-                        Send
-                    </button>
-                </form>
-            </footer>
-        </>
+                    onLeft={onLeft}
+                    onClose={() => setPanel(null)}
+                />
+            )}
+        </div>
+    );
+}
+
+function HeaderButton({
+    active,
+    title,
+    onClick,
+    children,
+}: {
+    active?: boolean;
+    title: string;
+    onClick: () => void;
+    children: ReactNode;
+}) {
+    return (
+        <button
+            type="button"
+            title={title}
+            onClick={onClick}
+            className={`rounded-lg px-2 py-1 whitespace-nowrap ${
+                active ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-100'
+            }`}
+        >
+            {children}
+        </button>
+    );
+}
+
+function MenuItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-50"
+        >
+            {children}
+        </button>
     );
 }

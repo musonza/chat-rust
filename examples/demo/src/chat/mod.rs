@@ -1,10 +1,12 @@
 //! How the demo plugs musonza-chat in: names and colors for participants,
-//! and Ada, a bot that streams her replies, from Claude when there is an
-//! API key.
+//! Ada, a bot that streams her replies, from Claude when there is an API
+//! key, and unread notification emails filed for the mailbox page.
 
 mod ada;
 mod claude;
 mod details;
+mod notify;
 
 pub use ada::{Ada, Claude, ada};
 pub use details::details;
+pub use notify::notify;

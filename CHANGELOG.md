@@ -10,6 +10,9 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Added
 
+- `ConversationUpdated` (after a rename or new data) and
+  `ParticipantRoleChanged` events, broadcast on the conversation's channel,
+  so open pages can show a group's new name and admins live.
 - Attachments: `OutgoingMessage::attach` with `NewAttachment::upload` (a
   multipart upload) or `NewAttachment::bytes`, stored with the framework's
   storage on `CHAT_ATTACHMENTS_DISK` and reached through signed links

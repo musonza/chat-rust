@@ -6,6 +6,10 @@ Conversations, participants and messages for [Laravel for Rust](https://laravel.
 
 Needs Rust 1.99 or newer.
 
+See it running in [the demo app](examples/demo): an inbox, live messages, typing indicators, read receipts, edit and unsend, and a bot whose replies stream in.
+
+![The demo app, with a bot's reply streaming in](examples/demo/screenshot.png)
+
 ## Install
 
 ```shell

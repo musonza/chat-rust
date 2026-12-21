@@ -80,3 +80,29 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo publish --dry-run --locked --features sqlite
+
+  demo:
+    name: demo app
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/demo
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/demo
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/demo/package-lock.json
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build

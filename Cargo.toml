@@ -6,7 +6,6 @@ rust-version = "1.99"
 description = "Conversations, participants and messages for Laravel for Rust apps."
 license = "MIT"
 repository = "https://github.com/musonza/chat-rust"
-homepage = "https://github.com/musonza/chat-rust"
 documentation = "https://docs.rs/musonza-chat"
 readme = "README.md"
 keywords = ["chat", "messaging", "laravel", "conversations", "realtime"]

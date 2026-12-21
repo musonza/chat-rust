@@ -1,0 +1,28 @@
+use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::prelude::*;
+
+use crate::http::handlers::{chat, sessions};
+use crate::models::User;
+
+pub fn routes(route: &mut Router) {
+    route.get("/", async || Redirect::to("/chat"));
+
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/login", sessions::create);
+        route.post("/login/{user}", sessions::store);
+    });
+
+    route.middleware(Authenticate).group(|route| {
+        route.get("/chat", chat::show);
+        route.post("/logout", sessions::destroy);
+        route.post("/demo/ada", chat::talk_to_ada);
+
+        // The package's JSON API, acting as the logged-in user, behind the
+        // session and its CSRF protection.
+        route.prefix("/api/chat").group(|route| {
+            musonza_chat::http::routes::<User>(route);
+        });
+    });
+
+    route.fallback(async || laravel::abort(404));
+}

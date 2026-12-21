@@ -1,0 +1,57 @@
+# musonza-chat demo
+
+A small [Laravel for Rust](https://laravel.com/rust) app that shows off [`musonza-chat`](../../README.md): an inbox, group and direct conversations, live messages, typing indicators and who is online, reactions, read receipts, edit and unsend, and Ada, a bot whose replies stream in as she writes them.
+
+![Bob watching Ada's reply stream in](screenshot.png)
+
+It started from the Laravel for Rust skeleton (Inertia, React, TypeScript, Tailwind) and uses the crate from this repository, so it always runs against the current code.
+
+## Run it
+
+You need Rust 1.99 or newer and Node.js 22 or newer. Everything else (SQLite, the Reverb WebSocket server) comes with the app.
+
+```shell
+cd examples/demo
+cp .env.example .env
+npm install
+cargo run -- key:generate
+cargo run -- migrate
+cargo run -- db:seed
+```
+
+Then start the app, its queue worker and Vite with `laravel dev` (or `npm run dev` without the Laravel CLI), and the WebSocket server in a second terminal:
+
+```shell
+cargo run -- reverb:start
+```
+
+Open http://localhost:8000, sign in as Alice, and open a private window as Bob. Everything either of you does shows up for the other straight away.
+
+## Try this
+
+- Start typing as Alice: Bob sees "Alice Moyo is typing…", and both see each other as here now in the header.
+- Send a message, then react to it as Bob. Alice sees the reaction, and "Seen by Bob" under her message.
+- Hover your own message to edit or unsend it. Unsent messages leave a placeholder for everyone.
+- Write `@ada help` in Launch team, or use New, then "Chat with Ada". Her answer streams in word by word, then becomes an ordinary saved message.
+
+## Where things are
+
+| File | What it shows |
+| --- | --- |
+| `src/app.rs` | Registering `ChatServiceProvider`, the participant details hook, and Ada |
+| `src/routes/web.rs` | Mounting the package's JSON routes behind the session login |
+| `src/routes/channels.rs` | Authorizing the chat channels, including the presence channel |
+| `src/chat/ada.rs` | A bot that streams its reply with `turn.stream()` |
+| `src/chat/details.rs` | Names, initials and colors for users and the bot, in one query |
+| `database/seeders/mod.rs` | Starting conversations and sending messages from code |
+| `resources/js/components/ConversationPane.tsx` | Every live event: messages, edits, unsends, reactions, read receipts, presence, typing whispers and streamed bot replies |
+| `resources/js/pages/Chat.tsx` | The inbox, kept current from each conversation's channel and the user's own channel |
+
+Two settings in `.env.example` matter for a chat app:
+
+- `BROADCAST_QUEUE_CONNECTION=sync` publishes broadcasts from the request that causes them, so live updates never wait behind a bot's reply on the queue.
+- The queue worker runs with `--concurrency 4`, so several bots can answer at once.
+
+Ada is canned, so the demo needs no API key. To put a real model behind her, replace `compose` in `src/chat/ada.rs` with a call to the model and push its tokens to the stream as they arrive.
+
+The sign-in page lets anyone be anyone, which is fine for a demo and nothing else. A real app would use the starter kit's login.

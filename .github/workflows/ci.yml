@@ -19,6 +19,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Each test file links into a binary of about 450 MB with full debug
+  # info, and two dozen of them fill the runner's disk (the linker dies
+  # with a bus error). Line tables keep file and line in backtraces at
+  # about a third of the size.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   lint:

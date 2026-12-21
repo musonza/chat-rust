@@ -76,20 +76,25 @@ impl MessagePage {
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct ConversationChanges {
+    /// The new name, if it changes.
     pub name: Option<String>,
+    /// The JSON that replaces the stored data, if it changes.
     pub data: Option<serde_json::Value>,
 }
 
 impl ConversationChanges {
+    /// No changes yet.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Renames the conversation.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
     }
 
+    /// Replaces the conversation's data.
     pub fn data(mut self, data: serde_json::Value) -> Self {
         self.data = Some(data);
         self

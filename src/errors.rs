@@ -91,14 +91,20 @@ pub enum ChatError {
     #[status(403)]
     EditWindowClosed,
 
+    /// A member who is not an admin tried to rename a group or replace its data.
     #[error("Only admins can change this group's name and data.")]
     #[status(403)]
     NotAllowedToEditConversation,
 
     #[error("`data` can be at most {max_bytes} bytes as JSON.")]
     #[status(422)]
-    DataTooLarge { max_bytes: u64 },
+    /// A conversation's or message's `data` is larger than `CHAT_MAX_DATA_BYTES`.
+    DataTooLarge {
+        /// The configured limit, in bytes of JSON.
+        max_bytes: u64,
+    },
 
+    /// A message search was given blank terms.
     #[error("Search terms can't be empty.")]
     #[status(422)]
     EmptySearch,

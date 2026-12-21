@@ -35,6 +35,7 @@ pub struct MessageSearch {
 }
 
 impl MessageSearch {
+    /// Searches for `terms` in every conversation the person is in, 25 at a time.
     pub fn new(terms: impl Into<String>) -> Self {
         Self {
             terms: terms.into(),
@@ -56,6 +57,7 @@ impl MessageSearch {
         self
     }
 
+    /// At most this many messages.
     pub fn limit(mut self, limit: u64) -> Self {
         self.limit = limit;
         self

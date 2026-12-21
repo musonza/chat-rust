@@ -134,6 +134,9 @@ paths:
       tags: [Conversations]
       operationId: updateConversation
       summary: Rename a conversation or replace its data
+      description: |
+        In a group, only admins may; in a direct conversation, either person may.
+        `data` larger than `CHAT_MAX_DATA_BYTES` (default 16 KiB) is refused with 422.
       requestBody:
         required: true
         content:
@@ -153,6 +156,55 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ConversationView' }
         '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /messages/search:
+    parameters:
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Messages]
+      operationId: searchMessages
+      summary: Search messages the user can see, newest first
+      description: |
+        Matches message bodies across every conversation the user is in, or one.
+        PostgreSQL uses full-text search with web-search syntax (`"phrase"`, `or`,
+        `-word`); MySQL and MariaDB use their full-text index; SQLite matches messages
+        containing every word. Leaves out messages the user deleted for themselves or
+        cleared, unsent messages, and encrypted messages, which can't be searched.
+        Pass the last id of a page as `before` to get the next, older page.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: The search terms.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: conversation_id
+          in: query
+          description: Search only this conversation. One the user is not in is a 404.
+          schema: { type: integer, format: int64 }
+        - name: before
+          in: query
+          description: Only messages older than this message id.
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: The matching messages.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MessageView' }
+        '400':
+          description: Invalid query parameters, such as blank `q`, or a malformed `X-Socket-ID`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }

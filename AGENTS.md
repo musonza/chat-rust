@@ -38,4 +38,4 @@
 - Return `ChatError` variants (each has an HTTP status) for expected failures.
 - Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.
 - Anything that shows a message to someone who joined later (previews, downloads) must respect `cleared_through_message_id`; see `Conversation::can_see`.
-- Keep the README in step with public API changes, including the "What changed" table.
+- Keep the README in step with public API changes, including the "What changed" table, and the docs site in `docs/` too (guides, recipes, `reference/`). CI builds it with mdBook and checks its links.

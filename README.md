@@ -6,6 +6,8 @@ Conversations, participants and messages for [Laravel for Rust](https://laravel.
 
 Needs Rust 1.99 or newer.
 
+**[Read the guide](https://musonza.github.io/chat-rust/)** for getting started, a guide per feature, recipes (a live inbox, read receipts, typing indicators, a Claude assistant, unread emails, a moderation queue and more) and reference pages. Its source is in [`docs/`](docs).
+
 See it running in [the demo app](examples/demo): an inbox, live messages, typing indicators, read receipts, edit and unsend, and a bot whose replies stream in, from Claude when you give it an API key.
 
 ![The demo app, with a bot's reply streaming in](examples/demo/screenshot.png)

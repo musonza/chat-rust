@@ -1,0 +1,109 @@
+# A live inbox with unread counts
+
+**Goal:** a sidebar of conversations that stays current without reloading: new messages bump a conversation to the top and add to its unread badge, conversations someone adds you to appear on their own, and the tab title shows the total.
+
+**Uses:** `GET /conversations`, the conversation channels, and your own participant channel.
+
+## The server side
+
+Nothing to write: the [mounted routes](../getting-started/api-and-live-updates.md) already serve the inbox. `GET /conversations` returns entries like this, pinned conversations first, then by latest activity:
+
+```json
+{
+  "conversation": { "id": 7, "name": "Launch team", "last_message_id": 120, "last_message_at": "..." },
+  "participant": { "last_read_message_id": 118, "muted_at": null, "pinned_at": null },
+  "unread_count": 2,
+  "unread_mention_count": 1,
+  "participants": [{ "messageable_type": "user", "messageable_id": 1, "details": { "name": "Alice" } }]
+}
+```
+
+`?archived=true` lists archived conversations instead, and `?limit=` caps the list. If you render the first paint on the server (with Inertia, say), call `musonza_chat::inbox(&user, InboxOptions::default())` in your handler and pass the entries as a prop.
+
+## The client
+
+Two kinds of channel keep it current:
+
+- **Your own channel**, `chat.participants.user.{id}`, hears `ParticipantsJoined` and `ParticipantsLeft` when someone adds you to or removes you from a conversation, and `ParticipantsMentioned` when you're mentioned. Reload the inbox on the first two.
+- **Each conversation's channel**, `chat.conversations.{id}`, hears `MessageSent`. Move that conversation up and count it as unread, unless it's the one open on screen or you sent it.
+
+```tsx
+import { echo } from '@laravel/echo-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from './api'; // the helper from "The JSON API and live updates"
+
+type Ref = { kind: string; id: number };
+
+interface InboxEntry {
+    conversation: { id: number; name: string | null; last_message_id: number | null };
+    participant: { pinned_at: string | null };
+    unread_count: number;
+    unread_mention_count: number;
+}
+
+export function useInbox(me: Ref, openId: number | null) {
+    const [inbox, setInbox] = useState<InboxEntry[]>([]);
+    const openRef = useRef(openId);
+    openRef.current = openId;
+
+    const load = useCallback(() => api<InboxEntry[]>('GET', '/conversations').then(setInbox), []);
+    useEffect(() => void load(), [load]);
+
+    // Added to or removed from a conversation: reload the list.
+    useEffect(() => {
+        const channel = echo().private(`chat.participants.${me.kind}.${me.id}`);
+        channel.listen('ParticipantsJoined', load).listen('ParticipantsLeft', load);
+        return () => void channel.stopListening('ParticipantsJoined', load).stopListening('ParticipantsLeft', load);
+    }, [me.kind, me.id, load]);
+
+    // A message anywhere: bump it below the pinned ones, and count it.
+    const ids = inbox.map((e) => e.conversation.id).join(',');
+    useEffect(() => {
+        if (!ids) return;
+        const channels = ids.split(',').map((id) => echo().private(`chat.conversations.${id}`));
+        const onMessage = (e: { conversation_id: number; message_id: number; sender: Ref }) => {
+            const mine = e.sender.kind === me.kind && e.sender.id === me.id;
+            const counts = !mine && openRef.current !== e.conversation_id;
+            setInbox((entries) => {
+                const entry = entries.find((x) => x.conversation.id === e.conversation_id);
+                if (!entry) return entries;
+                const bumped = {
+                    ...entry,
+                    conversation: { ...entry.conversation, last_message_id: e.message_id },
+                    unread_count: entry.unread_count + (counts ? 1 : 0),
+                };
+                const rest = entries.filter((x) => x !== entry);
+                const pinned = rest.filter((x) => x.participant.pinned_at);
+                const others = rest.filter((x) => !x.participant.pinned_at);
+                return entry.participant.pinned_at
+                    ? [bumped, ...pinned, ...others]
+                    : [...pinned, bumped, ...others];
+            });
+        };
+        channels.forEach((c) => c.listen('MessageSent', onMessage));
+        return () => channels.forEach((c) => c.stopListening('MessageSent', onMessage));
+    }, [ids, me.kind, me.id]);
+
+    // Opening a conversation reads it.
+    const open = useCallback(async (id: number) => {
+        await api('POST', `/conversations/${id}/read`);
+        setInbox((entries) =>
+            entries.map((e) => (e.conversation.id === id ? { ...e, unread_count: 0, unread_mention_count: 0 } : e)),
+        );
+    }, []);
+
+    const total = inbox.reduce((sum, e) => sum + e.unread_count, 0);
+    useEffect(() => {
+        document.title = total > 0 ? `(${total}) Chat` : 'Chat';
+    }, [total]);
+
+    return { inbox, open, reload: load };
+}
+```
+
+## Notes
+
+- Subscribing to every conversation in the inbox is fine for tens of conversations. For hundreds, subscribe to the ones on screen and reload the list when the window regains focus.
+- The server counts unread from each member's read position, so a reload is always correct; the client-side counting is only there to avoid one.
+- For a badge outside the chat screen (in your app's navigation, say), `musonza_chat::total_unread(&user)` gives the total in one query.
+- The demo's [`Chat.tsx`](https://github.com/musonza/chat-rust/blob/main/examples/demo/resources/js/pages/Chat.tsx) does all this, plus the mentions feed and search.

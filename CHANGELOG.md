@@ -10,6 +10,12 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Added
 
+- A docs site in `docs/` (mdBook): getting started, a guide per feature,
+  recipes (a live inbox, infinite scroll, read receipts, typing and
+  presence, a streaming Claude assistant, a slash-command bot, unread
+  emails, app-posted messages, a moderation queue) and reference pages for
+  configuration, routes, events and errors. Published to GitHub Pages from
+  `main`.
 - `ConversationUpdated` (after a rename or new data) and
   `ParticipantRoleChanged` events, broadcast on the conversation's channel,
   so open pages can show a group's new name and admins live.

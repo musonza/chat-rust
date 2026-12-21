@@ -106,3 +106,14 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+
+  docs:
+    name: docs site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.4
+      - run: mdbook build docs
+      - run: python3 docs/check-links.py docs/book

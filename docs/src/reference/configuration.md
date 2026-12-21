@@ -1,0 +1,45 @@
+# Configuration
+
+The package reads these from the environment (your `.env`) when the app starts. All are optional. In code, `laravel::config().section::<ChatConfig>()` gives you the parsed values.
+
+## Members
+
+| Variable | Default | Does |
+| --- | --- | --- |
+| `CHAT_MEMBER_REMOVAL` | `leave_only` | Who may remove someone else from a group: `leave_only` (nobody; members can only leave), `admins`, or `any_member`. With `admins`, only admins may add people too. An unknown value stops the app from booting. See [Conversations and members](../guides/conversations.md#adding-and-removing-members) |
+| `CHAT_NEW_MEMBERS_SEE_HISTORY` | `false` | Show people added to a group the messages sent before they joined (marked read). Off, they start at the moment they join |
+
+## Messages
+
+| Variable | Default | Does |
+| --- | --- | --- |
+| `CHAT_EDIT_WINDOW_MINUTES` | `0` | How long after sending a message its sender may edit or unsend it. `0` means no limit |
+| `CHAT_MAX_DATA_BYTES` | `16384` | The largest `data` a conversation or message may carry, as JSON. Larger is refused with `DataTooLarge` (422). `0` means no limit |
+| `CHAT_ENCRYPT_MESSAGES` | `false` | Encrypt message bodies at rest with `APP_KEY`. The app won't boot with it on and no usable key. See [Encryption at rest](../guides/encryption.md) |
+| `CHAT_SEARCH_LANGUAGE` | `english` | The PostgreSQL text search configuration for [search](../guides/search.md), such as `simple` or `german`. Read when the migration builds the index. MySQL and SQLite ignore it |
+
+## Attachments
+
+| Variable | Default | Does |
+| --- | --- | --- |
+| `CHAT_ATTACHMENTS_DISK` | empty | The storage disk for files. Empty means the app's default disk (`FILESYSTEM_DISK`). Keep it private |
+| `CHAT_ATTACHMENT_MAX_KB` | `10240` | The largest file, in kilobytes. `0` leaves only the app's own upload limit. A message carries at most 10 files |
+| `CHAT_ATTACHMENT_URL_MINUTES` | `30` | How long a signed attachment link works |
+
+## Broadcasting
+
+| Variable | Default | Does |
+| --- | --- | --- |
+| `CHAT_BROADCAST` | `true` | Whether chat events go out over the app's broadcast connection at all |
+
+The connection itself is the framework's `BROADCAST_CONNECTION` (`discard` until you set it to `reverb`). `BROADCAST_QUEUE_CONNECTION=sync` publishes broadcasts from the request instead of a queue worker, which keeps live updates from waiting behind bot replies. See [Live updates](../guides/live-updates.md).
+
+## Unread notifications
+
+| Variable | Default | Does |
+| --- | --- | --- |
+| `CHAT_NOTIFY_AFTER_MINUTES` | `10` | How long a message sits unread before its recipients are notified. Needs a real queue connection; `sync` ignores delays |
+| `CHAT_NOTIFY_PREVIEWS` | `true` | Quote messages in notifications. Turn off to keep message text out of email, SMS and Slack |
+| `CHAT_CONVERSATION_URL` | empty | A link put in notifications, with `{conversation}` for the id, such as `https://example.com/chat/{conversation}` |
+
+These only matter once the app registers a notifier; see [Unread notifications](../guides/notifications.md).

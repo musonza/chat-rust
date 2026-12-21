@@ -1,0 +1,92 @@
+# Messages
+
+## Sending
+
+```rust
+use musonza_chat::OutgoingMessage;
+use serde_json::json;
+
+dm.send(&alice, "Hello").await?;                       // text
+team.send(&bob, OutgoingMessage::text("Our new logo")
+    .kind("image")                                     // your own message types
+    .data(json!({ "url": url, "width": 512 })))        // any JSON, up to CHAT_MAX_DATA_BYTES
+    .await?;
+```
+
+`send` takes anything that converts into an `OutgoingMessage`, so a `&str` or `String` works for plain text. The builder also takes [attachments](attachments.md), a [reply target](replies.md) and [mentions](mentions-and-pins.md). The sender must be a member, and sending moves the sender's own read position to their message.
+
+## Reading and paging
+
+Messages come newest first, as the reader can see them: messages from before they joined or cleared the conversation, and ones they deleted for themselves, are left out.
+
+```rust
+use musonza_chat::MessagePage;
+
+let page = dm.messages_for(&bob, MessagePage::latest(25)).await?;
+if let Some(oldest) = page.last() {
+    let older = dm.messages_for(&bob, MessagePage::before(oldest.id, 25)).await?;
+}
+```
+
+Paging is by cursor (`before` a message id), so new messages arriving while someone scrolls back never shift or repeat a page. See [Loading older messages on scroll](../recipes/infinite-scroll.md).
+
+## Unread counts
+
+```rust
+use musonza_chat::total_unread;
+
+let unread = dm.unread_count(&bob).await?;
+dm.mark_read(&bob).await?;          // broadcasts MessagesRead to the conversation
+let badge = total_unread(&bob).await?;   // across every conversation
+```
+
+## Reactions
+
+One of each reaction per person per message:
+
+```rust
+use musonza_chat::Message;
+
+message.react(&bob, "👍").await?;
+message.toggle_reaction(&bob, "🎉").await?;
+message.unreact(&bob, "👍").await?;
+
+let summary = message.reaction_summary(&bob).await?;        // [{ reaction, count, reacted }]
+let ids: Vec<i64> = page.iter().map(|m| m.id).collect();
+let by_message = Message::reaction_summaries(&ids, &bob).await?; // a whole page in one query
+```
+
+## Editing and unsending
+
+Only the sender can edit or unsend, and only while still a member.
+
+```rust
+let mut mine = dm.send(&alice, "Helo").await?;
+mine.edit(&alice, "Hello").await?;     // sets edited_at, broadcasts MessageEdited
+mine.unsend(&alice).await?;            // empties it for everyone, keeps its place
+```
+
+Set `CHAT_EDIT_WINDOW_MINUTES` to limit how long after sending a message can be edited or unsent (default: no limit). An unsent message stays in the timeline with an empty `body`, no `data`, no reactions and `unsent_at` set, so clients can show "message unsent" in its place; it no longer counts as unread, bots never see it, and its attachments, pins and mentions are removed.
+
+## Deleting for one person
+
+```rust
+message.delete_for(&bob).await?;    // gone from Bob's messages and unread counts
+message.restore_for(&bob).await?;   // undo
+```
+
+Everyone else still sees the message. Bob's other devices hear about it on his own channel (`MessageDeletedForParticipant`).
+
+## Flagging
+
+One report per person, with an optional reason, never on your own messages:
+
+```rust
+message.flag(&bob, Some("spam")).await?;
+message.unflag(&bob).await?;
+let queue = Message::most_flagged(2, 50).await?; // flagged by 2+ people, most flagged first
+```
+
+Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
+
+The [moderation queue recipe](../recipes/moderation-queue.md) builds one.

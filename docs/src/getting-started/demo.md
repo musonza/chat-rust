@@ -1,0 +1,97 @@
+# Running the demo
+
+The repository has a complete Laravel for Rust app in [`examples/demo`](https://github.com/musonza/chat-rust/tree/main/examples/demo) that uses the crate from the same repository. It is the quickest way to see every feature working together, and its code is a worked example of everything in these docs.
+
+![Bob in the Launch team group: presence avatars, "Seen by" receipts, Ada the bot streaming a reply, and Alice typing](../images/demo.png)
+
+It has an inbox, group and direct conversations, live messages, typing indicators and who is online, reactions, read receipts, edit and unsend, file and image attachments, threaded replies, search, @mentions, pinned messages and conversations, muting and unread emails, group admin, and Ada, a bot whose replies stream in as she writes them, from Claude when you give it an API key.
+
+## Run it
+
+You need Rust 1.99 or newer and Node.js 22 or newer. Everything else (SQLite, the Reverb WebSocket server) comes with the app.
+
+```shell
+cd examples/demo
+cp .env.example .env
+npm install
+cargo run -- key:generate
+cargo run -- migrate
+```
+
+Start the WebSocket server and leave it running. Seeding sends messages, which are broadcast through it:
+
+```shell
+cargo run -- reverb:start
+```
+
+In a second terminal, also in `examples/demo`, seed the database, then start the app, its queue worker and Vite:
+
+```shell
+cargo run -- db:seed
+npm run dev
+```
+
+Open <http://localhost:8000>, sign in as Alice, and open a private window as Bob. Everything either of you does shows up for the other straight away.
+
+## Things to try
+
+
+- Start typing as Alice: Bob sees "Alice Moyo is typing…", and both see each other as here now in the header.
+- Send a message, then react to it as Bob. Alice sees the reaction, and "Seen by Bob" under her message.
+- Hover your own message to edit or unsend it. Unsent messages leave a placeholder for everyone.
+- **Attachments:** drag images or files onto a conversation (or paste them, or use 📎). Images show as previews, other files as downloads, for everyone at once.
+- **Replies:** hover a message and choose Reply, or click "2 replies" in Launch team. The thread opens beside the conversation, and replies quote their message in the main timeline.
+- **Search:** type in "Search all messages". Results come from every conversation you're in; click one to jump to it, highlighted.
+- **Mentions:** type `@` in a group to pick someone. They get an `@` badge on the conversation and the message in their Mentions tab, live.
+- **Pins:** hover a message and choose Pin: it's pinned for everyone and shows in the bar under the header. "Pin chat" keeps a conversation at the top of your own inbox.
+- **Muting and unread emails:** sign out of Bob's window (or close it), then message him as Alice. A minute later the email he would get lands in the mailbox (✉️ beside New). Mute a conversation with 🔔 and only @mentions email you.
+- **Group admin:** open ⚙ in Launch team as Alice, its admin. Rename it, add or remove people, make Bob an admin; everyone sees the change live. As Carol, a member, the controls are gone and the server refuses the same requests.
+- Write `@ada help` in Launch team, or use New, then "Chat with Ada". Her answer streams in word by word, then becomes an ordinary saved message.
+- **Ada's tools:** as Alice in Launch team, ask `@ada what did I miss?`, `@ada find checklist` or `@ada what's pinned?`. She looks it up as you, so she never shows you a message you couldn't see yourself.
+
+## Where things are
+
+| File | What it shows |
+| --- | --- |
+| `src/app.rs` | Registering `ChatServiceProvider`, the participant details hook, and Ada |
+| `src/routes/web.rs` | Mounting the package's JSON routes behind the session login |
+| `src/routes/channels.rs` | Authorizing the chat channels, including the presence channel |
+| `src/chat/ada.rs` | A bot that streams its reply with `turn.stream()` |
+| `src/chat/claude.rs` | Ada's answers from Claude, when `ANTHROPIC_API_KEY` is set, with a tool-use loop |
+| `src/chat/tools.rs` | Ada's tools: search the conversation, catch the asker up, list pinned messages |
+| `src/chat/details.rs` | Names, initials and colors for users and the bot, in one query |
+| `src/chat/notify.rs` | The unread notifier: files each email in the demo's mailbox instead of sending it |
+| `src/http/handlers/mailbox.rs` | The mailbox page |
+| `database/seeders/mod.rs` | Starting conversations and sending messages from code |
+| `resources/js/components/ConversationPane.tsx` | Every live event: messages, edits, unsends, reactions, pins, renames, read receipts, presence, typing whispers and streamed bot replies; jumping to a message; mute and pin |
+| `resources/js/components/Composer.tsx` | Sending text and files (`multipart/form-data`), drag and drop, and @-mention autocomplete |
+| `resources/js/components/ThreadPanel.tsx`, `PinsPanel.tsx`, `GroupSettings.tsx` | The side panels: a thread, pinned messages, and group admin |
+| `resources/js/pages/Chat.tsx` | The inbox, search and the mentions feed, kept current from each conversation's channel and the user's own channel |
+
+A few settings in `.env.example` matter for a chat app:
+
+- `BROADCAST_QUEUE_CONNECTION=sync` publishes broadcasts from the request that causes them, so live updates never wait behind a bot's reply on the queue.
+- The queue worker runs with `--concurrency 4`, so several bots can answer at once. Unread emails are delayed jobs on the same queue.
+- `CHAT_NOTIFY_AFTER_MINUTES=1` sends unread emails after a minute instead of ten, and `CHAT_CONVERSATION_URL` puts a link back to the conversation in them.
+- `CHAT_MEMBER_REMOVAL=admins` lets only group admins add and remove people.
+
+## Ada with a real model
+
+Out of the box Ada gives canned answers, so the demo needs no API key. To have her answer with Claude, add a key from the [Claude Console](https://platform.claude.com) to `.env` and restart the app and its queue worker:
+
+```shell
+ANTHROPIC_API_KEY=sk-ant-...
+# Optional: another model. Defaults to claude-opus-5-5.
+ADA_MODEL=claude-opus-5-5
+```
+
+She then sends Claude the conversation's recent history (each group message with its sender's name), streams the answer into the chat as it arrives, and saves it as an ordinary message. Claude also gets three tools: `search_conversation`, `catch_up` (what others wrote since the asker last wrote) and `pinned_messages`. While one runs, the chat shows what Ada is doing ("Searching for “checklist”…"), and the results go back to Claude for the answer. Each tool reads as the person who asked, through the package's own `search_messages`, `messages_for` and `pinned_messages`, so it respects when they joined, what they cleared and what they deleted.
+
+Without a key, the canned Ada uses the same tools for "find …", "what did I miss?" and "what's pinned?", and answers with a plain list instead of a summary. If the call fails, she says so in the chat and the error goes to the log. [`src/chat/claude.rs`](https://github.com/musonza/chat-rust/blob/main/examples/demo/src/chat/claude.rs) has the whole integration, using Anthropic's [Rust SDK](https://crates.io/crates/anthropic). Laravel for Rust has no AI SDK of its own yet, so any other provider's client works the same way: push its text to the `ReplyStream` and return the finished message.
+
+
+The [Claude assistant recipe](../recipes/claude-assistant.md) walks through a smaller version of the same bot.
+
+## Hosting it
+
+[DEPLOY.md](https://github.com/musonza/chat-rust/blob/main/examples/demo/DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour. The sign-in page lets anyone be anyone, which is fine for a demo and nothing else.

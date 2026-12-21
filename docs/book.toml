@@ -1,0 +1,20 @@
+[book]
+title = "musonza-chat"
+description = "Conversations, participants and messages for Laravel for Rust apps"
+authors = ["Tinashe Musonza"]
+language = "en"
+src = "src"
+
+[build]
+create-missing = false
+
+[output.html]
+site-url = "/chat-rust/"
+git-repository-url = "https://github.com/musonza/chat-rust"
+edit-url-template = "https://github.com/musonza/chat-rust/edit/main/docs/{path}"
+
+[output.html.playground]
+runnable = false
+
+[output.html.search]
+limit-results = 20

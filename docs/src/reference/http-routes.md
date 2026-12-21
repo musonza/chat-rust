@@ -1,0 +1,49 @@
+# HTTP routes
+
+A JSON API that acts as the logged-in user. Mount it with your own prefix and authentication:
+
+```rust
+.with_routing(|routing, _| {
+    routing.api(|route| {
+        route.prefix("/chat").middleware(Authenticate::via::<ApiTokens>()).group(|route| {
+            musonza_chat::http::routes::<User>(route);
+        });
+    });
+})
+```
+
+| Method | Path | Does |
+| --- | --- | --- |
+| GET | `/conversations?archived=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts and each conversation's participants |
+| POST | `/conversations` | Start a group (`participant_ids`, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
+| GET | `/conversations/{id}` | Conversation, participants, unread count |
+| PATCH | `/conversations/{id}` | Rename or replace data (`name`, `data`); admins only in a group |
+| POST | `/conversations/{id}/participants` | Add members (`participant_ids`); admins only when `CHAT_MEMBER_REMOVAL=admins` |
+| DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
+| PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
+| GET | `/messages/search?q=&conversation_id=&before=&limit=` | Search messages I can see, newest first, across my conversations or in one |
+| GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions, `flagged` (by me), `attachments` (with signed `url`s), `reply_count`, a `reply_to` preview, `pinned` and `mentions`; ones I deleted are left out |
+| POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`, `reply_to_id`, `mentions`: ids of members). Send as `multipart/form-data` with `files[]` to attach files; without a `type`, that makes an `image` message when every file is an image, and a `file` message otherwise |
+| GET | `/conversations/{id}/messages/{message}/replies?before=&limit=` | Replies to a message, newest first |
+| GET | `/conversations/{id}/messages/{message}/attachments/{attachment}` | The file itself, for members who can see the message (when a signed link has expired) |
+| POST | `/conversations/{id}/read` | Mark read |
+| POST | `/conversations/{id}/clear` | Clear history for me |
+| POST / DELETE | `/conversations/{id}/archive` | Archive / unarchive for me |
+| PUT / DELETE | `/conversations/{id}/mute` | Mute for me (optional `minutes`, otherwise until unmuted) / unmute |
+| PUT / DELETE | `/conversations/{id}/pin` | Pin to the top of my inbox / unpin |
+| GET | `/conversations/{id}/pins` | Pinned messages, most recently pinned first |
+| POST / DELETE | `/conversations/{id}/messages/{message}/pin` | Pin / unpin a message for everyone |
+| GET | `/mentions?before=&limit=` | Messages that mention me, newest first, across my conversations |
+| POST | `/conversations/{id}/messages/{message}/reactions` | React (`reaction`) |
+| DELETE | `/conversations/{id}/messages/{message}/reactions/{reaction}` | Remove my reaction |
+| PATCH | `/conversations/{id}/messages/{message}` | Edit my message (`body`) |
+| POST | `/conversations/{id}/messages/{message}/unsend` | Unsend my message for everyone |
+| DELETE | `/conversations/{id}/messages/{message}` | Delete the message for me only |
+| POST | `/conversations/{id}/messages/{message}/restore` | Undo a delete for me |
+| POST / DELETE | `/conversations/{id}/messages/{message}/flag` | Flag (optional `reason`, up to 500 characters) / withdraw my flag |
+
+[`openapi.yaml`](https://github.com/musonza/chat-rust/blob/main/openapi.yaml) describes every route, its inputs, responses and errors as an OpenAPI 3.1 spec, ready for Swagger UI, Redoc or a client generator. Set its server URL to wherever you mount the routes.
+
+Every route needs a logged-in user, and conversation routes need that user to be a member: anyone else gets a 404, so conversation ids can't be probed. Unlike the PHP routes, clients never say who they are in the request body; the sender is always the logged-in user.
+
+Errors come back as JSON with the status of the matching [`ChatError`](errors.md).

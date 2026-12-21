@@ -3,6 +3,7 @@ use laravel::{Application, inertia, model};
 use musonza_chat::{ChatServiceProvider, ParticipantDetails, RegistersBots, RegistersUnreadNotifier, details_fn};
 
 use crate::chat::{self, Ada};
+use crate::config::services::Demo;
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
@@ -21,6 +22,15 @@ pub fn configure() -> ApplicationBuilder {
             let ada = Ada::from_config(app.config());
             app.chat_bots().add(ada);
             app.chat_notify_unread(chat::notify);
+        })
+        .with_schedule(|schedule, config| {
+            // A public demo starts fresh every day (see DEPLOY.md).
+            if config.get::<Demo>().is_some_and(|demo| demo.reset_daily) {
+                schedule
+                    .command("migrate:fresh --force --seed")
+                    .name("reset demo")
+                    .daily_at("04:00");
+            }
         })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();

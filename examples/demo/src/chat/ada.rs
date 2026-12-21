@@ -1,9 +1,12 @@
-use std::time::Duration;
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use musonza_chat::{Bot, BotTurn, OutgoingMessage, ParticipantRef};
 
 pub use crate::chat::claude::Claude;
 use crate::chat::tools::{self, Found};
+use crate::config::services::Anthropic;
 
 /// Ada's place in conversations. She needs no table or model.
 pub fn ada() -> ParticipantRef {
@@ -17,22 +20,74 @@ pub fn ada() -> ParticipantRef {
 /// tools. Without a key she streams a canned answer a word at a time,
 /// using the same tools when asked to search, summarize or list pins, so
 /// the demo runs with no key.
+///
+/// `ADA_HOURLY_LIMIT` caps how many answers in an hour come from Claude;
+/// past it she gives canned answers until the hour rolls on.
 #[derive(Default)]
 pub struct Ada {
     claude: Option<Claude>,
+    budget: Budget,
+}
+
+/// How many Claude answers Ada may give in any hour. The count lives in
+/// the process that runs bot replies (the queue worker), which is enough
+/// to keep a public demo's API bill bounded.
+#[derive(Default)]
+struct Budget {
+    /// `0` means no limit.
+    per_hour: u64,
+    spent: Mutex<VecDeque<Instant>>,
+}
+
+impl Budget {
+    /// Takes one answer from the budget, or says there is none left.
+    fn take(&self) -> bool {
+        if self.per_hour == 0 {
+            return true;
+        }
+
+        let mut spent = self.spent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        while spent
+            .front()
+            .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(3600))
+        {
+            spent.pop_front();
+        }
+        if spent.len() as u64 >= self.per_hour {
+            return false;
+        }
+        spent.push_back(now);
+        true
+    }
 }
 
 impl Ada {
     /// Ada with Claude behind her when the app has an API key, canned otherwise.
     pub fn from_config(config: &laravel::config::Config) -> Self {
+        let per_hour = config.get::<Anthropic>().map_or(0, |anthropic| anthropic.hourly_limit);
         Self {
             claude: Claude::from_config(config),
+            budget: Budget {
+                per_hour,
+                ..Budget::default()
+            },
         }
     }
 
     /// Ada answering with `claude`.
     pub fn with_claude(claude: Claude) -> Self {
-        Self { claude: Some(claude) }
+        Self {
+            claude: Some(claude),
+            budget: Budget::default(),
+        }
+    }
+
+    /// Lets at most `per_hour` answers an hour come from Claude; `0` means
+    /// no limit.
+    pub fn hourly_limit(mut self, per_hour: u64) -> Self {
+        self.budget.per_hour = per_hour;
+        self
     }
 }
 
@@ -49,7 +104,8 @@ impl Bot for Ada {
         let mut stream = turn.stream().await;
         stream.status("Thinking…").await;
 
-        if let Some(claude) = &self.claude {
+        let claude = self.claude.as_ref().filter(|_| self.budget.take());
+        if let Some(claude) = claude {
             let answer = match claude.answer(&turn, &mut stream).await {
                 Ok(answer) => answer,
                 // Say so in the chat rather than retrying: a bad key or an
@@ -72,10 +128,16 @@ impl Bot for Ada {
 
         tokio::time::sleep(Duration::from_millis(600)).await;
 
-        let answer = match look_up(&turn, &mut stream).await {
+        let mut answer = match look_up(&turn, &mut stream).await {
             Some(answer) => answer,
             None => compose(&turn),
         };
+        if self.claude.is_some() {
+            answer.insert_str(
+                0,
+                "(I've hit this demo's hourly limit for Claude, so here's my canned answer.) ",
+            );
+        }
         for word in answer.split_inclusive(' ') {
             stream.push(word).await;
             tokio::time::sleep(Duration::from_millis(45)).await;

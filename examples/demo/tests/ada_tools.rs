@@ -134,3 +134,31 @@ async fn claude_searches_with_adas_tools(app: Application) -> laravel::Result<()
 
     Ok(())
 }
+
+static LIMITED_CLAUDE: LazyLock<MockHttpClient> = LazyLock::new(MockHttpClient::new);
+
+fn limited_claude() -> Application {
+    LIMITED_CLAUDE.push_message_stream(BetaMessage::mock("I answer questions."));
+
+    app::testing::configure()
+        .with_services(|app| {
+            let claude = Claude::new(LIMITED_CLAUDE.client(), "claude-opus-5-5");
+            app.chat_bots().add(Ada::with_claude(claude).hourly_limit(1));
+        })
+        .create()
+}
+
+#[laravel::test(app = limited_claude)]
+async fn ada_goes_canned_past_the_hourly_limit(app: Application) -> laravel::Result<()> {
+    // The seeder's question to Ada spends the hour's one Claude answer.
+    let users = seeded(&app).await?;
+    let before = LIMITED_CLAUDE.requests().len();
+
+    let answer = ask(&app, &users[2], "@ada what's pinned?").await?;
+
+    assert!(answer.starts_with("(I've hit this demo's hourly limit"), "{answer}");
+    assert!(answer.contains("Morning all!"), "{answer}");
+    assert_eq!(LIMITED_CLAUDE.requests().len(), before);
+
+    Ok(())
+}

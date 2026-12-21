@@ -88,4 +88,8 @@ She then sends Claude the conversation's recent history (each group message with
 
 Without a key, the canned Ada uses the same tools for "find …", "what did I miss?" and "what's pinned?", and answers with a plain list instead of a summary. If the call fails, she says so in the chat and the error goes to the log. `src/chat/claude.rs` has the whole integration, using Anthropic's [Rust SDK](https://crates.io/crates/anthropic). Laravel for Rust has no AI SDK of its own yet, so any other provider's client works the same way: push its text to the `ReplyStream` and return the finished message.
 
+## Host it
+
+[DEPLOY.md](DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour so strangers can't run up the bill.
+
 The sign-in page lets anyone be anyone, which is fine for a demo and nothing else. A real app would use the starter kit's login.

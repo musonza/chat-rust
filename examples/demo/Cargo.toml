@@ -17,7 +17,8 @@ name = "app"
 [dependencies]
 # Only used when ANTHROPIC_API_KEY is set; without it Ada gives canned answers.
 anthropic = { version = "0.3", default-features = false, features = ["rustls", "schemars"] }
-laravel-rust = { version = "0.4", features = ["database-sqlite", "reverb"] }
+# SQLite locally; Postgres when hosted (see DEPLOY.md).
+laravel-rust = { version = "0.4", features = ["database-sqlite", "database-postgres", "reverb"] }
 musonza-chat = { path = "../.." }
 mimalloc = "0.1"
 schemars = "1.2"

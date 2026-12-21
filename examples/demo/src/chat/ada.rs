@@ -237,10 +237,11 @@ fn compose(turn: &BotTurn) -> String {
 
     if asked.contains("help") || asked.contains("what can") {
         return "Here is what this demo shows off. Messages appear live for everyone in the conversation. \
-                You can see who else has the conversation open, and who is typing. Hover a message to react, \
-                or to edit or unsend one of yours. Read receipts show who has seen what. And my replies, like \
-                this one, stream in as I write them, then get saved as one ordinary message. Ask me to \
-                \"find\" something, to \"catch me up\", or what's pinned, and I'll look it up."
+                You can see who is online, when people were last seen, who has the conversation open, \
+                and who is typing. Hover a message to react, or to edit or unsend one of yours. Read \
+                receipts show who has seen what. And my replies, like this one, stream in as I write \
+                them, then get saved as one ordinary message. Ask me to \"find\" something, to \
+                \"catch me up\", or what's pinned, and I'll look it up."
             .into();
     }
 

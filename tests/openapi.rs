@@ -11,6 +11,7 @@ fn registered_routes() -> BTreeSet<String> {
     let source = concat!(
         include_str!("../src/http.rs"),
         include_str!("../src/http/pins_and_mutes.rs"),
+        include_str!("../src/http/presence.rs"),
     );
     let mut routes = BTreeSet::new();
 

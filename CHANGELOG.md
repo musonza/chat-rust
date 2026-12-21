@@ -88,8 +88,21 @@ Each new `laravel-rust` minor version means a new minor version here.
   `ConversationChanges`.
 - `CHAT_MAX_DATA_BYTES` caps the `data` of conversations and messages
   (default 16 KiB, `0` for no limit). New `ChatError::DataTooLarge`.
+- Typing indicators from the server: `Conversation::typing` and
+  `POST /conversations/{id}/typing` publish `ParticipantTyping` on the
+  conversation's channel at once, with the sender checked as a member, so
+  inboxes can show who is typing too.
+- Online status and last seen: the `presence` module with `heartbeat`,
+  `go_offline`, `presence_of` and `contacts_presence`, the `Presence` model
+  and `PresenceStatus`, and `GET`/`POST`/`DELETE /presence` and
+  `GET /conversations/{id}/presence`. Coming online and going offline
+  publish `PresenceChanged` on each of the person's conversation channels.
+  Only people who share a conversation see each other's status.
+  `CHAT_ONLINE_SECONDS` (default 60) sets how long a heartbeat lasts.
 
 ### Changed
+
+- A migration creates `chat_presences`; run `laravel migrate`.
 
 - Migrations add `muted_at`, `muted_until`, `pinned_at` and
   `notified_through_message_id` to `chat_participants`, and create

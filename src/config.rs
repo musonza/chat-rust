@@ -82,6 +82,12 @@ pub struct ChatConfig {
     /// `https://example.com/chat/{conversation}`. Empty leaves links out.
     #[env("CHAT_CONVERSATION_URL", default = "")]
     pub conversation_url: String,
+
+    /// How many seconds someone counts as online after a heartbeat. Clients
+    /// send one at about half this interval; see [`crate::presence`]. A
+    /// tab that closes without saying so shows as offline once it passes.
+    #[env("CHAT_ONLINE_SECONDS", default = 60)]
+    pub online_seconds: u64,
 }
 
 impl ChatConfig {

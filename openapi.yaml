@@ -32,6 +32,7 @@ tags:
   - name: Reactions
   - name: Moderation
   - name: Pins and mentions
+  - name: Typing and presence
 
 paths:
   /conversations:
@@ -837,6 +838,93 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
+  /conversations/{conversation}/typing:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Typing and presence]
+      operationId: sendTyping
+      summary: Say the user is typing, or has stopped
+      description: Publishes `ParticipantTyping` on the conversation's channel at once, leaving out the tab in `X-Socket-ID`. Nothing is stored. Send `typing` true every few seconds while the user types, and false when they stop or send; clients drop an indicator they haven't heard about for a while.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                typing:
+                  description: Defaults to true.
+                  type: [boolean, 'null']
+      responses:
+        '204': { description: Sent. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /conversations/{conversation}/presence:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Typing and presence]
+      operationId: conversationPresence
+      summary: Online status of each member
+      description: Every member of the conversation, the user included, ordered by participant.
+      responses:
+        '200':
+          description: The statuses.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PresenceStatus' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /presence:
+    parameters:
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Typing and presence]
+      operationId: contactsPresence
+      summary: Online status of everyone the user shares a conversation with
+      description: Online people first, then by most recently seen. The user is left out.
+      responses:
+        '200':
+          description: The statuses.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PresenceStatus' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [Typing and presence]
+      operationId: heartbeat
+      summary: Keep the user online
+      description: Keeps the user online for another `CHAT_ONLINE_SECONDS` (60 by default); send one about every half of that while the app is open. When they weren't online, publishes `PresenceChanged` on the channel of every conversation they are in.
+      responses:
+        '200':
+          description: The user's status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PresenceStatus' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    delete:
+      tags: [Typing and presence]
+      operationId: goOffline
+      summary: Mark the user offline now
+      description: For when the app closes or the user signs out. Publishes `PresenceChanged` if they were online.
+      responses:
+        '204': { description: Offline. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1149,6 +1237,23 @@ components:
           description: The participant's model type, such as `user` or `bot`.
           type: string
         id: { type: integer, format: int64 }
+
+    PresenceStatus:
+      type: object
+      required: [participant, online, last_seen_at, online_until]
+      properties:
+        participant: { $ref: '#/components/schemas/ParticipantRef' }
+        online: { type: boolean }
+        last_seen_at:
+          description: Their latest heartbeat, or when they went offline. Null if never seen.
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        online_until:
+          description: When they stop counting as online without another heartbeat. Null if never seen.
+          oneOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
 
     ReactionSummary:
       type: object

@@ -5,6 +5,7 @@
 
 use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
+use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::broadcasting::{conversation_channel, participant_channel};
@@ -466,5 +467,70 @@ impl Broadcast for ParticipantsMentioned {
 
     fn broadcast_when(&self) -> bool {
         broadcasting_enabled() && !self.participants.is_empty()
+    }
+}
+
+/// Someone started or stopped typing in a conversation. Broadcast at once,
+/// without the queue, on the conversation's channel, leaving out the tab
+/// that sent it. Open pages show "is typing", and inboxes, which listen on
+/// every conversation's channel, can show it in the list.
+///
+/// Clients send `typing: true` every few seconds while someone types, and
+/// treat an indicator they haven't heard about for a while as stopped, so
+/// a closed tab doesn't leave it on.
+#[derive(Debug, Clone, Event)]
+#[event(broadcast(immediately))]
+pub struct ParticipantTyping {
+    /// The conversation they are typing in.
+    pub conversation_id: i64,
+    /// Who is typing.
+    pub participant: ParticipantRef,
+    /// `true` while they type, `false` once they stop or send.
+    pub typing: bool,
+}
+
+impl Broadcast for ParticipantTyping {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![conversation_channel(self.conversation_id)?])
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled()
+    }
+}
+
+/// Someone came online or went offline. Broadcast at once, without the
+/// queue, on the channel of every conversation they are in, so everyone who
+/// shares one with them can update a green dot or a "last seen" line.
+///
+/// Nothing is broadcast when someone simply stops sending heartbeats, such
+/// as when their laptop sleeps: clients treat them as offline once
+/// `online_until` passes.
+#[derive(Debug, Clone, Event)]
+#[event(broadcast(immediately))]
+pub struct PresenceChanged {
+    /// Whose presence changed.
+    pub participant: ParticipantRef,
+    /// Whether they are online now.
+    pub online: bool,
+    /// When they were last seen.
+    pub last_seen_at: Timestamp,
+    /// When they stop counting as online without another heartbeat.
+    pub online_until: Timestamp,
+    /// The conversations it is broadcast on: every one they are in.
+    #[event(skip)]
+    pub conversation_ids: Vec<i64>,
+}
+
+impl Broadcast for PresenceChanged {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        self.conversation_ids
+            .iter()
+            .map(|id| conversation_channel(*id))
+            .collect()
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled() && !self.conversation_ids.is_empty()
     }
 }

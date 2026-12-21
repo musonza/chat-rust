@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 mod pins_and_mutes;
+mod presence;
 
 use crate::models::attachment::INLINE_IMAGES;
 use crate::{
@@ -122,6 +123,7 @@ where
         unflag::<U>,
     );
     pins_and_mutes::register::<U>(route);
+    presence::register::<U>(route);
 }
 
 /// Refuses a malformed `X-Socket-ID` header with a 400 before the request

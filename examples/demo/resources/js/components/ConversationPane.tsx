@@ -16,6 +16,7 @@ import {
     senderKey,
     title,
 } from '../lib/api';
+import { isOnline, lastSeen, type PresenceStatus, useTypingSender } from '../lib/presence';
 import Avatar from './Avatar';
 import Composer, { type ComposerHandle, type Mentionable } from './Composer';
 import GroupSettings from './GroupSettings';
@@ -56,16 +57,21 @@ interface Props {
     onLeft: () => void;
     /** Mute, pin or name changed: the inbox should refresh. */
     onChanged: () => void;
+    /** Online status and last seen, by participant key. */
+    presence: Record<string, PresenceStatus>;
+    /** Keys of the members typing here now. */
+    typists: string[];
+    /** The clock that "last seen" and online status are judged by. */
+    now: number;
 }
 
-export default function ConversationPane({ id, me, people, focus, onLeft, onChanged }: Props) {
+export default function ConversationPane({ id, me, people, focus, onLeft, onChanged, presence, typists, now }: Props) {
     const [conversation, setConversation] = useState<Conversation | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
     const [hasOlder, setHasOlder] = useState(false);
     const [pins, setPins] = useState<Message[]>([]);
     const [streams, setStreams] = useState<Record<string, Stream>>({});
-    const [online, setOnline] = useState<Record<string, PresenceMember>>({});
-    const [typing, setTyping] = useState<Record<string, number>>({});
+    const [here, setHere] = useState<Record<string, PresenceMember>>({});
     const [panel, setPanel] = useState<Panel>(null);
     const [highlight, setHighlight] = useState<number | null>(null);
     const [muteMenu, setMuteMenu] = useState(false);
@@ -73,7 +79,6 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
     const [error, setError] = useState<string | null>(null);
     const bottom = useRef<HTMLDivElement>(null);
     const composer = useRef<ComposerHandle>(null);
-    const lastWhisper = useRef(0);
     const newestId = useRef<number | null>(null);
     const jumping = useRef(false);
     const meKey = key(me);
@@ -275,10 +280,6 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
             MessageSent: (e: { message: Message; sender: Ref; attachments: Message['attachments'] }) => {
                 upsert(fromBroadcastRef.current(e.message, e.attachments));
                 setReadPosition(key(e.sender), e.message.id);
-                setTyping((t) => {
-                    const { [key(e.sender)]: _, ...rest } = t;
-                    return rest;
-                });
                 if (key(e.sender) !== meKey && document.hasFocus()) void api('POST', `${base}/read`);
             },
             MessageEdited: (e: { message: Message }) => upsert(e.message),
@@ -327,17 +328,37 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                 } else reload();
             },
             BotReplyStarted: (e: { stream_id: string; bot: Ref }) =>
-                setStreams((s) => ({ ...s, [e.stream_id]: { id: e.stream_id, bot: e.bot, text: '', status: null } })),
+                setStreams((s) => ({
+                    ...s,
+                    [e.stream_id]: {
+                        id: e.stream_id,
+                        bot: e.bot,
+                        text: '',
+                        status: null,
+                    },
+                })),
             BotReplyStatus: (e: { stream_id: string; status: string }) =>
                 setStreams((s) =>
-                    s[e.stream_id] ? { ...s, [e.stream_id]: { ...s[e.stream_id], status: e.status } } : s,
+                    s[e.stream_id]
+                        ? {
+                              ...s,
+                              [e.stream_id]: {
+                                  ...s[e.stream_id],
+                                  status: e.status,
+                              },
+                          }
+                        : s,
                 ),
             BotReplyDelta: (e: { stream_id: string; delta: string }) =>
                 setStreams((s) =>
                     s[e.stream_id]
                         ? {
                               ...s,
-                              [e.stream_id]: { ...s[e.stream_id], text: s[e.stream_id].text + e.delta, status: null },
+                              [e.stream_id]: {
+                                  ...s[e.stream_id],
+                                  text: s[e.stream_id].text + e.delta,
+                                  status: null,
+                              },
                           }
                         : s,
                 ),
@@ -356,47 +377,27 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
         };
     }, [id, base, meKey, upsert, setReadPosition, setPinned, loadPins, onLeft, onChanged]);
 
-    // ------------------------------------------------------------ presence and typing
+    // ------------------------------------------------------------ who has it open
 
+    // The package's presence channel: who else has this conversation open.
+    // Online status and typing come from the inbox, which hears them for
+    // every conversation.
     useEffect(() => {
         const name = `chat.presence.${id}`;
-        const channel = echo().join(name);
-        channel
-            .here((members: PresenceMember[]) => setOnline(Object.fromEntries(members.map((m) => [key(m), m]))))
-            .joining((member: PresenceMember) => setOnline((all) => ({ ...all, [key(member)]: member })))
+        echo()
+            .join(name)
+            .here((members: PresenceMember[]) => setHere(Object.fromEntries(members.map((m) => [key(m), m]))))
+            .joining((member: PresenceMember) => setHere((all) => ({ ...all, [key(member)]: member })))
             .leaving((member: PresenceMember) =>
-                setOnline((all) => {
+                setHere((all) => {
                     const { [key(member)]: _, ...rest } = all;
                     return rest;
-                }),
-            )
-            .listenForWhisper('typing', (e: { id: string; typing: boolean }) =>
-                setTyping((t) => {
-                    const { [e.id]: _, ...rest } = t;
-                    return e.typing ? { ...rest, [e.id]: Date.now() } : rest;
                 }),
             );
         return () => echo().leaveChannel(`presence-${name}`);
     }, [id]);
 
-    // Forget typists who went quiet without saying so.
-    useEffect(() => {
-        const timer = setInterval(() => {
-            const now = Date.now();
-            setTyping((t) => {
-                const fresh = Object.fromEntries(Object.entries(t).filter(([, at]) => now - at < 5000));
-                return Object.keys(fresh).length === Object.keys(t).length ? t : fresh;
-            });
-        }, 1000);
-        return () => clearInterval(timer);
-    }, []);
-
-    const whisper = (isTyping: boolean) => {
-        const now = Date.now();
-        if (isTyping && now - lastWhisper.current < 2500) return;
-        lastWhisper.current = isTyping ? now : 0;
-        echo().join(`chat.presence.${id}`).whisper('typing', { id: meKey, typing: isTyping });
-    };
+    const sendTyping = useTypingSender(id);
 
     // ------------------------------------------------------------ actions
 
@@ -411,7 +412,12 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                     const r = reactions[index];
                     const count = r.count + delta;
                     if (count <= 0) reactions.splice(index, 1);
-                    else reactions[index] = { ...r, count, reacted: byMe ? delta > 0 : r.reacted };
+                    else
+                        reactions[index] = {
+                            ...r,
+                            count,
+                            reacted: byMe ? delta > 0 : r.reacted,
+                        };
                 }
                 return { ...m, reactions };
             }),
@@ -442,7 +448,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
             payload = { body, mentions: ids, reply_to_id: replyTo };
         }
         try {
-            whisper(false);
+            sendTyping(false);
             const sent = await api<Message>('POST', `${base}/messages`, payload);
             upsert(sent);
             setReadPosition(meKey, sent.id);
@@ -536,11 +542,21 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
     if (!conversation) return <div className="m-auto text-slate-400">Loading…</div>;
 
     const others = conversation.participants.filter((p) => participantKey(p) !== meKey);
-    const onlineKeys = new Set(Object.keys(online));
-    const here = others.filter((p) => onlineKeys.has(participantKey(p)));
-    const typists = Object.keys(typing)
-        .filter((k) => k !== meKey)
-        .map((k) => detailsByKey[k]?.name ?? k);
+    const hereNow = others.filter((p) => participantKey(p) in here);
+    const typingNames = typists.filter((k) => k !== meKey).map((k) => detailsByKey[k]?.name ?? k);
+    const humans = others.filter((p) => !p.details?.bot);
+    const onlineNow = humans.filter((p) => isOnline(presence[participantKey(p)], now));
+    const status = conversation.direct_key
+        ? humans[0] &&
+          (participantKey(humans[0]) in here
+              ? 'Here now'
+              : (lastSeen(presence[participantKey(humans[0])], now) ?? 'Not seen yet'))
+        : [
+              `${onlineNow.length} of ${humans.length} online`,
+              hereNow.length > 0 && `${hereNow.map((p) => p.details?.name?.split(' ')[0]).join(', ')} here now`,
+          ]
+              .filter(Boolean)
+              .join(' · ');
     const lastMine = [...messages].reverse().find((m) => senderKey(m) === meKey && !m.unsent_at);
     const seenBy = lastMine
         ? others
@@ -582,9 +598,13 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                             {muted && <span title="Muted"> 🔕</span>}
                         </h2>
                         <p className="text-xs text-slate-500">
-                            {here.length > 0
-                                ? `${here.map((p) => p.details?.name).join(', ')} here now`
-                                : 'Nobody else here right now'}
+                            {typingNames.length > 0 ? (
+                                <span className="text-indigo-600">
+                                    {conversation.direct_key ? 'typing…' : `${typingNames.join(', ')} typing…`}
+                                </span>
+                            ) : (
+                                (status ?? 'A bot: always around')
+                            )}
                         </p>
                     </div>
                     <div className="flex items-center gap-3">
@@ -594,7 +614,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                                     key={p.id}
                                     details={p.details}
                                     size={8}
-                                    online={p.details?.bot ? undefined : onlineKeys.has(participantKey(p))}
+                                    online={p.details?.bot ? undefined : isOnline(presence[participantKey(p)], now)}
                                 />
                             ))}
                         </div>
@@ -728,13 +748,14 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
 
                 <footer className="border-t border-slate-200 bg-white px-6 py-3">
                     <div className="h-5 text-xs text-slate-500">
-                        {typists.length > 0 && `${typists.join(', ')} ${typists.length === 1 ? 'is' : 'are'} typing…`}
+                        {typingNames.length > 0 &&
+                            `${typingNames.join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing…`}
                     </div>
                     {error && <p className="mb-2 text-sm text-rose-600">{error}</p>}
                     <Composer
                         ref={composer}
                         people={mentionable}
-                        onTyping={whisper}
+                        onTyping={sendTyping}
                         onSend={(body, files, mentions) => send(body, files, mentions)}
                         placeholder={
                             conversation.direct_key

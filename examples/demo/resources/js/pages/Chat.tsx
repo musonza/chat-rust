@@ -1,6 +1,6 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { echo, useConnectionStatus } from '@laravel/echo-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import Avatar from '../components/Avatar';
 import ConversationPane from '../components/ConversationPane';
@@ -19,6 +19,7 @@ import {
     senderKey,
     title,
 } from '../lib/api';
+import { isOnline, lastSeen, usePresenceAndTyping } from '../lib/presence';
 
 interface Props {
     me: Ref & { name: string };
@@ -31,7 +32,10 @@ type Tab = 'chats' | 'mentions';
 export default function Chat({ me, people, bot }: Props) {
     const [inbox, setInbox] = useState<InboxEntry[]>([]);
     const [openId, setOpenId] = useState<number | null>(null);
-    const [focus, setFocus] = useState<{ messageId: number; nonce: number } | null>(null);
+    const [focus, setFocus] = useState<{
+        messageId: number;
+        nonce: number;
+    } | null>(null);
     const [creating, setCreating] = useState(false);
     const [tab, setTab] = useState<Tab>('chats');
     const [query, setQuery] = useState('');
@@ -74,7 +78,10 @@ export default function Chat({ me, people, bot }: Props) {
             setInbox((entries) =>
                 entries.map((entry) =>
                     entry.conversation.id === event.conversation_id
-                        ? { ...entry, unread_mention_count: entry.unread_mention_count + 1 }
+                        ? {
+                              ...entry,
+                              unread_mention_count: entry.unread_mention_count + 1,
+                          }
                         : entry,
                 ),
             );
@@ -94,6 +101,8 @@ export default function Chat({ me, people, bot }: Props) {
     // Every conversation in the inbox: new messages bump it to the top
     // (below pinned ones) and, unless it's open, add to its unread count.
     const ids = inbox.map((entry) => entry.conversation.id).join(',');
+    const conversationIds = useMemo(() => (ids ? ids.split(',').map(Number) : []), [ids]);
+    const { presence, typistsIn, now } = usePresenceAndTyping(me, conversationIds);
     useEffect(() => {
         const channels = ids ? ids.split(',').map((id) => echo().private(`chat.conversations.${id}`)) : [];
         const onMessage = (event: {
@@ -125,7 +134,13 @@ export default function Chat({ me, people, bot }: Props) {
             setInbox((entries) =>
                 entries.map((entry) =>
                     entry.conversation.id === event.conversation_id
-                        ? { ...entry, conversation: { ...entry.conversation, name: event.name } }
+                        ? {
+                              ...entry,
+                              conversation: {
+                                  ...entry.conversation,
+                                  name: event.name,
+                              },
+                          }
                         : entry,
                 ),
             );
@@ -271,6 +286,16 @@ export default function Chat({ me, people, bot }: Props) {
                                 const name = title(entry.conversation, entry.participants, me);
                                 const active = entry.conversation.id === openId;
                                 const muted = isMuted(entry.participant);
+                                const typingNames = typistsIn(entry.conversation.id).map(
+                                    (who) =>
+                                        others.find((p) => participantKey(p) === who)?.details?.name?.split(' ')[0] ??
+                                        who,
+                                );
+                                const humans = others.filter((p) => !p.details?.bot);
+                                const onlineCount = humans.filter((p) =>
+                                    isOnline(presence[participantKey(p)], now),
+                                ).length;
+                                const other = humans[0];
                                 return (
                                     <li key={entry.conversation.id}>
                                         <button
@@ -279,7 +304,14 @@ export default function Chat({ me, people, bot }: Props) {
                                             className={`flex w-full items-center gap-3 px-4 py-3 text-left ${active ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}
                                         >
                                             {entry.conversation.direct_key ? (
-                                                <Avatar details={others[0]?.details} />
+                                                <Avatar
+                                                    details={others[0]?.details}
+                                                    online={
+                                                        other
+                                                            ? isOnline(presence[participantKey(other)], now)
+                                                            : undefined
+                                                    }
+                                                />
                                             ) : (
                                                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
                                                     #
@@ -291,11 +323,22 @@ export default function Chat({ me, people, bot }: Props) {
                                                     {entry.participant.pinned_at && <span title="Pinned"> 📌</span>}
                                                     {muted && <span title="Muted"> 🔕</span>}
                                                 </span>
-                                                <span className="block truncate text-xs text-slate-500">
-                                                    {entry.conversation.direct_key
-                                                        ? 'Direct message'
-                                                        : `${entry.participants.length} members`}
-                                                </span>
+                                                {typingNames.length > 0 ? (
+                                                    <span className="block truncate text-xs font-medium text-indigo-600">
+                                                        {entry.conversation.direct_key
+                                                            ? 'typing…'
+                                                            : `${typingNames.join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing…`}
+                                                    </span>
+                                                ) : (
+                                                    <span className="block truncate text-xs text-slate-500">
+                                                        {entry.conversation.direct_key
+                                                            ? other
+                                                                ? (lastSeen(presence[participantKey(other)], now) ??
+                                                                  'Direct message')
+                                                                : 'Bot'
+                                                            : `${entry.participants.length} members${onlineCount > 0 ? ` · ${onlineCount} online` : ''}`}
+                                                    </span>
+                                                )}
                                             </span>
                                             {entry.unread_mention_count > 0 && (
                                                 <span
@@ -331,6 +374,9 @@ export default function Chat({ me, people, bot }: Props) {
                             focus={focus}
                             onLeft={loadInbox}
                             onChanged={loadInbox}
+                            presence={presence}
+                            typists={typistsIn(openId)}
+                            now={now}
                         />
                     ) : (
                         <div className="m-auto text-slate-500">Pick a conversation, or start a new one.</div>

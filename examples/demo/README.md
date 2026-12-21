@@ -35,7 +35,7 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 
 ## Try this
 
-- Start typing as Alice: Bob sees "Alice Moyo is typing…", and both see each other as here now in the header.
+- **Typing and online status:** start typing as Alice. Bob sees "typing…" in the conversation's header and in his inbox, even with another conversation open. Green dots show who is online; close Bob's window and Alice sees "Last seen just now" under his name.
 - Send a message, then react to it as Bob. Alice sees the reaction, and "Seen by Bob" under her message.
 - Hover your own message to edit or unsend it. Unsent messages leave a placeholder for everyone.
 - **Attachments:** drag images or files onto a conversation (or paste them, or use 📎). Images show as previews, other files as downloads, for everyone at once.
@@ -62,10 +62,11 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 | `src/chat/notify.rs` | The unread notifier: files each email in the demo's mailbox instead of sending it |
 | `src/http/handlers/mailbox.rs` | The mailbox page |
 | `database/seeders/mod.rs` | Starting conversations and sending messages from code |
-| `resources/js/components/ConversationPane.tsx` | Every live event: messages, edits, unsends, reactions, pins, renames, read receipts, presence, typing whispers and streamed bot replies; jumping to a message; mute and pin |
+| `resources/js/components/ConversationPane.tsx` | Every live event: messages, edits, unsends, reactions, pins, renames, read receipts, who has it open (the presence channel), typing (sent with `POST /typing`) and streamed bot replies; jumping to a message; mute and pin |
 | `resources/js/components/Composer.tsx` | Sending text and files (`multipart/form-data`), drag and drop, and @-mention autocomplete |
 | `resources/js/components/ThreadPanel.tsx`, `PinsPanel.tsx`, `GroupSettings.tsx` | The side panels: a thread, pinned messages, and group admin |
 | `resources/js/pages/Chat.tsx` | The inbox, search and the mentions feed, kept current from each conversation's channel and the user's own channel |
+| `resources/js/lib/presence.ts` | Heartbeats while the page is open, going offline on close, and following `PresenceChanged` and `ParticipantTyping` for every conversation |
 
 A few settings in `.env.example` matter for a chat app:
 

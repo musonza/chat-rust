@@ -404,6 +404,28 @@ impl Conversation {
         Ok(participant)
     }
 
+    /// Tells the others in the conversation that `who`, a member, started
+    /// (`typing: true`) or stopped typing, with [`ParticipantTyping`]. It is
+    /// published at once and nothing is stored. A failed publish is
+    /// reported rather than returned, since an indicator is only a hint.
+    ///
+    /// [`ParticipantTyping`]: crate::events::ParticipantTyping
+    pub async fn typing(&self, who: &impl Messageable, typing: bool) -> laravel::Result<()> {
+        self.require_participation(who).await?;
+
+        let event = crate::events::ParticipantTyping {
+            conversation_id: self.id,
+            participant: who.participant_ref(),
+            typing,
+        };
+
+        if let Err(error) = laravel::broadcast::event(event).to_others().await {
+            laravel::report(error);
+        }
+
+        Ok(())
+    }
+
     /// Sends a message from `from`, who must be a participant.
     ///
     /// This writes one message row, whatever the size of the conversation,

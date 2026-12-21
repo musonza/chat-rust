@@ -22,6 +22,7 @@
 - `src/search.rs`: message search; full-text on PostgreSQL/MySQL, a word-match fallback on SQLite.
 - `src/http.rs`: routes that act as the logged-in user; non-members get 404. `src/http/pins_and_mutes.rs` holds the mute, pin and mentions routes. `openapi.yaml` documents them all.
 - `src/notifications.rs`: the `UnreadNotifier` hook, `UnreadMessages` (a ready-made notification) and the delayed `NotifyUnread` job. `notified_through_message_id` on participants makes one notification per burst.
+- `src/presence.rs`: online status and last seen from heartbeats (`chat_presences`, the `Presence` model); `PresenceChanged` goes to every conversation channel of the person. Typing is `Conversation::typing` (`ParticipantTyping`). Both publish at once (`#[event(broadcast(immediately))]`) and report a failed publish instead of returning it. `src/http/presence.rs` holds their routes.
 - `src/details.rs`: the `ParticipantDetails` hook for names and avatars.
 - `src/bots.rs`: the `Bot` trait, the `Bots` registry, the `ReplyAsBot` job and `ReplyStream` (streamed replies, published with `broadcasting::publish_now`).
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.

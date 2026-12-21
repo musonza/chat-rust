@@ -25,6 +25,7 @@ mod new_conversation;
 pub mod notifications;
 mod outgoing;
 mod participant_ref;
+pub mod presence;
 mod search;
 
 use laravel::config::{Config, Env};
@@ -42,7 +43,7 @@ pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
 pub use models::{
     Attachment, Conversation, FlaggedMessage, Mention, Message, MessageDeletion, MessageFlag,
-    MessagePin, Participant, Reaction, ReactionSummary, ReplyPreview, mentions_of,
+    MessagePin, Participant, Presence, Reaction, ReactionSummary, ReplyPreview, mentions_of,
 };
 pub use models::{ConversationChanges, MessagePage};
 pub use new_conversation::NewConversation;
@@ -51,6 +52,7 @@ pub use notifications::{
 };
 pub use outgoing::OutgoingMessage;
 pub use participant_ref::{Messageable, ParticipantRef};
+pub use presence::PresenceStatus;
 pub use search::{MessageSearch, search_messages};
 
 laravel::db::migrations!(fn migrations = "database/migrations");

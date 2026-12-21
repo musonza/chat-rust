@@ -9,6 +9,7 @@ mod message_deletion;
 mod message_flag;
 mod message_pin;
 mod participant;
+mod presence;
 mod reaction;
 
 pub use attachment::Attachment;
@@ -19,4 +20,5 @@ pub use message_deletion::MessageDeletion;
 pub use message_flag::MessageFlag;
 pub use message_pin::MessagePin;
 pub use participant::Participant;
+pub use presence::Presence;
 pub use reaction::Reaction;

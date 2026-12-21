@@ -18,7 +18,8 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_services(|app| {
             app.instance_as::<dyn ParticipantDetails>(details_fn(chat::details));
-            app.chat_bots().add(Ada);
+            let ada = Ada::from_config(app.config());
+            app.chat_bots().add(ada);
         })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();

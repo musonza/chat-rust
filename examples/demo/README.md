@@ -42,6 +42,7 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 | `src/routes/web.rs` | Mounting the package's JSON routes behind the session login |
 | `src/routes/channels.rs` | Authorizing the chat channels, including the presence channel |
 | `src/chat/ada.rs` | A bot that streams its reply with `turn.stream()` |
+| `src/chat/claude.rs` | Ada's answers from Claude, when `ANTHROPIC_API_KEY` is set |
 | `src/chat/details.rs` | Names, initials and colors for users and the bot, in one query |
 | `database/seeders/mod.rs` | Starting conversations and sending messages from code |
 | `resources/js/components/ConversationPane.tsx` | Every live event: messages, edits, unsends, reactions, read receipts, presence, typing whispers and streamed bot replies |
@@ -52,6 +53,16 @@ Two settings in `.env.example` matter for a chat app:
 - `BROADCAST_QUEUE_CONNECTION=sync` publishes broadcasts from the request that causes them, so live updates never wait behind a bot's reply on the queue.
 - The queue worker runs with `--concurrency 4`, so several bots can answer at once.
 
-Ada is canned, so the demo needs no API key. To put a real model behind her, replace `compose` in `src/chat/ada.rs` with a call to the model and push its tokens to the stream as they arrive.
+## Ada with a real model
+
+Out of the box Ada gives canned answers, so the demo needs no API key. To have her answer with Claude, add a key from the [Claude Console](https://platform.claude.com) to `.env` and restart the app and its queue worker:
+
+```shell
+ANTHROPIC_API_KEY=sk-ant-...
+# Optional: another model. Defaults to claude-opus-5-5.
+ADA_MODEL=claude-opus-5-5
+```
+
+She then sends Claude the conversation's recent history (each group message with its sender's name), streams the answer into the chat as it arrives, and saves it as an ordinary message. If the call fails, she says so in the chat and the error goes to the log. `src/chat/claude.rs` has the whole integration, using Anthropic's [Rust SDK](https://crates.io/crates/anthropic). Laravel for Rust has no AI SDK of its own yet, so any other provider's client works the same way: push its text to the `ReplyStream` and return the finished message.
 
 The sign-in page lets anyone be anyone, which is fine for a demo and nothing else. A real app would use the starter kit's login.

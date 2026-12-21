@@ -15,6 +15,8 @@ license = "MIT"
 name = "app"
 
 [dependencies]
+# Only used when ANTHROPIC_API_KEY is set; without it Ada gives canned answers.
+anthropic = { version = "0.3", default-features = false, features = ["rustls"] }
 laravel-rust = { version = "0.4", features = ["database-sqlite", "reverb"] }
 musonza-chat = { path = "../.." }
 mimalloc = "0.1"
@@ -23,6 +25,9 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "time"] }
 tracing = "0.1"
+
+[dev-dependencies]
+anthropic = { version = "0.3", default-features = false, features = ["rustls", "test-util"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

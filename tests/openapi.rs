@@ -63,7 +63,10 @@ fn the_spec_documents_every_route() {
     let registered = registered_routes();
     let documented = documented_routes();
 
-    assert!(registered.len() >= 20, "found too few routes: {registered:?}");
+    assert!(
+        registered.len() >= 20,
+        "found too few routes: {registered:?}"
+    );
 
     let undocumented: Vec<_> = registered.difference(&documented).collect();
     let stale: Vec<_> = documented.difference(&registered).collect();

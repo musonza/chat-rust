@@ -110,8 +110,11 @@ pub trait Bot: Send + Sync + 'static {
 /// The message a bot is deciding whether to answer.
 #[derive(Clone, Debug)]
 pub struct Incoming {
+    /// The bot being asked.
     pub bot: ParticipantRef,
+    /// The conversation the message was sent in.
     pub conversation: Conversation,
+    /// The new message, with its body as plain text.
     pub message: Message,
 }
 
@@ -139,8 +142,11 @@ impl Incoming {
 /// recent history as the bot can see it.
 #[derive(Clone, Debug)]
 pub struct BotTurn {
+    /// The bot that is answering.
     pub bot: ParticipantRef,
+    /// The conversation to answer in.
     pub conversation: Conversation,
+    /// The message to answer, with its body as plain text.
     pub message: Message,
     /// Messages before [`message`](Self::message), oldest first, up to
     /// [`Bot::history_limit`]. Unsent messages are left out.
@@ -152,10 +158,12 @@ pub struct BotTurn {
 /// One line of a [`BotTurn::transcript`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TranscriptLine {
+    /// Who sent the message.
     pub sender: ParticipantRef,
     /// Whether this bot sent it. For a chat model, these lines are the
     /// assistant's and the others are the user's.
     pub from_bot: bool,
+    /// The message text.
     pub body: String,
 }
 
@@ -407,10 +415,12 @@ impl Bots {
         self.find(&who.participant_ref()).is_some()
     }
 
+    /// Whether no bots are registered.
     pub fn is_empty(&self) -> bool {
         self.bots.is_empty()
     }
 
+    /// How many bots are registered.
     pub fn len(&self) -> usize {
         self.bots.len()
     }
@@ -422,6 +432,7 @@ impl Bots {
 
 /// Adds `app.chat_bots()` to the registrar.
 pub trait RegistersBots {
+    /// The bot registry, to [`add`](Bots::add) bots to.
     fn chat_bots(&mut self) -> &mut Bots;
 }
 
@@ -487,8 +498,11 @@ pub(crate) async fn on_message_sent(
 /// The queued job that asks one bot for its reply and sends it.
 #[derive(Debug, Queueable)]
 pub struct ReplyAsBot {
+    /// The conversation to answer in.
     pub conversation_id: i64,
+    /// The message to answer.
     pub message_id: i64,
+    /// The bot that answers.
     pub bot: ParticipantRef,
 }
 

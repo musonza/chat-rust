@@ -8,15 +8,22 @@ use crate::{Messageable, ParticipantRef};
 /// still see it.
 #[model(table = "chat_message_deletions")]
 pub struct MessageDeletion {
+    /// Primary key.
     pub id: i64,
+    /// The deleted message.
     pub message_id: i64,
+    /// The model type of the participant who deleted it, as in [`ParticipantRef::kind`].
     pub messageable_type: String,
+    /// The participant's key, as in [`ParticipantRef::id`].
     pub messageable_id: i64,
+    /// When the row was created.
     pub created_at: Timestamp,
+    /// When the row last changed.
     pub updated_at: Timestamp,
 }
 
 impl MessageDeletion {
+    /// Who deleted the message.
     pub fn who(&self) -> ParticipantRef {
         ParticipantRef::new(self.messageable_type.clone(), self.messageable_id)
     }

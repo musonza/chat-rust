@@ -7,12 +7,19 @@ use crate::{Messageable, ParticipantRef};
 /// One participant's report of a message, with an optional reason.
 #[model(table = "chat_message_flags")]
 pub struct MessageFlag {
+    /// Primary key.
     pub id: i64,
+    /// The reported message.
     pub message_id: i64,
+    /// The model type of the participant who flagged it, as in [`ParticipantRef::kind`].
     pub messageable_type: String,
+    /// The participant's key, as in [`ParticipantRef::id`].
     pub messageable_id: i64,
+    /// Why they flagged it, up to 500 characters.
     pub reason: Option<String>,
+    /// When the row was created.
     pub created_at: Timestamp,
+    /// When the row last changed.
     pub updated_at: Timestamp,
 }
 

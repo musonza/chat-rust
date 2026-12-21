@@ -13,11 +13,22 @@ use crate::events::{
 use crate::models::{MessageDeletion, MessageFlag, Participant, Reaction};
 use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
 
+/// A message in a conversation. Load messages through [`Conversation`]
+/// methods such as [`Conversation::messages_for`], which leave out what the
+/// reader deleted or cleared and decrypt bodies.
+///
+/// [`Conversation`]: crate::Conversation
+/// [`Conversation::messages_for`]: crate::Conversation::messages_for
 #[model(table = "chat_messages")]
 pub struct Message {
+    /// Primary key. Ids grow with time, so they double as the paging cursor
+    /// and the read watermark.
     pub id: i64,
+    /// The conversation the message belongs to.
     pub conversation_id: i64,
+    /// The sender's model type; see [`Message::sender`].
     pub sender_type: String,
+    /// The sender's key; see [`Message::sender`].
     pub sender_id: i64,
     /// The message type, such as `text` or `image`.
     #[column("type")]
@@ -31,6 +42,7 @@ pub struct Message {
     /// Whether the database stores `body` encrypted (`CHAT_ENCRYPT_MESSAGES`).
     #[default]
     pub is_encrypted: bool,
+    /// Free-form JSON sent with the message, such as an image URL.
     pub data: Option<serde_json::Value>,
     /// When the sender last edited the message, if ever.
     #[default]
@@ -40,15 +52,19 @@ pub struct Message {
     /// can show "message unsent" in its place.
     #[default]
     pub unsent_at: Option<Timestamp>,
+    /// When the message was sent.
     pub created_at: Timestamp,
+    /// When the row last changed.
     pub updated_at: Timestamp,
 }
 
 /// A message with how many people flagged it, for a moderation queue.
 #[derive(Clone, Debug, Serialize)]
 pub struct FlaggedMessage {
+    /// The flagged message. Its fields are flattened into the JSON form.
     #[serde(flatten)]
     pub message: Message,
+    /// How many participants flagged it.
     pub flag_count: i64,
 }
 
@@ -62,16 +78,21 @@ struct FlagCountRow {
 /// person asking is one of them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReactionSummary {
+    /// The reaction, such as an emoji.
     pub reaction: String,
+    /// How many participants left it.
     pub count: u64,
+    /// Whether the participant asking left it.
     pub reacted: bool,
 }
 
 impl Message {
+    /// Who sent the message.
     pub fn sender(&self) -> ParticipantRef {
         ParticipantRef::new(self.sender_type.clone(), self.sender_id)
     }
 
+    /// Whether `who` sent the message.
     pub fn is_from(&self, who: &impl Messageable) -> bool {
         self.sender() == who.participant_ref()
     }
@@ -479,6 +500,7 @@ impl Message {
         Ok(true)
     }
 
+    /// Whether `who` deleted this message for themselves.
     pub async fn is_deleted_for(&self, who: &impl Messageable) -> laravel::Result<bool> {
         MessageDeletion::query()
             .filter(MessageDeletion::message_id.eq(self.id) & MessageDeletion::by(who))
@@ -583,6 +605,7 @@ impl Message {
         }
     }
 
+    /// Whether `who` has flagged this message.
     pub async fn is_flagged_by(&self, who: &impl Messageable) -> laravel::Result<bool> {
         MessageFlag::query()
             .filter(MessageFlag::message_id.eq(self.id) & MessageFlag::by(who))

@@ -39,6 +39,7 @@ fn conversation_and_people(
 /// Not broadcast: [`ParticipantsJoined`] follows it and reaches every member.
 #[derive(Debug, Clone, Event)]
 pub struct ConversationStarted {
+    /// The new conversation.
     pub conversation_id: i64,
 }
 
@@ -47,7 +48,9 @@ pub struct ConversationStarted {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct ParticipantsJoined {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// Who joined.
     pub participants: Vec<ParticipantRef>,
 }
 
@@ -67,7 +70,9 @@ impl Broadcast for ParticipantsJoined {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct ParticipantsLeft {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// Who left or was removed.
     pub participants: Vec<ParticipantRef>,
 }
 
@@ -148,7 +153,9 @@ async fn publish_plaintext_now(conversation_id: i64, name: &str, event: &(impl S
 #[derive(Debug, Clone, Event, Serialize)]
 #[event(broadcast)]
 pub struct MessageEdited {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// The message it is about.
     pub message_id: i64,
     /// The message after the edit, with its body as plain text.
     pub message: Message,
@@ -175,8 +182,11 @@ impl MessageEdited {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessageUnsent {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// The message it is about.
     pub message_id: i64,
+    /// Who unsent it: the sender.
     pub by: ParticipantRef,
 }
 
@@ -196,8 +206,11 @@ impl Broadcast for MessageUnsent {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessagesRead {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// Who read the messages.
     pub by: ParticipantRef,
+    /// The newest message they have now read.
     pub last_read_message_id: i64,
 }
 
@@ -215,9 +228,13 @@ impl Broadcast for MessagesRead {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessageReactionAdded {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// The message it is about.
     pub message_id: i64,
+    /// The reaction, such as an emoji.
     pub reaction: String,
+    /// Who reacted.
     pub by: ParticipantRef,
 }
 
@@ -235,9 +252,13 @@ impl Broadcast for MessageReactionAdded {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessageReactionRemoved {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// The message it is about.
     pub message_id: i64,
+    /// The reaction, such as an emoji.
     pub reaction: String,
+    /// Who took the reaction back.
     pub by: ParticipantRef,
 }
 
@@ -257,8 +278,11 @@ impl Broadcast for MessageReactionRemoved {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessageDeletedForParticipant {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// The message it is about.
     pub message_id: i64,
+    /// Who deleted it.
     pub participant: ParticipantRef,
 }
 
@@ -277,8 +301,11 @@ impl Broadcast for MessageDeletedForParticipant {
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessageRestoredForParticipant {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// The message it is about.
     pub message_id: i64,
+    /// Who restored it.
     pub participant: ParticipantRef,
 }
 
@@ -296,16 +323,23 @@ impl Broadcast for MessageRestoredForParticipant {
 /// broadcast, so other members don't learn who reported what.
 #[derive(Debug, Clone, Event)]
 pub struct MessageFlagged {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// The message it is about.
     pub message_id: i64,
+    /// Who flagged it.
     pub by: ParticipantRef,
+    /// The reason they gave, if any.
     pub reason: Option<String>,
 }
 
 /// `by` withdrew their report of a message. Not broadcast.
 #[derive(Debug, Clone, Event)]
 pub struct MessageUnflagged {
+    /// The conversation it happened in.
     pub conversation_id: i64,
+    /// The message it is about.
     pub message_id: i64,
+    /// Who withdrew the flag.
     pub by: ParticipantRef,
 }

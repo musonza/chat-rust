@@ -9,25 +9,37 @@ use crate::{
     ChatConfig, ChatError, MemberRemoval, Messageable, OutgoingMessage, ParticipantRef, Role,
 };
 
+/// A conversation: a direct one between exactly two participants, or a
+/// group whose members can change. Members are [`Participant`] rows.
 #[model(table = "chat_conversations")]
 pub struct Conversation {
+    /// Primary key.
     pub id: i64,
+    /// Display name, usually set on groups.
     pub name: Option<String>,
+    /// `false` for public conversations, which [`Conversation::public`] lists.
     #[default]
     pub private: bool,
     /// Set only on direct conversations; see [`Conversation::direct_key_for`].
     pub direct_key: Option<String>,
+    /// Free-form JSON the application stores on the conversation.
     pub data: Option<serde_json::Value>,
+    /// The newest message, for inbox previews.
     pub last_message_id: Option<i64>,
+    /// When the newest message was sent. Inboxes sort by it.
     pub last_message_at: Option<Timestamp>,
+    /// When the conversation was started.
     pub created_at: Timestamp,
+    /// When the conversation last changed.
     pub updated_at: Timestamp,
 }
 
 /// Which messages to load: the newest `limit`, or the `limit` before a message.
 #[derive(Clone, Copy, Debug)]
 pub struct MessagePage {
+    /// Load messages older than this message id. `None` loads the newest.
     pub before: Option<i64>,
+    /// How many messages to load.
     pub limit: u64,
 }
 
@@ -41,6 +53,7 @@ impl Default for MessagePage {
 }
 
 impl MessagePage {
+    /// The newest `limit` messages.
     pub fn latest(limit: u64) -> Self {
         Self {
             before: None,
@@ -48,6 +61,8 @@ impl MessagePage {
         }
     }
 
+    /// The `limit` messages just before `message_id`, for loading older
+    /// history.
     pub fn before(message_id: i64, limit: u64) -> Self {
         Self {
             before: Some(message_id),
@@ -57,6 +72,7 @@ impl MessagePage {
 }
 
 impl Conversation {
+    /// Whether this is a direct conversation between two participants.
     pub fn is_direct(&self) -> bool {
         self.direct_key.is_some()
     }
@@ -107,6 +123,7 @@ impl Conversation {
         }
     }
 
+    /// Whether `who` is a member of this conversation.
     pub async fn has_participant(&self, who: &impl Messageable) -> laravel::Result<bool> {
         Participant::query()
             .filter(Participant::conversation_id.eq(self.id) & Participant::of(who))
@@ -461,6 +478,7 @@ impl Conversation {
         Ok(())
     }
 
+    /// Puts the conversation back in `who`'s inbox.
     pub async fn unarchive(&self, who: &impl Messageable) -> laravel::Result<()> {
         let mut participant = self.require_participation(who).await?;
 

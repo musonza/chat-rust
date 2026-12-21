@@ -1,3 +1,4 @@
+#![warn(missing_docs)]
 //! Conversations, participants and messages for Laravel for Rust apps.
 //!
 //! A Rust take on [musonza/chat](https://github.com/musonza/chat). Register

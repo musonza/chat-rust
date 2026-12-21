@@ -5,62 +5,88 @@ use laravel::errors::Status;
 #[derive(Debug, thiserror::Error, Status)]
 #[non_exhaustive]
 pub enum ChatError {
+    /// A new conversation was started with nobody in it. Status 422.
     #[error("A conversation needs at least one participant.")]
     #[status(422)]
     NoParticipants,
 
+    /// A direct conversation was started with other than two distinct
+    /// participants. Status 422.
     #[error("A direct conversation needs exactly two different participants.")]
     #[status(422)]
     InvalidDirectParticipants,
 
+    /// A direct conversation between the same two participants already
+    /// exists. Status 409. Use
+    /// [`Conversation::find_or_start_direct`](crate::Conversation::find_or_start_direct)
+    /// to get the existing one instead.
     #[error("A direct conversation between these participants already exists.")]
     #[status(409)]
-    DirectConversationExists { conversation_id: i64 },
+    DirectConversationExists {
+        /// The existing conversation.
+        conversation_id: i64,
+    },
 
+    /// Someone tried to add or remove a participant in a direct conversation,
+    /// whose two members never change. Status 422.
     #[error("Participants can't be added to or removed from a direct conversation.")]
     #[status(422)]
     DirectConversationIsFixed,
 
+    /// The given participant (in `kind:id` form) is not a member of the
+    /// conversation. Status 403.
     #[error("`{0}` is not a participant in this conversation.")]
     #[status(403)]
     NotAParticipant(String),
 
+    /// A reaction was empty or longer than 50 characters. Status 422.
     #[error("A reaction must be 1 to 50 characters.")]
     #[status(422)]
     InvalidReaction,
 
+    /// The actor may not remove that member under the configured
+    /// [`MemberRemoval`](crate::MemberRemoval) policy. Status 403.
     #[error("You can't remove other members from this conversation.")]
     #[status(403)]
     NotAllowedToRemove,
 
+    /// The actor is not an admin, and only admins may add members. Status 403.
     #[error("Only admins can add members to this conversation.")]
     #[status(403)]
     NotAllowedToAdd,
 
+    /// The actor is not an admin, and only admins may change roles. Status 403.
     #[error("Only admins can change roles in this conversation.")]
     #[status(403)]
     NotAnAdmin,
 
+    /// A message body was empty or only whitespace. Status 422.
     #[error("A message body can't be empty.")]
     #[status(422)]
     EmptyMessage,
 
+    /// A participant tried to flag their own message. Status 422.
     #[error("You can't flag your own message.")]
     #[status(422)]
     CannotFlagOwnMessage,
 
+    /// A flag reason was longer than 500 characters. Status 422.
     #[error("A flag reason can be at most 500 characters.")]
     #[status(422)]
     InvalidFlagReason,
 
+    /// Someone other than the sender tried to edit or unsend a message.
+    /// Status 403.
     #[error("Only the sender can change this message.")]
     #[status(403)]
     NotYourMessage,
 
+    /// The message was already unsent, so it can't be edited. Status 422.
     #[error("This message was unsent.")]
     #[status(422)]
     MessageUnsent,
 
+    /// The message is older than the configured edit window. Status 403.
     #[error("This message is too old to change.")]
     #[status(403)]
     EditWindowClosed,

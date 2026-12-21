@@ -8,11 +8,14 @@ use serde::{Deserialize, Serialize};
 /// know who someone is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ParticipantRef {
+    /// A short name for the model type, such as `user` or `bot`.
     pub kind: String,
+    /// The model's primary key.
     pub id: i64,
 }
 
 impl ParticipantRef {
+    /// The participant of type `kind` with key `id`.
     pub fn new(kind: impl Into<String>, id: i64) -> Self {
         Self {
             kind: kind.into(),
@@ -42,6 +45,7 @@ impl std::fmt::Display for ParticipantRef {
 /// }
 /// ```
 pub trait Messageable {
+    /// Who this model is in conversations.
     fn participant_ref(&self) -> ParticipantRef;
 }
 

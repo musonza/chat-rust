@@ -66,6 +66,7 @@ impl NewConversation {
         self
     }
 
+    /// A display name, usually for a group.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
@@ -77,11 +78,21 @@ impl NewConversation {
         self
     }
 
+    /// Free-form JSON stored on the conversation, such as a topic or an icon.
     pub fn data(mut self, data: serde_json::Value) -> Self {
         self.data = Some(data);
         self
     }
 
+    /// Creates the conversation and its participants in one transaction, then
+    /// dispatches [`ConversationStarted`] and broadcasts [`ParticipantsJoined`].
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::NoParticipants`] with nobody to add,
+    /// [`ChatError::InvalidDirectParticipants`] for a direct conversation
+    /// without two distinct participants, and
+    /// [`ChatError::DirectConversationExists`] when that pair already has one.
     pub async fn start(self) -> laravel::Result<Conversation> {
         let mut people = self.participants.clone();
         people.sort();

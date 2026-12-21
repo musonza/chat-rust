@@ -1,3 +1,6 @@
+//! The database models: conversations, their participants and messages,
+//! and the reactions, per-participant deletions and flags on messages.
+
 mod conversation;
 mod message;
 mod message_deletion;

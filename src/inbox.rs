@@ -5,10 +5,12 @@ use serde::Serialize;
 
 use crate::{Conversation, Messageable, Participant};
 
+/// Which conversations [`inbox`] lists.
 #[derive(Clone, Copy, Debug)]
 pub struct InboxOptions {
     /// List archived conversations instead of active ones.
     pub archived: bool,
+    /// How many conversations to list. Defaults to 25.
     pub limit: u64,
 }
 
@@ -24,8 +26,11 @@ impl Default for InboxOptions {
 /// One row of a participant's inbox.
 #[derive(Clone, Debug, Serialize)]
 pub struct InboxEntry {
+    /// The conversation.
     pub conversation: Conversation,
+    /// The inbox owner's own membership, with their read position.
     pub participant: Participant,
+    /// How many messages from others they haven't read.
     pub unread_count: i64,
 }
 

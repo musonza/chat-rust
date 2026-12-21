@@ -90,4 +90,16 @@ pub enum ChatError {
     #[error("This message is too old to change.")]
     #[status(403)]
     EditWindowClosed,
+
+    #[error("Only admins can change this group's name and data.")]
+    #[status(403)]
+    NotAllowedToEditConversation,
+
+    #[error("`data` can be at most {max_bytes} bytes as JSON.")]
+    #[status(422)]
+    DataTooLarge { max_bytes: u64 },
+
+    #[error("Search terms can't be empty.")]
+    #[status(422)]
+    EmptySearch,
 }

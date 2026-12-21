@@ -179,8 +179,17 @@ async fn members_manage_the_group(app: Application) -> laravel::Result<()> {
         .assert_ok()
         .assert_json_count_at("participants", 3);
 
+    // Only admins rename a group.
     app.patch(&base)
         .acting_as(&CAROL)
+        .json(json!({ "name": "Renamed" }))
+        .await
+        .assert_forbidden();
+    conversation
+        .set_role_unchecked(&ALICE, musonza_chat::Role::Admin)
+        .await?;
+    app.patch(&base)
+        .acting_as(&ALICE)
         .json(json!({ "name": "Renamed" }))
         .await
         .assert_ok()
@@ -692,8 +701,14 @@ async fn conversations_and_messages_carry_their_extras(app: Application) {
         .assert_json(json!({ "private": false, "data": { "topic": "general" } }));
     let base = format!("/api/chat/conversations/{}", id_of(&created.json()));
 
+    // Alice started the group, so she is its admin and Bob is not.
     app.patch(&base)
         .acting_as(&BOB)
+        .json(json!({ "data": { "topic": "random" } }))
+        .await
+        .assert_forbidden();
+    app.patch(&base)
+        .acting_as(&ALICE)
         .json(json!({ "data": { "topic": "random" } }))
         .await
         .assert_ok()

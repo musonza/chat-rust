@@ -2,7 +2,7 @@ use laravel::db;
 use laravel::model::create;
 
 use crate::events::{ConversationStarted, ParticipantsJoined};
-use crate::{ChatError, Conversation, Messageable, ParticipantRef, Role};
+use crate::{ChatConfig, ChatError, Conversation, Messageable, ParticipantRef, Role};
 
 /// Starts a conversation:
 ///
@@ -101,6 +101,10 @@ impl NewConversation {
         if people.is_empty() {
             return Err(ChatError::NoParticipants.into());
         }
+
+        laravel::config()
+            .section::<ChatConfig>()
+            .check_data_size(self.data.as_ref())?;
 
         let direct_key = if self.direct {
             if people.len() != 2 {

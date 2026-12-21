@@ -34,12 +34,66 @@ pub struct ChatConfig {
     /// message. `0`, the default, means no limit.
     #[env("CHAT_EDIT_WINDOW_MINUTES", default = 0)]
     pub edit_window_minutes: u64,
+
+    /// The most bytes the `data` of a conversation or message may take, as
+    /// JSON. Larger values are refused with [`ChatError::DataTooLarge`](crate::ChatError::DataTooLarge).
+    /// `0` means no limit. The default is 16 KiB.
+    #[env("CHAT_MAX_DATA_BYTES", default = 16384)]
+    pub max_data_bytes: u64,
+
+    /// The PostgreSQL text search configuration that message search uses,
+    /// such as `english`, `simple` (no stemming, for any language) or
+    /// `german`. The full-text index is built with the value set when the
+    /// migration runs; after changing it, rebuild the index (see the README).
+    /// MySQL and SQLite ignore it.
+    #[env("CHAT_SEARCH_LANGUAGE", default = "english")]
+    pub search_language: String,
 }
 
 impl ChatConfig {
     /// The parsed [`member_removal`](Self::member_removal) rule.
     pub fn removal(&self) -> laravel::Result<MemberRemoval> {
         MemberRemoval::parse(&self.member_removal)
+    }
+
+    /// The checked [`search_language`](Self::search_language): letters,
+    /// digits and `_` only, as PostgreSQL configuration names are.
+    pub fn search_language(&self) -> laravel::Result<&str> {
+        let language = self.search_language.trim();
+        let valid = !language.is_empty()
+            && language
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_');
+
+        if !valid {
+            return Err(laravel::abort_with(
+                500,
+                format!(
+                    "CHAT_SEARCH_LANGUAGE must be a PostgreSQL text search configuration such as `english` or `simple`, not `{language}`."
+                ),
+            ));
+        }
+
+        Ok(language)
+    }
+
+    /// Refuses `data` larger than [`max_data_bytes`](Self::max_data_bytes).
+    pub fn check_data_size(&self, data: Option<&serde_json::Value>) -> laravel::Result<()> {
+        let (Some(data), max) = (data, self.max_data_bytes) else {
+            return Ok(());
+        };
+
+        if max > 0 {
+            let size = serde_json::to_vec(data)
+                .map(|bytes| bytes.len())
+                .unwrap_or(usize::MAX);
+
+            if size as u64 > max {
+                return Err(crate::ChatError::DataTooLarge { max_bytes: max }.into());
+            }
+        }
+
+        Ok(())
     }
 }
 
@@ -81,8 +135,8 @@ impl MemberRemoval {
 pub enum Role {
     /// An ordinary member.
     Member,
-    /// May change roles, and remove or add members when
-    /// `CHAT_MEMBER_REMOVAL=admins`.
+    /// May change roles and rename the group or replace its data, and
+    /// remove or add members when `CHAT_MEMBER_REMOVAL=admins`.
     Admin,
 }
 

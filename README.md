@@ -112,7 +112,44 @@ An unknown value stops the app from booting. In code, `conversation.remove_parti
 
 People added to a group start at the moment they join: messages sent before then are hidden from them, as if they had cleared the conversation. Someone removed and added back doesn't see what was said while they were out. Set `CHAT_NEW_MEMBERS_SEE_HISTORY=true` to show new members the whole history instead (it is still marked read).
 
+Only admins can rename a group or replace its `data`: `conversation.update_details_as(&actor, ConversationChanges::new().name("Trip"))` checks, and `update_details` is unchecked for trusted code. In a direct conversation either person may. A group started without `created_by`, or whose admins have all left, has no admin, so only your own code can change it; promote someone with `set_role_unchecked` if you need to.
+
+The `data` of a conversation or message may be at most `CHAT_MAX_DATA_BYTES` as JSON (default 16384, 16 KiB; `0` for no limit). Larger values are refused with `ChatError::DataTooLarge` (a 422 from the routes), whether they come through the routes or your own code.
+
 The routes don't check that a participant id belongs to a real user, or that someone wants to be added. If that matters for your app, check it in your own route or middleware before calling these, and rate-limit conversation creation.
+
+## Searching messages
+
+```rust
+use musonza_chat::{MessageSearch, search_messages};
+
+// Everything Alice can see, newest first
+let hits = search_messages(&alice, MessageSearch::new("dinner friday").limit(20)).await?;
+// The next page
+let more = search_messages(&alice, MessageSearch::new("dinner friday").before(hits.last().unwrap().id)).await?;
+// One conversation
+let hits = conversation.search_messages(&alice, "dinner", MessagePage::latest(20)).await?;
+```
+
+Search leaves out what the searcher can't see in their timeline: conversations they're not in, messages from before they cleared a conversation, messages they deleted for themselves, and unsent messages. Results come newest first, and paging uses `before`, as with `messages_for`.
+
+How terms match depends on the database:
+
+| Database | Matching |
+| --- | --- |
+| PostgreSQL | Full-text search on a GIN index the migrations add, with web-search syntax: `"exact phrase"`, `or`, `-word`. Words are stemmed with `CHAT_SEARCH_LANGUAGE` (default `english`; use `simple` for no stemming, or another PostgreSQL text search configuration such as `german`) |
+| MySQL / MariaDB | The `FULLTEXT` index the migrations add, in natural language mode |
+| SQLite | No full-text index: messages that contain every word, ignoring ASCII case. It reads every message the person can see, so it suits small apps, development and tests |
+
+The PostgreSQL index is built with the `CHAT_SEARCH_LANGUAGE` set when the migration runs. If you change it later, rebuild the index in a migration of your own, or search falls back to reading every row:
+
+```sql
+drop index chat_messages_body_fulltext;
+create index chat_messages_body_fulltext on chat_messages
+    using gin ((to_tsvector('simple', coalesce("body", ''))));
+```
+
+**Encrypted messages can't be searched.** With `CHAT_ENCRYPT_MESSAGES` on, bodies are ciphertext in the database, so search leaves those messages out. Messages stored before encryption was turned on stay searchable. If you need both, index the plain text in a search engine of your own (for example from a `MessageSent` listener) and accept that the engine then holds it.
 
 ## Encrypting messages
 
@@ -241,10 +278,11 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | GET | `/conversations?archived=&limit=` | Inbox with unread counts and each conversation's participants |
 | POST | `/conversations` | Start a group (`participant_ids`, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
 | GET | `/conversations/{id}` | Conversation, participants, unread count |
-| PATCH | `/conversations/{id}` | Rename or replace data |
+| PATCH | `/conversations/{id}` | Rename or replace data (`name`, `data`); admins only in a group |
 | POST | `/conversations/{id}/participants` | Add members (`participant_ids`); admins only when `CHAT_MEMBER_REMOVAL=admins` |
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
+| GET | `/messages/search?q=&conversation_id=&before=&limit=` | Search messages I can see, newest first, across my conversations or in one |
 | GET | `/conversations/{id}/messages?before=&limit=` | Messages newest first, each with reactions and `flagged` (by me); ones I deleted are left out |
 | POST | `/conversations/{id}/messages` | Send (`body`, `type`, `data`) |
 | POST | `/conversations/{id}/read` | Mark read |
@@ -344,6 +382,8 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 | Editing and unsending | Not supported | The sender edits (`edited_at`) or unsends for everyone (a placeholder stays), with an optional time limit |
 | Streaming bot replies | Not supported | `turn.stream()` shows a reply as it is written, then saves it once |
 | Typing and online status | Not supported | A presence channel per conversation, with member details and typing whispers |
+| Editing group details | Any member can rename a group or change its data | Admins only, and `data` is capped at `CHAT_MAX_DATA_BYTES` |
+| Search | Not supported | Full-text search on PostgreSQL, MySQL and MariaDB, a word-match fallback on SQLite |
 | Flagging | A boolean on each recipient's notification row, no reason, nothing for moderators | One row per report with an optional reason, no flagging your own messages, `MessageFlagged` event, and a most-flagged queue |
 
 ## Tests

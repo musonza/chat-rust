@@ -8,7 +8,7 @@ mod message_flag;
 mod participant;
 mod reaction;
 
-pub use conversation::{Conversation, MessagePage};
+pub use conversation::{Conversation, ConversationChanges, MessagePage};
 pub use message::{FlaggedMessage, Message, ReactionSummary};
 pub use message_deletion::MessageDeletion;
 pub use message_flag::MessageFlag;

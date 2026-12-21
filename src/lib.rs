@@ -23,6 +23,7 @@ pub mod models;
 mod new_conversation;
 mod outgoing;
 mod participant_ref;
+mod search;
 
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
@@ -36,14 +37,15 @@ pub use details::{
 };
 pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
-pub use models::MessagePage;
 pub use models::{
     Conversation, FlaggedMessage, Message, MessageDeletion, MessageFlag, Participant, Reaction,
     ReactionSummary,
 };
+pub use models::{ConversationChanges, MessagePage};
 pub use new_conversation::NewConversation;
 pub use outgoing::OutgoingMessage;
 pub use participant_ref::{Messageable, ParticipantRef};
+pub use search::{MessageSearch, search_messages};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -67,11 +69,13 @@ impl ServiceProvider for ChatServiceProvider {
         app.events().listen(bots::on_message_sent);
     }
 
-    /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value, or with
-    /// `CHAT_ENCRYPT_MESSAGES` on and no usable `APP_KEY`.
+    /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value, a
+    /// malformed `CHAT_SEARCH_LANGUAGE`, or with `CHAT_ENCRYPT_MESSAGES` on
+    /// and no usable `APP_KEY`.
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
         let config = app.config().section::<ChatConfig>();
         config.removal()?;
+        config.search_language()?;
 
         if config.encrypt_messages {
             laravel::crypt::Encrypter::from_config(&app.config().app).map_err(|error| {

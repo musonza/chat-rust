@@ -18,6 +18,7 @@
 ## Layout
 
 - `src/models/`: `Conversation`, `Participant`, `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`.
+- `src/search.rs`: message search; full-text on PostgreSQL/MySQL, a word-match fallback on SQLite.
 - `src/http.rs`: routes that act as the logged-in user; non-members get 404. `openapi.yaml` documents them.
 - `src/details.rs`: the `ParticipantDetails` hook for names and avatars.
 - `src/bots.rs`: the `Bot` trait, the `Bots` registry, the `ReplyAsBot` job and `ReplyStream` (streamed replies, published with `broadcasting::publish_now`).
@@ -31,6 +32,7 @@
 - Participants are `ParticipantRef { kind, id }` values; any app model implements `Messageable`.
 - Unsent messages stay as rows with `unsent_at` set and an empty body. Leave them out of anything counted as unread or shown to bots.
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
+- Check `data` from callers with `ChatConfig::check_data_size` before storing it.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.
 - Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.
 - Keep the README in step with public API changes, including the "What changed" table.

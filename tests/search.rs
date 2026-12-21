@@ -1,0 +1,213 @@
+mod common;
+
+use common::{HeaderGuard, User, user};
+use laravel::auth::Authenticate;
+use laravel::testing::prelude::*;
+use musonza_chat::{
+    ChatError, MessagePage, MessageSearch, NewConversation, OutgoingMessage, search_messages,
+};
+
+fn with_routes() -> laravel::foundation::ApplicationBuilder {
+    common::configure()
+        .with_services(|app| {
+            app.instance(HeaderGuard);
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route
+                    .prefix("/chat")
+                    .middleware(Authenticate::via::<HeaderGuard>())
+                    .group(|route| {
+                        musonza_chat::http::routes::<User>(route);
+                    });
+            });
+        })
+}
+
+fn create() -> Application {
+    with_routes().create()
+}
+
+fn encrypting() -> Application {
+    with_routes()
+        .with_env("CHAT_ENCRYPT_MESSAGES", "true")
+        .create()
+}
+
+macro_rules! fails_with {
+    ($result:expr, $pattern:pat) => {
+        matches!(
+            $result
+                .expect_err("should fail")
+                .downcast_ref::<ChatError>(),
+            Some($pattern)
+        )
+    };
+}
+
+const ALICE: User = User { id: 1 };
+const MALLORY: User = User { id: 66 };
+
+fn bodies(messages: &[musonza_chat::Message]) -> Vec<&str> {
+    messages.iter().map(|m| m.body.as_str()).collect()
+}
+
+#[laravel::test(app = create)]
+async fn finds_matching_messages_newest_first(_app: Application) -> laravel::Result<()> {
+    let mut trip = NewConversation::group([user(1), user(2)]).start().await?;
+    trip.send(&user(1), "Dinner on Friday?").await?;
+    trip.send(&user(2), "Lunch works better").await?;
+    trip.send(&user(2), "Friday dinner it is").await?;
+
+    let mut work = NewConversation::direct(&user(1), &user(3)).start().await?;
+    work.send(&user(3), "Team dinner next week").await?;
+
+    // Someone else's conversation never shows up.
+    let mut other = NewConversation::direct(&user(2), &user(3)).start().await?;
+    other.send(&user(2), "Secret dinner plans").await?;
+
+    let hits = search_messages(&user(1), MessageSearch::new("dinner")).await?;
+    assert_eq!(
+        bodies(&hits),
+        [
+            "Team dinner next week",
+            "Friday dinner it is",
+            "Dinner on Friday?"
+        ]
+    );
+
+    // Every word must match, in any order and case.
+    let hits = search_messages(&user(1), MessageSearch::new("FRIDAY dinner")).await?;
+    assert_eq!(bodies(&hits), ["Friday dinner it is", "Dinner on Friday?"]);
+
+    // One conversation, paged.
+    let page = trip
+        .search_messages(&user(1), "dinner", MessagePage::latest(1))
+        .await?;
+    assert_eq!(bodies(&page), ["Friday dinner it is"]);
+    let next = trip
+        .search_messages(&user(1), "dinner", MessagePage::before(page[0].id, 1))
+        .await?;
+    assert_eq!(bodies(&next), ["Dinner on Friday?"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn leaves_out_what_the_searcher_cannot_see(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(2), "old pizza").await?;
+    conversation.clear(&user(1)).await?;
+
+    let deleted = conversation.send(&user(2), "deleted pizza").await?;
+    deleted.delete_for(&user(1)).await?;
+
+    let mut unsent = conversation.send(&user(2), "unsent pizza").await?;
+    unsent.unsend(&user(2)).await?;
+
+    conversation
+        .send(&user(2), OutgoingMessage::text("new pizza"))
+        .await?;
+
+    let hits = search_messages(&user(1), MessageSearch::new("pizza")).await?;
+    assert_eq!(bodies(&hits), ["new pizza"]);
+
+    let hits = search_messages(
+        &user(1),
+        MessageSearch::new("pizza").in_conversation(conversation.id),
+    )
+    .await?;
+    assert_eq!(bodies(&hits), ["new pizza"]);
+
+    // Bob still finds everything but the unsent message.
+    let hits = search_messages(&user(2), MessageSearch::new("pizza")).await?;
+    assert_eq!(bodies(&hits), ["new pizza", "deleted pizza", "old pizza"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn refuses_blank_terms_and_strangers(_app: Application) -> laravel::Result<()> {
+    let conversation = NewConversation::group([user(1), user(2)]).start().await?;
+
+    assert!(fails_with!(
+        search_messages(&user(1), MessageSearch::new("   ")).await,
+        ChatError::EmptySearch
+    ));
+    assert!(fails_with!(
+        search_messages(
+            &user(66),
+            MessageSearch::new("hi").in_conversation(conversation.id)
+        )
+        .await,
+        ChatError::NotAParticipant(_)
+    ));
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn like_wildcards_are_plain_text(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(2), "50% off today").await?;
+    conversation.send(&user(2), "nothing to see").await?;
+
+    let hits = search_messages(&user(1), MessageSearch::new("%")).await?;
+    let driver = laravel::db::default_connection()?.driver();
+    if driver == laravel::db::Driver::Sqlite {
+        assert_eq!(bodies(&hits), ["50% off today"]);
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = encrypting)]
+async fn encrypted_messages_are_not_searchable(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(2), "hidden treasure").await?;
+
+    let hits = search_messages(&user(1), MessageSearch::new("treasure")).await?;
+    assert!(hits.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn searches_through_the_api(app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(2), "Meet at the station").await?;
+    conversation.send(&user(2), "Running late").await?;
+
+    app.get("/api/chat/messages/search?q=station")
+        .acting_as(&ALICE)
+        .await
+        .assert_ok()
+        .assert_json_count(1)
+        .assert_json_path("0.body", "Meet at the station")
+        .assert_json_path("0.conversation_id", conversation.id);
+
+    app.get(format!(
+        "/api/chat/messages/search?q=late&conversation_id={}",
+        conversation.id
+    ))
+    .acting_as(&ALICE)
+    .await
+    .assert_ok()
+    .assert_json_count(1);
+
+    app.get(format!(
+        "/api/chat/messages/search?q=late&conversation_id={}",
+        conversation.id
+    ))
+    .acting_as(&MALLORY)
+    .await
+    .assert_not_found();
+
+    // Blank terms fail validation.
+    app.get("/api/chat/messages/search?q=%20%20")
+        .acting_as(&ALICE)
+        .await
+        .assert_client_error();
+
+    Ok(())
+}

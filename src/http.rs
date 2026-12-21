@@ -23,16 +23,16 @@
 use laravel::auth::{Authenticatable, Authenticated};
 use laravel::config::Section;
 use laravel::http::{Created, Next, NoContent, Request, Response};
-use laravel::model::update;
 use laravel::prelude::*;
 use std::collections::HashMap;
 
 use serde::Serialize;
 
 use crate::{
-    ChatConfig, ChatError, Conversation, DetailsMap, InboxEntry, InboxOptions, Message,
-    MessagePage, Messageable, NewConversation, OutgoingMessage, Participant, ParticipantRef,
-    ReactionSummary, Role, inbox, participant_details,
+    ChatConfig, ChatError, Conversation, ConversationChanges, DetailsMap, InboxEntry, InboxOptions,
+    Message, MessagePage, MessageSearch, Messageable, NewConversation, OutgoingMessage,
+    Participant, ParticipantRef, ReactionSummary, Role, inbox, participant_details,
+    search_messages,
 };
 
 /// Registers the chat routes for the user type `U`.
@@ -67,6 +67,7 @@ where
         set_role::<U>,
     );
 
+    route.get("/messages/search", search::<U>);
     route.get("/conversations/{conversation}/messages", messages::<U>);
     route.post("/conversations/{conversation}/messages", send::<U>);
 
@@ -176,6 +177,17 @@ struct SetRole {
 
 #[laravel::query]
 struct MessagesQuery {
+    before: Option<i64>,
+    #[default = 25]
+    #[validate(min_value(1), max_value(100))]
+    limit: u64,
+}
+
+#[laravel::query]
+struct SearchQuery {
+    #[validate(required, max_length(200))]
+    q: String,
+    conversation_id: Option<i64>,
     before: Option<i64>,
     #[default = 25]
     #[validate(min_value(1), max_value(100))]
@@ -441,6 +453,7 @@ async fn show<U: Authenticatable + Messageable>(
 }
 
 /// `PATCH /conversations/{conversation}`: renames it or replaces its data.
+/// In a group, only admins may.
 async fn update_conversation<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
@@ -449,12 +462,11 @@ async fn update_conversation<U: Authenticatable + Messageable>(
     let me = user.participant_ref();
     let mut conversation = conversation_for(id, &me).await?;
 
-    if let Some(name) = input.name {
-        update!(conversation { name }).await?;
-    }
-    if let Some(data) = input.data {
-        update!(conversation { data }).await?;
-    }
+    let changes = ConversationChanges {
+        name: input.name,
+        data: input.data,
+    };
+    conversation.update_details_as(&me, changes).await?;
 
     Ok(Json(view(conversation, &me).await?))
 }
@@ -538,6 +550,30 @@ async fn messages<U: Authenticatable + Messageable>(
         limit: query.limit,
     };
     let messages = conversation.messages_for(&me, page).await?;
+
+    Ok(Json(message_views(messages, &me).await?))
+}
+
+/// `GET /messages/search?q=&conversation_id=&before=&limit=`: messages the
+/// user can see whose body matches `q`, newest first, across their
+/// conversations or in one. Pass the last id as `before` for the next page.
+/// A conversation the user is not in is a 404, as elsewhere.
+async fn search<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Query(query): Query<SearchQuery>,
+) -> laravel::Result<Json<Vec<MessageView>>> {
+    let me = user.participant_ref();
+    let mut search = MessageSearch::new(query.q).limit(query.limit);
+
+    if let Some(id) = query.conversation_id {
+        conversation_for(id, &me).await?;
+        search = search.in_conversation(id);
+    }
+    if let Some(before) = query.before {
+        search = search.before(before);
+    }
+
+    let messages = search_messages(&me, search).await?;
 
     Ok(Json(message_views(messages, &me).await?))
 }

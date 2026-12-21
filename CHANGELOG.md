@@ -29,12 +29,28 @@ Each new `laravel-rust` minor version means a new minor version here.
 - `openapi.yaml`, an OpenAPI 3.1 spec for the JSON routes, shipped with the
   crate. A test keeps it in step with the routes.
 - Rustdoc for every public item, enforced with `missing_docs`.
+- Message search: `search_messages` with `MessageSearch`, and
+  `Conversation::search_messages`, plus `GET /messages/search`. Full-text
+  on PostgreSQL (web-search syntax, `CHAT_SEARCH_LANGUAGE`), MySQL and
+  MariaDB; on SQLite, a match on every word. Leaves out what the searcher
+  can't see, and encrypted messages, which can't be searched. New
+  `ChatError::EmptySearch`.
+- `Conversation::update_details_as` and `update_details`, with
+  `ConversationChanges`.
+- `CHAT_MAX_DATA_BYTES` caps the `data` of conversations and messages
+  (default 16 KiB, `0` for no limit). New `ChatError::DataTooLarge`.
 
 ### Changed
 
 - A migration adds `edited_at` and `unsent_at` to `chat_messages`; run
   `laravel migrate`.
 - `BotTurn` has private fields now, so build one with `BotTurn::new`.
+- Only admins can rename a group or replace its data, through
+  `PATCH /conversations/{id}` too (403 for other members, new
+  `ChatError::NotAllowedToEditConversation`). Either person may still edit
+  a direct conversation.
+- A migration adds a full-text index on `chat_messages.body` on PostgreSQL,
+  MySQL and MariaDB; run `laravel migrate`.
 
 ## [0.1.0]
 

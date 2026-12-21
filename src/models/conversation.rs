@@ -71,6 +71,31 @@ impl MessagePage {
     }
 }
 
+/// New values for a conversation's name and data. Fields left `None` keep
+/// their current value.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct ConversationChanges {
+    pub name: Option<String>,
+    pub data: Option<serde_json::Value>,
+}
+
+impl ConversationChanges {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn data(mut self, data: serde_json::Value) -> Self {
+        self.data = Some(data);
+        self
+    }
+}
+
 impl Conversation {
     /// Whether this is a direct conversation between two participants.
     pub fn is_direct(&self) -> bool {
@@ -266,6 +291,41 @@ impl Conversation {
         self.remove_participants(&[target]).await
     }
 
+    /// Renames the conversation or replaces its data on behalf of `actor`.
+    /// In a group, only admins may do this; in a direct conversation, either
+    /// participant may. [`update_details`](Self::update_details) skips the
+    /// check for the app's own trusted code.
+    pub async fn update_details_as(
+        &mut self,
+        actor: &impl Messageable,
+        changes: ConversationChanges,
+    ) -> laravel::Result<()> {
+        let participant = self.require_participation(actor).await?;
+
+        if !self.is_direct() && !participant.is_admin() {
+            return Err(ChatError::NotAllowedToEditConversation.into());
+        }
+
+        self.update_details(changes).await
+    }
+
+    /// Renames the conversation or replaces its data without checking who
+    /// asks. `data` larger than `CHAT_MAX_DATA_BYTES` is refused.
+    pub async fn update_details(&mut self, changes: ConversationChanges) -> laravel::Result<()> {
+        laravel::config()
+            .section::<ChatConfig>()
+            .check_data_size(changes.data.as_ref())?;
+
+        if let Some(name) = changes.name {
+            update!(self { name }).await?;
+        }
+        if let Some(data) = changes.data {
+            update!(self { data }).await?;
+        }
+
+        Ok(())
+    }
+
     /// Changes `target`'s role. Only admins of the conversation may do this.
     pub async fn set_role_as(
         &self,
@@ -314,10 +374,13 @@ impl Conversation {
             return Err(ChatError::EmptyMessage.into());
         }
 
+        let config = laravel::config().section::<ChatConfig>().clone();
+        config.check_data_size(message.data.as_ref())?;
+
         let sender = from.participant_ref();
         let mut participant = self.require_participation(&sender).await?;
 
-        let encrypt = laravel::config().section::<ChatConfig>().encrypt_messages;
+        let encrypt = config.encrypt_messages;
         let stored_body = if encrypt {
             laravel::crypt::encrypt_string(&message.body)?
         } else {

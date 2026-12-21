@@ -26,7 +26,7 @@ The PostgreSQL index is built with the `CHAT_SEARCH_LANGUAGE` set when the migra
 ```sql
 drop index chat_messages_body_fulltext;
 create index chat_messages_body_fulltext on chat_messages
-    using gin ((to_tsvector('simple', coalesce("body", ''))));
+    using gin ((to_tsvector('simple', coalesce(translate("body", '<>', '  '), ''))));
 ```
 
 **Encrypted messages can't be searched.** With `CHAT_ENCRYPT_MESSAGES` on, bodies are ciphertext in the database, so search leaves those messages out. Messages stored before encryption was turned on stay searchable. If you need both, index the plain text in a search engine of your own (for example from a `MessageSent` listener) and accept that the engine then holds it.

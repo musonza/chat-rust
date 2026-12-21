@@ -9,7 +9,7 @@ A full-stack Laravel for Rust application with an Inertia + React + TypeScript +
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/chat/` — The chat setup: Ada the bot (canned, or Claude in `claude.rs` when `ANTHROPIC_API_KEY` is set), the participant details hook, and the unread notifier, which files emails as `SentEmail` rows for the mailbox page.
+- `src/chat/` — The chat setup: Ada the bot (canned, or Claude in `claude.rs` when `ANTHROPIC_API_KEY` is set) and her tools in `tools.rs`, which read as the asker, the participant details hook, and the unread notifier, which files emails as `SentEmail` rows for the mailbox page.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.

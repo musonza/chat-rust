@@ -46,6 +46,7 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 - **Muting and unread emails:** sign out of Bob's window (or close it), then message him as Alice. A minute later the email he would get lands in the mailbox (✉️ beside New). Mute a conversation with 🔔 and only @mentions email you.
 - **Group admin:** open ⚙ in Launch team as Alice, its admin. Rename it, add or remove people, make Bob an admin; everyone sees the change live. As Carol, a member, the controls are gone and the server refuses the same requests.
 - Write `@ada help` in Launch team, or use New, then "Chat with Ada". Her answer streams in word by word, then becomes an ordinary saved message.
+- **Ada's tools:** as Alice in Launch team, ask `@ada what did I miss?`, `@ada find checklist` or `@ada what's pinned?`. She looks it up as you, so she never shows you a message you couldn't see yourself.
 
 ## Where things are
 
@@ -55,7 +56,8 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 | `src/routes/web.rs` | Mounting the package's JSON routes behind the session login |
 | `src/routes/channels.rs` | Authorizing the chat channels, including the presence channel |
 | `src/chat/ada.rs` | A bot that streams its reply with `turn.stream()` |
-| `src/chat/claude.rs` | Ada's answers from Claude, when `ANTHROPIC_API_KEY` is set |
+| `src/chat/claude.rs` | Ada's answers from Claude, when `ANTHROPIC_API_KEY` is set, with a tool-use loop |
+| `src/chat/tools.rs` | Ada's tools: search the conversation, catch the asker up, list pinned messages |
 | `src/chat/details.rs` | Names, initials and colors for users and the bot, in one query |
 | `src/chat/notify.rs` | The unread notifier: files each email in the demo's mailbox instead of sending it |
 | `src/http/handlers/mailbox.rs` | The mailbox page |
@@ -82,6 +84,8 @@ ANTHROPIC_API_KEY=sk-ant-...
 ADA_MODEL=claude-opus-5-5
 ```
 
-She then sends Claude the conversation's recent history (each group message with its sender's name), streams the answer into the chat as it arrives, and saves it as an ordinary message. If the call fails, she says so in the chat and the error goes to the log. `src/chat/claude.rs` has the whole integration, using Anthropic's [Rust SDK](https://crates.io/crates/anthropic). Laravel for Rust has no AI SDK of its own yet, so any other provider's client works the same way: push its text to the `ReplyStream` and return the finished message.
+She then sends Claude the conversation's recent history (each group message with its sender's name), streams the answer into the chat as it arrives, and saves it as an ordinary message. Claude also gets three tools: `search_conversation`, `catch_up` (what others wrote since the asker last wrote) and `pinned_messages`. While one runs, the chat shows what Ada is doing ("Searching for “checklist”…"), and the results go back to Claude for the answer. Each tool reads as the person who asked, through the package's own `search_messages`, `messages_for` and `pinned_messages`, so it respects when they joined, what they cleared and what they deleted.
+
+Without a key, the canned Ada uses the same tools for "find …", "what did I miss?" and "what's pinned?", and answers with a plain list instead of a summary. If the call fails, she says so in the chat and the error goes to the log. `src/chat/claude.rs` has the whole integration, using Anthropic's [Rust SDK](https://crates.io/crates/anthropic). Laravel for Rust has no AI SDK of its own yet, so any other provider's client works the same way: push its text to the `ReplyStream` and return the finished message.
 
 The sign-in page lets anyone be anyone, which is fine for a demo and nothing else. A real app would use the starter kit's login.

@@ -3,6 +3,7 @@ use std::time::Duration;
 use musonza_chat::{Bot, BotTurn, OutgoingMessage, ParticipantRef};
 
 pub use crate::chat::claude::Claude;
+use crate::chat::tools::{self, Found};
 
 /// Ada's place in conversations. She needs no table or model.
 pub fn ada() -> ParticipantRef {
@@ -11,8 +12,11 @@ pub fn ada() -> ParticipantRef {
 
 /// A demo assistant. She answers every direct message, and in groups when
 /// someone writes `@ada`. With `ANTHROPIC_API_KEY` set she answers with
-/// Claude, streaming its text as it arrives. Without one she streams a
-/// canned answer a word at a time, so the demo runs with no key.
+/// Claude, streaming its text as it arrives, and Claude can search the
+/// conversation, catch the asker up and list pinned messages with her
+/// tools. Without a key she streams a canned answer a word at a time,
+/// using the same tools when asked to search, summarize or list pins, so
+/// the demo runs with no key.
 #[derive(Default)]
 pub struct Ada {
     claude: Option<Claude>,
@@ -68,7 +72,10 @@ impl Bot for Ada {
 
         tokio::time::sleep(Duration::from_millis(600)).await;
 
-        let answer = compose(&turn);
+        let answer = match look_up(&turn, &mut stream).await {
+            Some(answer) => answer,
+            None => compose(&turn),
+        };
         for word in answer.split_inclusive(' ') {
             stream.push(word).await;
             tokio::time::sleep(Duration::from_millis(45)).await;
@@ -76,6 +83,88 @@ impl Bot for Ada {
 
         Ok(Some(stream.finish().await))
     }
+}
+
+/// A canned answer from one of Ada's tools, when the question asks for a
+/// search ("find …", "search for …"), a catch-up ("summarize", "what did I
+/// miss") or the pins. Used when there is no API key.
+async fn look_up(turn: &BotTurn, stream: &mut musonza_chat::ReplyStream) -> Option<String> {
+    let asked = turn.message.body.to_lowercase();
+    let asked = asked.replace("@ada", "");
+    let asked = asked.trim();
+
+    let (found, intro) = if let Some(query) = ["search for ", "search ", "find "]
+        .iter()
+        .find_map(|verb| {
+            asked
+                .split_once(verb)
+                .map(|(_, rest)| rest.trim_matches(|c: char| !c.is_alphanumeric()))
+        })
+        .filter(|query| !query.is_empty())
+    {
+        stream.status(format!("Searching for “{query}”…")).await;
+        let found = tools::search(turn, query).await;
+        (found, format!("Messages mentioning “{query}”"))
+    } else if ["summar", "miss", "catch me up", "catch up"]
+        .iter()
+        .any(|w| asked.contains(w))
+    {
+        stream.status("Catching up on what you missed…").await;
+        (tools::catch_up(turn).await, "Since you last wrote".to_owned())
+    } else if asked.contains("pinned") || asked.contains("pins") {
+        stream.status("Checking the pinned messages…").await;
+        (tools::pins(turn).await, "Pinned here".to_owned())
+    } else {
+        return None;
+    };
+
+    Some(match found {
+        Ok(found) => canned_summary(&found, &intro),
+        Err(error) => {
+            laravel::report(error);
+            "Sorry, that lookup failed. The app's log has the details.".to_owned()
+        }
+    })
+}
+
+/// Who wrote how much, and the last few messages, in plain sentences.
+fn canned_summary(found: &Found, intro: &str) -> String {
+    if found.is_empty() {
+        return format!("{intro}: nothing. (I'm the canned demo bot; with an API key, Claude would read these too.)");
+    }
+
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for (name, _) in &found.lines {
+        match counts.iter_mut().find(|(who, _)| who == name) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((name, 1)),
+        }
+    }
+    let who = counts
+        .iter()
+        .map(|(name, count)| format!("{name} ({count})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let latest = found
+        .lines
+        .iter()
+        .rev()
+        .take(3)
+        .rev()
+        .map(|(name, message)| {
+            let body: String = message.body.chars().take(80).collect();
+            let body = if body.is_empty() { "a file".to_owned() } else { body };
+            format!("{name}: \"{body}\"")
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    let total = found.lines.len();
+    format!(
+        "{intro}: {total} message{} from {who}. Latest: {latest}. (I'm the canned demo bot; with an API key, Claude would summarize these for you.)",
+        if total == 1 { "" } else { "s" }
+    )
 }
 
 /// A canned answer that shows what the package can do, picked from what
@@ -88,7 +177,8 @@ fn compose(turn: &BotTurn) -> String {
         return "Here is what this demo shows off. Messages appear live for everyone in the conversation. \
                 You can see who else has the conversation open, and who is typing. Hover a message to react, \
                 or to edit or unsend one of yours. Read receipts show who has seen what. And my replies, like \
-                this one, stream in as I write them, then get saved as one ordinary message."
+                this one, stream in as I write them, then get saved as one ordinary message. Ask me to \
+                \"find\" something, to \"catch me up\", or what's pinned, and I'll look it up."
             .into();
     }
 

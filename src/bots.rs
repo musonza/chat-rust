@@ -28,10 +28,36 @@
 //!     app.chat_bots().add(Helper);
 //! })
 //! ```
+//!
+//! # Streaming
+//!
+//! A bot backed by a language model can show its answer as it is written.
+//! Call [`BotTurn::stream`], push text as the model produces it, and return
+//! [`ReplyStream::finish`]:
+//!
+//! ```ignore
+//! async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+//!     let mut stream = turn.stream().await;
+//!     let mut tokens = self.model.stream(turn.transcript()).await?;
+//!
+//!     while let Some(token) = tokens.next().await {
+//!         stream.push(token?).await;
+//!     }
+//!
+//!     Ok(Some(stream.finish().await))
+//! }
+//! ```
+//!
+//! The text goes out on the conversation's channel as `BotReplyStarted`,
+//! `BotReplyDelta` and `BotReplyStatus`, and `BotReplyEnded` follows once
+//! the reply is saved (or abandoned). Nothing is written to the database
+//! until the end, and every member gets the same stream.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use laravel::container::{Inject, Registrar};
 use laravel::event::Event;
@@ -117,8 +143,10 @@ pub struct BotTurn {
     pub conversation: Conversation,
     pub message: Message,
     /// Messages before [`message`](Self::message), oldest first, up to
-    /// [`Bot::history_limit`].
+    /// [`Bot::history_limit`]. Unsent messages are left out.
     pub history: Vec<Message>,
+    stream_id: String,
+    streamed: Arc<AtomicBool>,
 }
 
 /// One line of a [`BotTurn::transcript`].
@@ -132,6 +160,77 @@ pub struct TranscriptLine {
 }
 
 impl BotTurn {
+    /// A turn for `bot` answering `message`. The package builds these for
+    /// [`Bot::reply`]; build one yourself to test a bot.
+    pub fn new(
+        bot: ParticipantRef,
+        conversation: Conversation,
+        message: Message,
+        history: Vec<Message>,
+    ) -> Self {
+        Self {
+            bot,
+            conversation,
+            message,
+            history,
+            stream_id: laravel::str::uuid().to_string(),
+            streamed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Starts showing the reply live, as it is written. Members' pages get
+    /// `BotReplyStarted` straight away, which works as a typing indicator;
+    /// then [`ReplyStream::push`] sends the text as it comes. Return
+    /// [`ReplyStream::finish`] from [`Bot::reply`] to save the full reply.
+    pub async fn stream(&self) -> ReplyStream {
+        let stream = ReplyStream {
+            conversation_id: self.conversation.id,
+            stream_id: self.stream_id.clone(),
+            bot: self.bot.clone(),
+            text: String::new(),
+            pending: String::new(),
+            seq: 0,
+            last_flush: None,
+            every: Duration::from_millis(100),
+        };
+
+        if !self.streamed.swap(true, Ordering::SeqCst) {
+            crate::broadcasting::publish_now(
+                self.conversation.id,
+                "BotReplyStarted",
+                serde_json::json!({
+                    "conversation_id": self.conversation.id,
+                    "stream_id": self.stream_id,
+                    "bot": self.bot,
+                    "reply_to": self.message.id,
+                }),
+            )
+            .await;
+        }
+
+        stream
+    }
+
+    /// Tells pages that were shown a stream that it is over, with the saved
+    /// reply, or `null` when the bot sent nothing or failed.
+    async fn end_stream(&self, message: Option<&Message>) {
+        if !self.streamed.load(Ordering::SeqCst) {
+            return;
+        }
+
+        crate::broadcasting::publish_now(
+            self.conversation.id,
+            "BotReplyEnded",
+            serde_json::json!({
+                "conversation_id": self.conversation.id,
+                "stream_id": self.stream_id,
+                "bot": self.bot,
+                "message": message,
+            }),
+        )
+        .await;
+    }
+
     /// The history and then the message, oldest first, ready to map onto a
     /// chat model's list of messages.
     pub fn transcript(&self) -> Vec<TranscriptLine> {
@@ -144,6 +243,118 @@ impl BotTurn {
                 body: message.body.clone(),
             })
             .collect()
+    }
+}
+
+/// A bot reply on its way to members' screens, from [`BotTurn::stream`].
+///
+/// Text is published straight to the conversation's channel, not through
+/// the queue, as `BotReplyDelta` events of
+/// `{ conversation_id, stream_id, bot, seq, delta }`. Pushes that come
+/// faster than every 100 milliseconds are batched into one delta, so a model
+/// that produces a token at a time doesn't send a request per token.
+/// Clients append each `delta` to the bubble for `stream_id` in `seq` order.
+///
+/// A publish that fails is reported, not returned: the reply is still saved
+/// when the bot returns it.
+#[derive(Debug)]
+pub struct ReplyStream {
+    conversation_id: i64,
+    stream_id: String,
+    bot: ParticipantRef,
+    text: String,
+    pending: String,
+    seq: u64,
+    last_flush: Option<Instant>,
+    every: Duration,
+}
+
+impl ReplyStream {
+    /// The id that ties the stream's events together.
+    pub fn id(&self) -> &str {
+        &self.stream_id
+    }
+
+    /// Everything pushed so far.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// How often deltas go out at most. Defaults to every 100 milliseconds.
+    pub fn every(mut self, interval: Duration) -> Self {
+        self.every = interval;
+        self
+    }
+
+    /// Adds text to the reply, and publishes what has built up when the
+    /// last delta went out long enough ago.
+    pub async fn push(&mut self, delta: impl AsRef<str>) {
+        let delta = delta.as_ref();
+        if delta.is_empty() {
+            return;
+        }
+
+        self.text.push_str(delta);
+        self.pending.push_str(delta);
+
+        if self
+            .last_flush
+            .is_none_or(|last| last.elapsed() >= self.every)
+        {
+            self.flush().await;
+        }
+    }
+
+    /// Publishes any text not sent yet.
+    pub async fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+
+        self.seq += 1;
+        self.last_flush = Some(Instant::now());
+        let delta = std::mem::take(&mut self.pending);
+
+        crate::broadcasting::publish_now(
+            self.conversation_id,
+            "BotReplyDelta",
+            serde_json::json!({
+                "conversation_id": self.conversation_id,
+                "stream_id": self.stream_id,
+                "bot": self.bot,
+                "seq": self.seq,
+                "delta": delta,
+            }),
+        )
+        .await;
+    }
+
+    /// Shows what the bot is doing, such as "Searching the docs…", as a
+    /// `BotReplyStatus` event of `{ conversation_id, stream_id, bot, status }`.
+    /// Pending text goes out first.
+    pub async fn status(&mut self, status: impl Into<String>) {
+        self.flush().await;
+
+        crate::broadcasting::publish_now(
+            self.conversation_id,
+            "BotReplyStatus",
+            serde_json::json!({
+                "conversation_id": self.conversation_id,
+                "stream_id": self.stream_id,
+                "bot": self.bot,
+                "status": status.into(),
+            }),
+        )
+        .await;
+    }
+
+    /// Publishes the rest of the text and returns the whole reply as a text
+    /// message, for [`Bot::reply`] to return. Nothing pushed means an empty
+    /// message, which `send` refuses; return `None` instead.
+    pub async fn finish(mut self) -> OutgoingMessage {
+        self.flush().await;
+
+        OutgoingMessage::text(std::mem::take(&mut self.text))
     }
 }
 
@@ -298,6 +509,10 @@ impl ReplyAsBot {
         let Some(mut message) = Message::find(self.message_id).await? else {
             return Ok(());
         };
+        // Unsent while the job waited: there is nothing left to answer.
+        if message.is_unsent() {
+            return Ok(());
+        }
         message.decrypt()?;
 
         let mut history = conversation
@@ -306,17 +521,22 @@ impl ReplyAsBot {
                 MessagePage::before(message.id, bot.history_limit()),
             )
             .await?;
+        history.retain(|message| !message.is_unsent());
         history.reverse();
 
-        let turn = BotTurn {
-            bot: self.bot.clone(),
-            conversation: conversation.clone(),
-            message,
-            history,
-        };
+        let turn = BotTurn::new(self.bot.clone(), conversation.clone(), message, history);
 
-        if let Some(reply) = bot.reply(turn).await? {
-            conversation.send(&self.bot, reply).await?;
+        match bot.reply(turn.clone()).await {
+            Ok(Some(reply)) => {
+                let sent = conversation.send(&self.bot, reply).await;
+                turn.end_stream(sent.as_ref().ok()).await;
+                sent?;
+            }
+            Ok(None) => turn.end_stream(None).await,
+            Err(error) => {
+                turn.end_stream(None).await;
+                return Err(error);
+            }
         }
 
         Ok(())

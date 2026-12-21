@@ -8,6 +8,31 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ## [Unreleased]
 
+### Added
+
+- Edit and unsend: `Message::edit` and `Message::unsend`, for the sender
+  only, with `PATCH /conversations/{id}/messages/{message}` and
+  `POST .../unsend`. Edits set `edited_at`; an unsent message keeps its
+  place with an empty body and `unsent_at` set, drops out of unread counts
+  and bot history, and loses its reactions. `CHAT_EDIT_WINDOW_MINUTES`
+  limits how long after sending either is allowed. New events
+  `MessageEdited` and `MessageUnsent`, broadcast on the conversation's
+  channel. New `ChatError` variants `NotYourMessage`, `MessageUnsent` and
+  `EditWindowClosed`.
+- Streaming bot replies: `BotTurn::stream` returns a `ReplyStream` that
+  publishes `BotReplyStarted`, `BotReplyStatus`, `BotReplyDelta` and
+  `BotReplyEnded` to the conversation's channel as the reply is written.
+- A presence channel per conversation, `chat.presence.{id}`, for who has a
+  conversation open and for typing indicators (client whispers). Members
+  join with their participant details.
+- `BotTurn::new`, for testing bots.
+
+### Changed
+
+- A migration adds `edited_at` and `unsent_at` to `chat_messages`; run
+  `laravel migrate`.
+- `BotTurn` has private fields now, so build one with `BotTurn::new`.
+
 ## [0.1.0]
 
 First release, built on `laravel-rust` 0.4 (beta).

@@ -18,15 +18,16 @@
 - `src/models/`: `Conversation`, `Participant`, `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`.
 - `src/http.rs`: routes that act as the logged-in user; non-members get 404.
 - `src/details.rs`: the `ParticipantDetails` hook for names and avatars.
-- `src/bots.rs`: the `Bot` trait, the `Bots` registry and the `ReplyAsBot` job.
+- `src/bots.rs`: the `Bot` trait, the `Bots` registry, the `ReplyAsBot` job and `ReplyStream` (streamed replies, published with `broadcasting::publish_now`).
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.
-- `src/broadcasting.rs`: channel names, subscription authorization, and `dispatch`, which leaves out the requesting browser tab.
-- `database/migrations/`: one file per table, dated `2026_12_20_00000N`.
+- `src/broadcasting.rs`: channel names (including the `chat.presence.{id}` presence channel), subscription authorization, `dispatch`, which leaves out the requesting browser tab, and `publish_now` for one-off broadcasts that skip the queue.
+- `database/migrations/`: one file per table or change, dated (`2026_12_20_00000N`, then later dates for later changes). Never edit a shipped migration; add one.
 - `tests/`: one file per feature, sharing `tests/common/mod.rs`.
 
 ## Conventions
 
 - Participants are `ParticipantRef { kind, id }` values; any app model implements `Messageable`.
+- Unsent messages stay as rows with `unsent_at` set and an empty body. Leave them out of anything counted as unread or shown to bots.
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.
 - Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.

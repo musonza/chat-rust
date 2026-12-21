@@ -52,4 +52,16 @@ pub enum ChatError {
     #[error("A flag reason can be at most 500 characters.")]
     #[status(422)]
     InvalidFlagReason,
+
+    #[error("Only the sender can change this message.")]
+    #[status(403)]
+    NotYourMessage,
+
+    #[error("This message was unsent.")]
+    #[status(422)]
+    MessageUnsent,
+
+    #[error("This message is too old to change.")]
+    #[status(403)]
+    EditWindowClosed,
 }

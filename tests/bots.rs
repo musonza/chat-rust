@@ -354,3 +354,29 @@ async fn a_missing_conversation_or_message_is_skipped(_app: Application) -> lara
 
     Ok(())
 }
+
+static UNSENT_RECORDER: std::sync::LazyLock<Echo> = std::sync::LazyLock::new(Echo::default);
+
+fn app_recording_unsent() -> Application {
+    app_with(UNSENT_RECORDER.clone())
+}
+
+#[laravel::test(app = app_recording_unsent)]
+async fn bots_never_see_unsent_messages(_app: Application) -> laravel::Result<()> {
+    let mut dm = Conversation::find_or_start_direct(&user(1), &echo_ref()).await?;
+    let mut secret = dm.send(&user(1), "my password is hunter2").await?;
+    secret.unsend(&user(1)).await?;
+    dm.send(&user(1), "never mind").await?;
+
+    let seen = UNSENT_RECORDER.seen.lock().unwrap().clone();
+    let from_people: Vec<&str> = seen
+        .last()
+        .expect("echo answered")
+        .iter()
+        .filter(|line| !line.from_bot)
+        .map(|line| line.body.as_str())
+        .collect();
+    assert_eq!(from_people, ["never mind"]);
+
+    Ok(())
+}

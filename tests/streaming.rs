@@ -1,0 +1,205 @@
+mod common;
+
+use common::user;
+use laravel::broadcast;
+use laravel::foundation::Application;
+use musonza_chat::{
+    Bot, BotTurn, Conversation, MessagePage, OutgoingMessage, ParticipantRef, RegistersBots,
+};
+use serde_json::Value;
+
+fn writer_ref() -> ParticipantRef {
+    ParticipantRef::new("bot", 10)
+}
+
+fn shy_ref() -> ParticipantRef {
+    ParticipantRef::new("bot", 11)
+}
+
+fn broken_ref() -> ParticipantRef {
+    ParticipantRef::new("bot", 12)
+}
+
+/// Streams its answer a word at a time, with a status line in between.
+struct Writer;
+
+impl Bot for Writer {
+    fn participant(&self) -> ParticipantRef {
+        writer_ref()
+    }
+
+    async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+        let mut stream = turn.stream().await;
+        stream.status("Thinking…").await;
+
+        for word in ["Hello", ", ", "world", "!"] {
+            stream.push(word).await;
+        }
+        assert_eq!(stream.text(), "Hello, world!");
+
+        Ok(Some(stream.finish().await))
+    }
+}
+
+/// Starts streaming, then thinks better of it.
+struct Shy;
+
+impl Bot for Shy {
+    fn participant(&self) -> ParticipantRef {
+        shy_ref()
+    }
+
+    async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+        let mut stream = turn.stream().await;
+        stream.push("Well…").await;
+
+        Ok(None)
+    }
+}
+
+/// Starts streaming, then fails.
+struct Broken;
+
+impl Bot for Broken {
+    fn participant(&self) -> ParticipantRef {
+        broken_ref()
+    }
+
+    async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+        let mut stream = turn.stream().await;
+        stream.push("Let me").await;
+
+        Err(laravel::abort_with(500, "the model went away"))
+    }
+}
+
+fn app() -> Application {
+    common::configure()
+        .with_services(|app| {
+            app.chat_bots().add(Writer).add(Shy).add(Broken);
+        })
+        .create()
+}
+
+fn payloads(broadcasts: &broadcast::BroadcastFake, name: &str) -> Vec<Value> {
+    broadcasts
+        .broadcast_named(name)
+        .into_iter()
+        .map(|record| record.payload)
+        .collect()
+}
+
+#[laravel::test(app = app)]
+async fn a_streamed_reply_reaches_the_conversation_as_it_is_written(
+    _app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut dm = Conversation::find_or_start_direct(&user(1), &writer_ref()).await?;
+    let question = dm.send(&user(1), "Say hello").await?;
+    let channel = format!("private-chat.conversations.{}", dm.id);
+
+    let started = broadcasts.broadcast_named("BotReplyStarted");
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].channels, [channel]);
+    let stream_id = started[0].payload["stream_id"].as_str().unwrap().to_owned();
+    assert_eq!(started[0].payload["reply_to"], question.id);
+    assert_eq!(started[0].payload["bot"]["kind"], "bot");
+
+    let status = payloads(&broadcasts, "BotReplyStatus");
+    assert_eq!(status.len(), 1);
+    assert_eq!(status[0]["status"], "Thinking…");
+
+    // Pushes are batched, so there may be fewer deltas than pushes, but in
+    // order they spell out the whole reply.
+    let deltas = payloads(&broadcasts, "BotReplyDelta");
+    assert!(!deltas.is_empty());
+    let seqs: Vec<u64> = deltas.iter().map(|d| d["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, (1..=deltas.len() as u64).collect::<Vec<_>>());
+    let text: String = deltas
+        .iter()
+        .map(|d| d["delta"].as_str().unwrap())
+        .collect();
+    assert_eq!(text, "Hello, world!");
+    assert!(deltas.iter().all(|d| d["stream_id"] == stream_id.as_str()));
+
+    // The finished reply is saved once, and the end of the stream carries it.
+    let page = dm.messages_for(&user(1), MessagePage::latest(10)).await?;
+    assert_eq!(page[0].body, "Hello, world!");
+    assert_eq!(page[0].sender(), writer_ref());
+
+    let ended = payloads(&broadcasts, "BotReplyEnded");
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0]["stream_id"], stream_id.as_str());
+    assert_eq!(ended[0]["message"]["id"], page[0].id);
+    assert_eq!(ended[0]["message"]["body"], "Hello, world!");
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_stream_that_sends_nothing_still_ends(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut dm = Conversation::find_or_start_direct(&user(1), &shy_ref()).await?;
+    dm.send(&user(1), "Anything to add?").await?;
+
+    let ended = payloads(&broadcasts, "BotReplyEnded");
+    assert_eq!(ended.len(), 1);
+    assert!(ended[0]["message"].is_null());
+
+    let page = dm.messages_for(&user(1), MessagePage::latest(10)).await?;
+    assert_eq!(page.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_failed_stream_ends_so_pages_drop_the_preview(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut dm = Conversation::find_or_start_direct(&user(1), &broken_ref()).await?;
+    // The job fails on the sync queue; the sender's message is saved either way.
+    let _ = dm.send(&user(1), "Hello?").await;
+
+    let ended = payloads(&broadcasts, "BotReplyEnded");
+    assert!(!ended.is_empty());
+    assert!(ended.iter().all(|end| end["message"].is_null()));
+
+    // Each try streams under its own id, so a retry never appends to the
+    // preview of the try that failed.
+    let started: Vec<String> = payloads(&broadcasts, "BotReplyStarted")
+        .iter()
+        .map(|s| s["stream_id"].as_str().unwrap().to_owned())
+        .collect();
+    let mut unique = started.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(started.len(), unique.len());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_without_broadcasting)]
+async fn streams_stay_quiet_when_chat_broadcasting_is_off(
+    _app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut dm = Conversation::find_or_start_direct(&user(1), &writer_ref()).await?;
+    dm.send(&user(1), "Say hello").await?;
+
+    assert!(broadcasts.broadcast_named("BotReplyStarted").is_empty());
+    assert!(broadcasts.broadcast_named("BotReplyDelta").is_empty());
+
+    // The reply is still saved.
+    let page = dm.messages_for(&user(1), MessagePage::latest(10)).await?;
+    assert_eq!(page[0].body, "Hello, world!");
+
+    Ok(())
+}
+
+fn app_without_broadcasting() -> Application {
+    common::configure()
+        .with_env("CHAT_BROADCAST", "false")
+        .with_services(|app| {
+            app.chat_bots().add(Writer);
+        })
+        .create()
+}

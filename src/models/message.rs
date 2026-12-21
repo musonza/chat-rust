@@ -1,17 +1,17 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use laravel::db;
-use laravel::model::{create, model};
+use laravel::model::{create, model, update};
 use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::broadcasting::dispatch;
 use crate::events::{
-    MessageDeletedForParticipant, MessageFlagged, MessageReactionAdded, MessageReactionRemoved,
-    MessageRestoredForParticipant, MessageUnflagged,
+    MessageDeletedForParticipant, MessageEdited, MessageFlagged, MessageReactionAdded,
+    MessageReactionRemoved, MessageRestoredForParticipant, MessageUnflagged, MessageUnsent,
 };
 use crate::models::{MessageDeletion, MessageFlag, Participant, Reaction};
-use crate::{ChatError, Messageable, ParticipantRef};
+use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
 
 #[model(table = "chat_messages")]
 pub struct Message {
@@ -32,6 +32,14 @@ pub struct Message {
     #[default]
     pub is_encrypted: bool,
     pub data: Option<serde_json::Value>,
+    /// When the sender last edited the message, if ever.
+    #[default]
+    pub edited_at: Option<Timestamp>,
+    /// When the sender unsent the message for everyone. An unsent message
+    /// stays in the timeline with an empty `body` and no `data`, so clients
+    /// can show "message unsent" in its place.
+    #[default]
+    pub unsent_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -66,6 +74,16 @@ impl Message {
 
     pub fn is_from(&self, who: &impl Messageable) -> bool {
         self.sender() == who.participant_ref()
+    }
+
+    /// Whether the sender unsent this message for everyone.
+    pub fn is_unsent(&self) -> bool {
+        self.unsent_at.is_some()
+    }
+
+    /// Whether the sender has edited this message.
+    pub fn is_edited(&self) -> bool {
+        self.edited_at.is_some()
     }
 
     /// Replaces an encrypted `body` with its plain text. The crate's own
@@ -276,6 +294,130 @@ impl Message {
                 (message_id, summaries)
             })
             .collect())
+    }
+
+    // ------------------------------------------------------------ edit and unsend
+
+    /// Checks that `who` may change this message: they sent it, they are
+    /// still in the conversation, it isn't unsent, and it is inside
+    /// `CHAT_EDIT_WINDOW_MINUTES` when that is set.
+    async fn ensure_can_change(&self, who: &ParticipantRef) -> laravel::Result<()> {
+        if &self.sender() != who {
+            return Err(ChatError::NotYourMessage.into());
+        }
+
+        if self.is_unsent() {
+            return Err(ChatError::MessageUnsent.into());
+        }
+
+        let window = laravel::config()
+            .get::<ChatConfig>()
+            .map_or(0, |config| config.edit_window_minutes);
+
+        if window > 0 {
+            let age = laravel::now()
+                .timestamp()
+                .duration_since(self.created_at)
+                .as_secs();
+
+            if age > (window as i64).saturating_mul(60) {
+                return Err(ChatError::EditWindowClosed.into());
+            }
+        }
+
+        self.ensure_participant(who).await
+    }
+
+    /// Replaces the text of a message `who` sent, and sets
+    /// [`edited_at`](Self::edited_at). Only the sender may edit, and only
+    /// while they are in the conversation; `CHAT_EDIT_WINDOW_MINUTES` can
+    /// limit how long after sending. Returns whether the text changed: the
+    /// same text again is a no-op. Broadcasts [`MessageEdited`].
+    ///
+    /// The message must hold plain text, as everything the crate returns
+    /// does; call [`decrypt`](Self::decrypt) first on one you loaded yourself.
+    pub async fn edit(
+        &mut self,
+        who: &impl Messageable,
+        body: impl Into<String>,
+    ) -> laravel::Result<bool> {
+        let who = who.participant_ref();
+        let body = body.into();
+
+        if body.trim().is_empty() {
+            return Err(ChatError::EmptyMessage.into());
+        }
+
+        self.ensure_can_change(&who).await?;
+
+        if body == self.body {
+            return Ok(false);
+        }
+
+        let encrypt = laravel::config()
+            .get::<ChatConfig>()
+            .is_some_and(|config| config.encrypt_messages);
+        let stored_body = if encrypt {
+            laravel::crypt::encrypt_string(&body)?
+        } else {
+            body.clone()
+        };
+
+        update!(self {
+            body: stored_body,
+            is_encrypted: encrypt,
+            edited_at: laravel::now().timestamp(),
+        })
+        .await?;
+        self.body = body;
+
+        let event = MessageEdited {
+            conversation_id: self.conversation_id,
+            message_id: self.id,
+            message: self.clone(),
+        };
+        event.publish_now().await;
+        dispatch(event).await?;
+
+        Ok(true)
+    }
+
+    /// Unsends a message `who` sent, for everyone: its body and data are
+    /// emptied and its reactions removed, while the row stays so clients can
+    /// show "message unsent" in its place. The same rules as
+    /// [`edit`](Self::edit) apply. Unsent messages don't count as unread,
+    /// and bots don't see them. Broadcasts [`MessageUnsent`].
+    ///
+    /// Flags stay, so moderators can see a flagged message was unsent, but
+    /// its text is gone.
+    pub async fn unsend(&mut self, who: &impl Messageable) -> laravel::Result<()> {
+        let who = who.participant_ref();
+        self.ensure_can_change(&who).await?;
+
+        db::transaction(async |_| {
+            update!(self {
+                body: "",
+                is_encrypted: false,
+                data: None::<serde_json::Value>,
+                unsent_at: laravel::now().timestamp(),
+            })
+            .await?;
+
+            Reaction::query()
+                .filter(Reaction::message_id.eq(self.id))
+                .delete()
+                .await?;
+
+            Ok(())
+        })
+        .await?;
+
+        dispatch(MessageUnsent {
+            conversation_id: self.conversation_id,
+            message_id: self.id,
+            by: who,
+        })
+        .await
     }
 
     // ------------------------------------------------------------ delete for me

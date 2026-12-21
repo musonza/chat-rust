@@ -8,6 +8,12 @@
 //!   conversations someone was added to or removed from, for their inbox.
 //!   Only that participant may subscribe.
 //!
+//! And one presence channel per conversation, `chat.presence.{id}`, which
+//! tells members who else has the conversation open, and carries typing
+//! indicators as client events (whispers). Only members may join; each
+//! member's info is `{ kind, id, details }`, with `details` from the
+//! [`ParticipantDetails`](crate::ParticipantDetails) hook.
+//!
 //! Register the authorization handlers next to the app's own channels:
 //!
 //! ```ignore
@@ -22,8 +28,9 @@
 //! connection while the app broadcasts its own.
 
 use laravel::auth::{Authenticatable, Authenticated};
-use laravel::broadcast::{Channel, Channels};
+use laravel::broadcast::{Channel, Channels, Member};
 use laravel::prelude::*;
+use serde::Serialize;
 
 use crate::models::Participant;
 use crate::{Messageable, ParticipantRef};
@@ -33,6 +40,10 @@ pub const CONVERSATION_CHANNEL: &str = "chat.conversations.{conversation}";
 
 /// The pattern of a participant's own channel, without its `private-` prefix.
 pub const PARTICIPANT_CHANNEL: &str = "chat.participants.{kind}.{id}";
+
+/// The pattern of a conversation's presence channel, without its
+/// `presence-` prefix.
+pub const PRESENCE_CHANNEL: &str = "chat.presence.{conversation}";
 
 /// The private channel for conversation `id`.
 pub fn conversation_channel(id: i64) -> laravel::Result<Channel> {
@@ -62,6 +73,7 @@ where
 {
     channel.private(CONVERSATION_CHANNEL, conversation::<U>);
     channel.private(PARTICIPANT_CHANNEL, participant::<U>);
+    channel.presence(PRESENCE_CHANNEL, presence::<U>);
 }
 
 /// Members of the conversation may listen to it. Anyone who has left can't
@@ -74,6 +86,32 @@ async fn conversation<U: Authenticatable + Messageable>(
         .filter(Participant::conversation_id.eq(id) & Participant::of(&user))
         .exists()
         .await
+}
+
+/// Members of the conversation may join its presence channel. Others see
+/// them as `{ kind, id, details }`, keyed by `kind:id`.
+async fn presence<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Option<Member>> {
+    let member = Participant::query()
+        .filter(Participant::conversation_id.eq(id) & Participant::of(&user))
+        .exists()
+        .await?;
+
+    if !member {
+        return Ok(None);
+    }
+
+    let who = user.participant_ref();
+    let details = crate::participant_details([who.clone()])
+        .await?
+        .remove(&who);
+
+    Ok(Some(Member::new(
+        who.key(),
+        serde_json::json!({ "kind": who.kind, "id": who.id, "details": details }),
+    )?))
 }
 
 /// Only the participant themselves may listen to their own channel.
@@ -102,4 +140,23 @@ pub(crate) fn valid_socket_id(socket: &str) -> bool {
                 && left.bytes().all(|byte| byte.is_ascii_digit())
                 && right.bytes().all(|byte| byte.is_ascii_digit())
         })
+}
+
+/// Publishes a message that isn't an event on a conversation's channel,
+/// straight away rather than through the queue, such as a bot's streamed
+/// reply. Nothing is sent when `CHAT_BROADCAST` is off. A failed publish is
+/// reported rather than returned: a live preview is never worth failing
+/// the work it previews.
+pub(crate) async fn publish_now(conversation_id: i64, name: &str, payload: impl Serialize + Send) {
+    if !crate::events::broadcasting_enabled() {
+        return;
+    }
+
+    let sent = laravel::broadcast::private(format!("chat.conversations.{conversation_id}"))
+        .send_now(name.to_owned(), payload)
+        .await;
+
+    if let Err(error) = sent {
+        laravel::report(error);
+    }
 }

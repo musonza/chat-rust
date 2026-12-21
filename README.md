@@ -75,6 +75,11 @@ let summary = message.reaction_summary(&bob).await?;        // [{ reaction, coun
 let ids: Vec<i64> = page.iter().map(|m| m.id).collect();
 let by_message = Message::reaction_summaries(&ids, &bob).await?; // a whole page in one query
 
+// Edit and unsend: only the sender, while still a member
+let mut mine = dm.send(&alice, "Helo").await?;
+mine.edit(&alice, "Hello").await?;     // sets edited_at
+mine.unsend(&alice).await?;            // empties it for everyone, keeps its place
+
 // Delete for me: gone from Bob's messages and unread counts, still there for everyone else
 message.delete_for(&bob).await?;
 message.restore_for(&bob).await?;   // undo
@@ -84,6 +89,8 @@ message.flag(&bob, Some("spam")).await?;
 message.unflag(&bob).await?;
 let queue = Message::most_flagged(2, 50).await?; // flagged by 2+ people, most flagged first
 ```
+
+Set `CHAT_EDIT_WINDOW_MINUTES` to limit how long after sending a message can be edited or unsent (default: no limit). An unsent message stays in the timeline with an empty `body`, no `data`, no reactions and `unsent_at` set, so clients can show "message unsent" in its place; it no longer counts as unread, and bots never see it. Flags on it stay, but its text is gone, so moderators who need the text should act on `MessageFlagged` when it arrives.
 
 Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
 
@@ -111,7 +118,7 @@ Everything the crate returns (`send`, `messages_for`, the HTTP routes) carries p
 
 Only `body` is encrypted. Message `data`, conversation names and data, reactions and flag reasons are stored as sent.
 
-Broadcasts normally go through the queue, which would put each message's plain text in the jobs table. With encryption on, `MessageSent` is published to the broadcast connection straight away instead. If that publish fails (say Reverb is down), the error is reported and the send still succeeds; clients see the message when they next load the conversation.
+Broadcasts normally go through the queue, which would put each message's plain text in the jobs table. With encryption on, `MessageSent` and `MessageEdited` are published to the broadcast connection straight away instead. If that publish fails (say Reverb is down), the error is reported and the send still succeeds; clients see the message when they next load the conversation.
 
 The app refuses to boot with encryption on and no usable `APP_KEY`. Keys listed in `APP_PREVIOUS_KEYS` still decrypt older messages after a key rotation, but losing every key that encrypted a message makes it unreadable.
 
@@ -182,6 +189,35 @@ How it behaves:
 - A message from a registered bot never wakes a bot, so two bots can't reply to each other forever. A bot that is removed or unregistered before its job runs sends nothing.
 - A bot can do more than reply: `turn.conversation` is there to react, send several messages, or return `None` and act elsewhere.
 
+### Streaming replies
+
+A bot backed by a language model can show its answer while it is being written, the way chat assistants do. Call `turn.stream()`, push text as it arrives, and return the finished stream:
+
+```rust
+async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+    let mut stream = turn.stream().await;          // members see "Assistant is typing"
+    stream.status("Reading the docs…").await;      // optional progress line
+
+    let mut tokens = self.model.stream(turn.transcript()).await?;
+    while let Some(token) = tokens.next().await {
+        stream.push(token?).await;                 // batched to at most one delta per 100 ms
+    }
+
+    Ok(Some(stream.finish().await))                // saved as one ordinary message
+}
+```
+
+The stream goes out on the conversation's channel, straight to the broadcast connection rather than through the queue, and nothing is written to the database until the reply is saved:
+
+| Event | Payload | Client does |
+| --- | --- | --- |
+| `BotReplyStarted` | `conversation_id`, `stream_id`, `bot`, `reply_to` | Show an empty bubble or a typing indicator for `bot` |
+| `BotReplyStatus` | `stream_id`, `bot`, `status` | Show the status line in the bubble |
+| `BotReplyDelta` | `stream_id`, `bot`, `seq`, `delta` | Append `delta` to the bubble, in `seq` order |
+| `BotReplyEnded` | `stream_id`, `bot`, `message` | Replace the bubble with `message` (the saved reply), or drop it when `message` is `null` |
+
+`BotReplyEnded` always follows a started stream, also when the bot returns `None` or fails. A retried job streams under a new `stream_id`, so a client never appends a retry to a failed attempt. `MessageSent` for the saved reply goes out as usual too; de-duplicate by message id. The stream reaches every member's page, so it carries no more than the saved message will.
+
 ## HTTP routes
 
 A JSON API that acts as the logged-in user. Mount it with your own prefix and authentication:
@@ -212,15 +248,17 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | POST / DELETE | `/conversations/{id}/archive` | Archive / unarchive for me |
 | POST | `/conversations/{id}/messages/{message}/reactions` | React (`reaction`) |
 | DELETE | `/conversations/{id}/messages/{message}/reactions/{reaction}` | Remove my reaction |
+| PATCH | `/conversations/{id}/messages/{message}` | Edit my message (`body`) |
+| POST | `/conversations/{id}/messages/{message}/unsend` | Unsend my message for everyone |
 | DELETE | `/conversations/{id}/messages/{message}` | Delete the message for me only |
 | POST | `/conversations/{id}/messages/{message}/restore` | Undo a delete for me |
 | POST / DELETE | `/conversations/{id}/messages/{message}/flag` | Flag (optional `reason`, up to 500 characters) / withdraw my flag |
 
 Every route needs a logged-in user, and conversation routes need that user to be a member: anyone else gets a 404, so conversation ids can't be probed. Unlike the PHP routes, clients never say who they are in the request body; the sender is always the logged-in user.
 
-Errors are a `ChatError` enum with HTTP statuses attached (403 when an action needs a member or an admin, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`. The routes check membership first and answer strangers with 404, so they only see the 403s as members. New variants may be added in minor versions, so match it with a `_` arm.
+Errors are a `ChatError` enum with HTTP statuses attached (403 when an action needs a member, an admin or the message's sender, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`. The routes check membership first and answer strangers with 404, so they only see the 403s as members. New variants may be added in minor versions, so match it with a `_` arm.
 
-Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessageFlagged`, `MessageUnflagged`.
+Events, dispatched after each change commits: `ConversationStarted`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageEdited`, `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessageFlagged`, `MessageUnflagged`.
 
 ## Live updates
 
@@ -228,7 +266,8 @@ Every event except `ConversationStarted`, `MessageFlagged` and `MessageUnflagged
 
 | Channel | Who may subscribe | Events |
 | --- | --- | --- |
-| `chat.conversations.{id}` | Members of the conversation | `MessageSent` (with the whole message), `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `ParticipantsJoined`, `ParticipantsLeft` |
+| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `ParticipantsJoined`, `ParticipantsLeft`, and a bot's [streamed reply](#streaming-replies) |
+| `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
 | `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message |
 
 Register the authorization handlers with the app's channels, using the same user type as the routes:
@@ -250,6 +289,27 @@ useEcho(`chat.conversations.${id}`, ['MessageSent', 'MessagesRead', 'MessageReac
     // event.message, event.by, event.last_read_message_id, ...
 });
 ```
+
+### Typing and online status
+
+Each conversation also has a presence channel, `chat.presence.{id}`, that only members may join. Reverb tells everyone on it who else is there, and members whisper typing indicators to each other without a round trip to your app. Each member appears as `{ kind, id, details }`, with `details` from your [participant details](#participant-details) hook, under the id `kind:id` (such as `user:42`):
+
+```js
+const { channel } = useEchoPresence(`chat.presence.${id}`);
+
+useEffect(() => {
+    channel()
+        ?.here((members) => setOnline(members))
+        .joining((member) => setOnline((all) => [...all, member]))
+        .leaving((member) => setOnline((all) => all.filter((m) => m.id !== member.id)))
+        .listenForWhisper('typing', ({ id, typing }) => setTyping(id, typing));
+}, [channel]);
+
+// In the composer, at most every few seconds while the user types:
+channel()?.whisper('typing', { id: `user:${me.id}`, typing: true });
+```
+
+Whispers come from the browser, so treat them as hints: trust the sender's id from the presence member list, not from the whisper. Bots don't whisper; their `BotReplyStarted` serves as their typing indicator.
 
 Requests to the HTTP routes that carry an `X-Socket-ID` header leave that browser tab out of the broadcast, since it already has the change from the response. A malformed header is refused with a 400 before anything changes.
 
@@ -275,6 +335,9 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 | Participant details | `getParticipantDetails()` per model, called once per participant | One batched hook call per response, added to participants and message senders |
 | Bots | Any model can be a participant; replying is up to the app | A `Bot` trait: the package decides when a bot is addressed and sends its reply from a queued job |
 | Delete for one user | A flag on that user's notification row, which only exists for messages sent while they were a member | A row only when someone deletes; undoable; excluded from unread counts too |
+| Editing and unsending | Not supported | The sender edits (`edited_at`) or unsends for everyone (a placeholder stays), with an optional time limit |
+| Streaming bot replies | Not supported | `turn.stream()` shows a reply as it is written, then saves it once |
+| Typing and online status | Not supported | A presence channel per conversation, with member details and typing whispers |
 | Flagging | A boolean on each recipient's notification row, no reason, nothing for moderators | One row per report with an optional reason, no flagging your own messages, `MessageFlagged` event, and a most-flagged queue |
 
 ## Tests

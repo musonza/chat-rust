@@ -27,7 +27,7 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 
-pub use bots::{Bot, BotTurn, Bots, Incoming, RegistersBots, TranscriptLine};
+pub use bots::{Bot, BotTurn, Bots, Incoming, RegistersBots, ReplyStream, TranscriptLine};
 pub use config::{ChatConfig, MemberRemoval, Role};
 pub use details::{
     DetailsFn, DetailsFuture, DetailsMap, NoDetails, ParticipantDetails, details_fn,

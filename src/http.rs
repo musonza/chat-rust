@@ -81,6 +81,14 @@ where
         unreact::<U>,
     );
 
+    route.patch(
+        "/conversations/{conversation}/messages/{message}",
+        edit_message::<U>,
+    );
+    route.post(
+        "/conversations/{conversation}/messages/{message}/unsend",
+        unsend_message::<U>,
+    );
     route.delete(
         "/conversations/{conversation}/messages/{message}",
         delete_message::<U>,
@@ -180,6 +188,13 @@ struct SendMessage {
     #[validate(max_length(50))]
     kind: Option<String>,
     data: Option<serde_json::Value>,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+struct EditMessage {
+    #[validate(required, max_length(65535))]
+    body: String,
 }
 
 #[laravel::input]
@@ -617,6 +632,41 @@ async fn unreact<U: Authenticatable + Messageable>(
     let message = message_in(&conversation, message_id).await?;
 
     message.unreact(&me, &reaction).await?;
+
+    Ok(NoContent)
+}
+
+/// `PATCH /conversations/{conversation}/messages/{message}`: the sender
+/// replaces the message's `body`.
+async fn edit_message<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+    Valid(input): Valid<EditMessage>,
+) -> laravel::Result<Json<MessageView>> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+    let mut message = message_in(&conversation, message_id).await?;
+    message.decrypt()?;
+
+    message.edit(&me, input.body).await?;
+    let mut views = message_views(vec![message], &me).await?;
+
+    Ok(Json(views.remove(0)))
+}
+
+/// `POST /conversations/{conversation}/messages/{message}/unsend`: the
+/// sender unsends the message for everyone.
+async fn unsend_message<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+) -> laravel::Result<NoContent> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    message_in(&conversation, message_id)
+        .await?
+        .unsend(&me)
+        .await?;
 
     Ok(NoContent)
 }

@@ -118,19 +118,75 @@ impl MessageSent {
     /// rest. A failed publish is reported rather than returned, since the
     /// message is already saved.
     pub(crate) async fn publish_now(&self) {
-        if !broadcasting_enabled() || !encrypting() {
-            return;
-        }
+        publish_plaintext_now(self.conversation_id, self.broadcast_as(), self).await;
+    }
+}
 
-        let sent =
-            laravel::broadcast::private(format!("chat.conversations.{}", self.conversation_id))
-                .send_now(self.broadcast_as().to_owned(), self)
-                .to_others()
-                .await;
+/// With `CHAT_ENCRYPT_MESSAGES` on, publishes an event that carries a
+/// message's plain text straight to the broadcast connection, so the text
+/// never lands in the jobs table. Does nothing otherwise, since the event
+/// then goes through the queue as usual. A failed publish is reported
+/// rather than returned, since the change is already saved.
+async fn publish_plaintext_now(conversation_id: i64, name: &str, event: &(impl Serialize + Sync)) {
+    if !broadcasting_enabled() || !encrypting() {
+        return;
+    }
 
-        if let Err(error) = sent {
-            laravel::report(error);
-        }
+    let sent = laravel::broadcast::private(format!("chat.conversations.{conversation_id}"))
+        .send_now(name.to_owned(), event)
+        .to_others()
+        .await;
+
+    if let Err(error) = sent {
+        laravel::report(error);
+    }
+}
+
+/// The sender edited a message. Broadcast on the conversation's channel,
+/// with the whole message, like [`MessageSent`], and published without the
+/// queue when bodies are encrypted.
+#[derive(Debug, Clone, Event, Serialize)]
+#[event(broadcast)]
+pub struct MessageEdited {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    /// The message after the edit, with its body as plain text.
+    pub message: Message,
+}
+
+impl Broadcast for MessageEdited {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![conversation_channel(self.conversation_id)?])
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled() && !encrypting()
+    }
+}
+
+impl MessageEdited {
+    pub(crate) async fn publish_now(&self) {
+        publish_plaintext_now(self.conversation_id, self.broadcast_as(), self).await;
+    }
+}
+
+/// The sender unsent a message for everyone. Broadcast on the
+/// conversation's channel; clients replace the message with a placeholder.
+#[derive(Debug, Clone, Event)]
+#[event(broadcast)]
+pub struct MessageUnsent {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub by: ParticipantRef,
+}
+
+impl Broadcast for MessageUnsent {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![conversation_channel(self.conversation_id)?])
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled()
     }
 }
 

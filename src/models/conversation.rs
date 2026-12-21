@@ -351,7 +351,8 @@ impl Conversation {
 
     /// The messages `who` can see, newest first. Messages from before they
     /// cleared the conversation, and messages they deleted for themselves,
-    /// are left out.
+    /// are left out. Unsent messages stay, with an empty body and
+    /// [`unsent_at`](Message::unsent_at) set, so clients can show a placeholder.
     pub async fn messages_for(
         &self,
         who: &impl Messageable,
@@ -380,7 +381,7 @@ impl Conversation {
     }
 
     /// How many messages from others `who` has not read yet, leaving out
-    /// any they deleted for themselves.
+    /// any they deleted for themselves and any that were unsent.
     pub async fn unread_count(&self, who: &impl Messageable) -> laravel::Result<u64> {
         let participant = self.require_participation(who).await?;
         let me = participant.who();
@@ -394,6 +395,7 @@ impl Conversation {
             .filter(
                 Message::conversation_id.eq(self.id)
                     & Message::id.gt(after)
+                    & Message::unsent_at.is_null()
                     & !(Message::sender_type.eq(me.kind.as_str()) & Message::sender_id.eq(me.id))
                     & Message::id.is_not_in(Message::deleted_ids_for(&me)),
             )

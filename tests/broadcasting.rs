@@ -359,3 +359,36 @@ async fn encrypted_messages_skip_the_queue(_app: Application) -> laravel::Result
 
     Ok(())
 }
+
+#[laravel::test(app = create)]
+async fn members_join_the_presence_channel_with_their_details(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
+        .start()
+        .await?;
+    let channel = format!("presence-chat.presence.{}", conversation.id);
+
+    let granted = app
+        .post("/api/broadcasting/auth")
+        .acting_as(&ALICE)
+        .json(json!({ "socket_id": "123.456", "channel_name": channel }))
+        .await;
+    granted.assert_ok();
+    let member: serde_json::Value =
+        serde_json::from_str(granted.json()["channel_data"].as_str().unwrap()).unwrap();
+    assert_eq!(member["user_id"], "user:1");
+    assert_eq!(member["user_info"]["kind"], "user");
+    assert_eq!(member["user_info"]["id"], 1);
+    assert!(member["user_info"]["details"].is_null());
+
+    assert_eq!(subscribe(&app, &MALLORY, &channel).await, 403);
+
+    conversation
+        .remove_participants(&[BOB.participant_ref()])
+        .await?;
+    assert_eq!(subscribe(&app, &BOB, &channel).await, 403);
+
+    Ok(())
+}

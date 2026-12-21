@@ -31,6 +31,7 @@ tags:
   - name: Messages
   - name: Reactions
   - name: Moderation
+  - name: Pins and mentions
 
 paths:
   /conversations:
@@ -350,6 +351,11 @@ paths:
                   description: The message this one replies to, in the same conversation, visible to the sender and not unsent.
                   type: [integer, 'null']
                   format: int64
+                mentions:
+                  description: Ids of members the message mentions, of the logged-in user's type. Ids of non-members and of the sender are dropped.
+                  type: array
+                  maxItems: 100
+                  items: { type: integer, format: int64 }
             example:
               body: Hello!
           multipart/form-data:
@@ -675,6 +681,162 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /conversations/{conversation}/mute:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    put:
+      tags: [Conversations]
+      operationId: muteConversation
+      summary: Mute for the user
+      description: A muted conversation sends the user no unread notifications, except for messages that mention them. Muting again replaces the end time.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                minutes:
+                  description: How long to mute for. Leave it out to mute until unmuted.
+                  type: [integer, 'null']
+                  minimum: 1
+                  maximum: 525600
+      responses:
+        '200':
+          description: The user's membership, with `muted_at` and `muted_until`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Participant' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [Conversations]
+      operationId: unmuteConversation
+      summary: Unmute for the user
+      responses:
+        '200':
+          description: The user's membership.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Participant' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/pin:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    put:
+      tags: [Pins and mentions]
+      operationId: pinConversation
+      summary: Pin to the top of the user's inbox
+      description: Only the user sees it pinned. Pinning again keeps the first pin time.
+      responses:
+        '200':
+          description: The user's membership, with `pinned_at`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Participant' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Pins and mentions]
+      operationId: unpinConversation
+      summary: Unpin from the user's inbox
+      responses:
+        '200':
+          description: The user's membership.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Participant' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/pins:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Pins and mentions]
+      operationId: listPinnedMessages
+      summary: Pinned messages, most recently pinned first
+      description: Leaves out messages the user cleared or deleted for themselves.
+      responses:
+        '200':
+          description: The pinned messages.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MessageView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{conversation}/messages/{message}/pin:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Pins and mentions]
+      operationId: pinMessage
+      summary: Pin a message for everyone
+      description: Any member may pin. Pinning twice is a no-op. Broadcasts `MessagePinned`.
+      responses:
+        '204': { description: Pinned. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: The message was unsent.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [Pins and mentions]
+      operationId: unpinMessage
+      summary: Unpin a message
+      description: Any member may unpin. Broadcasts `MessageUnpinned`.
+      responses:
+        '204': { description: Unpinned. }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /mentions:
+    parameters:
+      - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Pins and mentions]
+      operationId: listMentions
+      summary: Messages that mention the user, newest first
+      description: Across the conversations the user is still in. Leaves out unsent messages, ones they deleted for themselves, and ones from before they cleared a conversation.
+      parameters:
+        - name: before
+          in: query
+          description: Only messages older than this message id.
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: The messages.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MessageView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -788,7 +950,7 @@ components:
 
     Participant:
       type: object
-      required: [id, conversation_id, messageable_type, messageable_id, role, last_read_message_id, cleared_through_message_id, archived_at, settings, created_at, updated_at]
+      required: [id, conversation_id, messageable_type, messageable_id, role, last_read_message_id, cleared_through_message_id, archived_at, settings, muted_at, muted_until, pinned_at, notified_through_message_id, created_at, updated_at]
       properties:
         id:
           description: The participant row id.
@@ -815,6 +977,19 @@ components:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         settings:
           description: Free-form per-member JSON, or `null`.
+        muted_at:
+          description: When the member muted the conversation, or `null`.
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        muted_until:
+          description: When the mute ends. `null` with `muted_at` set means until they unmute.
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        pinned_at:
+          description: When the member pinned the conversation to the top of their inbox, or `null`.
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        notified_through_message_id:
+          description: The newest message an unread notification has told the member about.
+          type: [integer, 'null']
+          format: int64
         created_at: { $ref: '#/components/schemas/Timestamp' }
         updated_at: { $ref: '#/components/schemas/Timestamp' }
 
@@ -842,13 +1017,17 @@ components:
 
     InboxEntry:
       type: object
-      required: [conversation, participant, unread_count, participants]
+      required: [conversation, participant, unread_count, unread_mention_count, participants]
       properties:
         conversation: { $ref: '#/components/schemas/Conversation' }
         participant:
           description: The logged-in user's own membership.
           allOf: [{ $ref: '#/components/schemas/Participant' }]
         unread_count:
+          type: integer
+          minimum: 0
+        unread_mention_count:
+          description: How many of the unread messages mention the user.
           type: integer
           minimum: 0
         participants:
@@ -890,7 +1069,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/Message'
         - type: object
-          required: [sender_details, reactions, flagged, attachments, reply_count, reply_to]
+          required: [sender_details, reactions, flagged, attachments, reply_count, reply_to, pinned, mentions]
           properties:
             sender_details:
               description: What the `ParticipantDetails` hook returns for the sender, or `null`.
@@ -911,6 +1090,13 @@ components:
             reply_to:
               description: A preview of the message this one replies to, or `null` when it isn't a reply or the user can't see that message.
               oneOf: [{ $ref: '#/components/schemas/ReplyPreview' }, { type: 'null' }]
+            pinned:
+              description: Whether the message is pinned in the conversation.
+              type: boolean
+            mentions:
+              description: Who the message mentions, in the order they were mentioned. Empty once unsent.
+              type: array
+              items: { $ref: '#/components/schemas/ParticipantRef' }
 
     AttachmentView:
       type: object
@@ -954,6 +1140,15 @@ components:
           minimum: 0
         unsent_at:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+
+    ParticipantRef:
+      type: object
+      required: [kind, id]
+      properties:
+        kind:
+          description: The participant's model type, such as `user` or `bot`.
+          type: string
+        id: { type: integer, format: int64 }
 
     ReactionSummary:
       type: object

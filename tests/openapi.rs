@@ -5,9 +5,13 @@ use std::collections::BTreeSet;
 
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
-/// `METHOD /path` for each `route.<method>("/path", ...)` call in `src/http.rs`.
+/// `METHOD /path` for each `route.<method>("/path", ...)` call in `src/http.rs`
+/// and its route modules.
 fn registered_routes() -> BTreeSet<String> {
-    let source = include_str!("../src/http.rs");
+    let source = concat!(
+        include_str!("../src/http.rs"),
+        include_str!("../src/http/pins_and_mutes.rs"),
+    );
     let mut routes = BTreeSet::new();
 
     for method in METHODS {

@@ -87,6 +87,14 @@ message.unflag(&bob).await?;
 let queue = Message::most_flagged(2, 50).await?; // flagged by 2+ people, most flagged first
 ```
 
-Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
+## Removing as a moderator
+
+```rust
+let removed = message.remove().await?;   // false if it was already removed
+```
+
+`remove` empties the message for everyone like an unsend (body, data, reactions, attachments, pins and mentions go) and sets `removed_at`, so clients can show "removed by a moderator" instead of "message unsent". Unlike `unsend` it checks nothing: not who sent it, whether they are still a member, or `CHAT_EDIT_WINDOW_MINUTES`. Who may moderate is up to your app, so call it only after your own check. Flags stay for the record, the message leaves `Message::most_flagged`, and `MessageRemoved` is broadcast without saying who removed it.
+
+Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged`, `message.flags()` and `message.remove()`.
 
 The [moderation queue recipe](../recipes/moderation-queue.md) builds one.

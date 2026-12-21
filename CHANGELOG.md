@@ -10,6 +10,10 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Added
 
+- `Message::remove` for moderators: empties a message for everyone like an
+  unsend, without the sender, membership or edit-window checks, and sets
+  the new `removed_at` column. Removed messages leave `most_flagged` and
+  broadcast `MessageRemoved`, which doesn't name the moderator.
 - A docs site in `docs/` (mdBook): getting started, a guide per feature,
   recipes (a live inbox, infinite scroll, read receipts, typing and
   presence, a streaming Claude assistant, a slash-command bot, unread

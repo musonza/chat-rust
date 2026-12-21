@@ -250,6 +250,29 @@ impl Broadcast for MessageUnsent {
     }
 }
 
+/// A moderator removed a message with [`Message::remove`](crate::Message::remove).
+/// Broadcast on the conversation's channel; clients replace the message
+/// with a placeholder, as for [`MessageUnsent`]. It doesn't say who removed
+/// it: the application knows that where it calls `remove`.
+#[derive(Debug, Clone, Event)]
+#[event(broadcast)]
+pub struct MessageRemoved {
+    /// The conversation it happened in.
+    pub conversation_id: i64,
+    /// The message it is about.
+    pub message_id: i64,
+}
+
+impl Broadcast for MessageRemoved {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![conversation_channel(self.conversation_id)?])
+    }
+
+    fn broadcast_when(&self) -> bool {
+        broadcasting_enabled()
+    }
+}
+
 /// A read receipt: `by` has read everything up to `last_read_message_id`.
 /// Broadcast on the conversation's channel. Sending a message also moves the
 /// sender's read position, without a separate receipt.

@@ -30,7 +30,7 @@ This crate is a redesign of [musonza/chat](https://github.com/musonza/chat) for 
 | Mentions | Not supported | Stored per mentioned member, with unread mention counts, a mentions feed and a broadcast to whoever was mentioned |
 | Pins | Not supported | Pinned messages for everyone in a conversation, and conversations pinned to the top of one member's inbox |
 | Offline notifications | Not supported | `UnreadMessages` by mail, SMS or Slack after a delay, one per burst of messages, with per-member muting |
-| Flagging | A boolean on each recipient's notification row, no reason, nothing for moderators | One row per report with an optional reason, no flagging your own messages, `MessageFlagged` event, and a most-flagged queue |
+| Flagging | A boolean on each recipient's notification row, no reason, nothing for moderators | One row per report with an optional reason, no flagging your own messages, `MessageFlagged` event, a most-flagged queue, and `remove()` for moderators |
 
 ## Moving an app across
 

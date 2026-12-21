@@ -33,7 +33,7 @@
 ## Conventions
 
 - Participants are `ParticipantRef { kind, id }` values; any app model implements `Messageable`.
-- Unsent messages stay as rows with `unsent_at` set and an empty body. Leave them out of anything counted as unread or shown to bots.
+- Unsent messages stay as rows with `unsent_at` set and an empty body. Leave them out of anything counted as unread or shown to bots. Messages a moderator removed (`Message::remove`) also have `unsent_at`, plus `removed_at`, so the same filters cover them.
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.
 - Drop NUL characters from text that is stored or searched (`crate::text::without_nul`); PostgreSQL refuses them.

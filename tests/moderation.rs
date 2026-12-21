@@ -3,10 +3,15 @@ mod common;
 use common::user;
 use laravel::event;
 use laravel::testing::prelude::*;
-use musonza_chat::events::{MessageDeletedForParticipant, MessageFlagged, MessageUnflagged};
-use musonza_chat::{
-    ChatError, InboxOptions, Message, MessagePage, NewConversation, inbox, total_unread,
+use laravel::time::ToSpan;
+use musonza_chat::events::{
+    MessageDeletedForParticipant, MessageFlagged, MessageRemoved, MessageUnflagged,
 };
+use musonza_chat::{
+    ChatError, InboxOptions, Message, MessagePage, NewConversation, OutgoingMessage, inbox,
+    mentions_of, total_unread,
+};
+use serde_json::json;
 
 fn bodies(messages: &[Message]) -> Vec<&str> {
     messages.iter().map(|m| m.body.as_str()).collect()
@@ -261,4 +266,112 @@ async fn moderators_read_flagged_messages_as_plain_text(_app: Application) -> la
     assert_eq!(bodies(&left), ["Buy now"]);
 
     Ok(())
+}
+
+fn with_edit_window() -> Application {
+    common::configure()
+        .with_env("CHAT_EDIT_WINDOW_MINUTES", "5")
+        .create()
+}
+
+#[laravel::test(app = with_edit_window)]
+async fn a_moderator_can_remove_any_message(app: Application) -> laravel::Result<()> {
+    let broadcasts = laravel::broadcast::fake();
+    let mut conversation = NewConversation::group([user(1), user(2), user(3)])
+        .start()
+        .await?;
+    let mut message = conversation
+        .send(
+            &user(1),
+            OutgoingMessage::text("Buy cheap watches @carol")
+                .data(json!({ "link": "https://spam.example" }))
+                .mention(&user(3)),
+        )
+        .await?;
+    message.react(&user(2), "👎").await?;
+    message.pin(&user(2)).await?;
+    message.flag(&user(2), Some("spam")).await?;
+
+    // The sender left, and the edit window closed: they couldn't unsend it now.
+    conversation.remove_participants(&[user(1)]).await?;
+    app.travel(10.minutes());
+
+    assert!(message.remove().await?);
+    assert!(!message.remove().await?, "removing twice is a no-op");
+    assert!(message.is_unsent());
+    assert!(message.removed_at.is_some());
+
+    let seen = conversation
+        .messages_for(&user(2), MessagePage::latest(10))
+        .await?;
+    assert_eq!(seen[0].id, message.id);
+    assert_eq!(seen[0].body, "");
+    assert!(seen[0].data.is_none());
+    assert!(seen[0].removed_at.is_some());
+    assert!(message.reactions().await?.is_empty());
+    assert!(conversation.pinned_messages(&user(2)).await?.is_empty());
+    assert!(
+        mentions_of(&user(3), MessagePage::latest(10))
+            .await?
+            .is_empty()
+    );
+    assert_eq!(conversation.unread_count(&user(3)).await?, 0);
+    assert_eq!(message.flags().await?.len(), 1, "flags stay for the record");
+
+    broadcasts.assert_broadcasted_times::<MessageRemoved>(1);
+    broadcasts.assert_broadcasted_where::<MessageRemoved>(|b| {
+        b.payload["message_id"] == message.id && b.payload.get("by").is_none()
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn removed_messages_leave_the_moderation_queue(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2), user(3)])
+        .start()
+        .await?;
+    let mut spam = conversation.send(&user(1), "Spam").await?;
+    let rude = conversation.send(&user(1), "Rude").await?;
+    for reporter in [user(2), user(3)] {
+        spam.flag(&reporter, None).await?;
+        rude.flag(&reporter, None).await?;
+    }
+    assert_eq!(Message::most_flagged(2, 10).await?.len(), 2);
+
+    spam.remove().await?;
+
+    let queue = Message::most_flagged(2, 10).await?;
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].message.id, rude.id);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn removing_an_unsent_message_keeps_when_it_was_unsent(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut conversation = NewConversation::direct(&user(1), &user(2)).start().await?;
+    let mut message = conversation.send(&user(1), "Oops").await?;
+    message.unsend(&user(1)).await?;
+    let unsent_at = message.unsent_at;
+
+    app.travel(1.hours());
+    assert!(message.remove().await?);
+    assert_eq!(message.unsent_at, unsent_at);
+    assert!(message.removed_at > unsent_at);
+    assert!(fails_with_unsent(message.edit(&user(1), "Back").await));
+
+    Ok(())
+}
+
+fn fails_with_unsent<T>(result: laravel::Result<T>) -> bool {
+    matches!(
+        result
+            .err()
+            .as_ref()
+            .and_then(|e| e.downcast_ref::<ChatError>()),
+        Some(ChatError::MessageUnsent)
+    )
 }

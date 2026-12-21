@@ -1125,7 +1125,7 @@ components:
 
     Message:
       type: object
-      required: [id, conversation_id, sender_type, sender_id, type, body, is_encrypted, data, reply_to_id, edited_at, unsent_at, created_at, updated_at]
+      required: [id, conversation_id, sender_type, sender_id, type, body, is_encrypted, data, reply_to_id, edited_at, unsent_at, removed_at, created_at, updated_at]
       properties:
         id: { type: integer, format: int64 }
         conversation_id: { type: integer, format: int64 }
@@ -1149,6 +1149,10 @@ components:
         edited_at:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         unsent_at:
+          description: When the message was unsent, or removed by a moderator. Its body is empty.
+          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        removed_at:
+          description: When a moderator removed the message, or `null`. A removed message is also unsent.
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         created_at: { $ref: '#/components/schemas/Timestamp' }
         updated_at: { $ref: '#/components/schemas/Timestamp' }

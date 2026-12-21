@@ -144,7 +144,7 @@ Files are written with the framework's storage to `CHAT_ATTACHMENTS_DISK` (the d
 
 Whether a file is an image is read from its contents, not its name or claimed type. JPEG, PNG, GIF and WebP images open in the browser; every other file, SVG included, downloads as `application/octet-stream`, so an uploaded page can't run on your domain. File names are kept for display only, as the last path segment without control or text-direction characters (which can make `exe.pdf` read as `fdp.exe`), at most 255 characters with the extension kept. A claimed type is kept only as a bare `type/subtype`. Unsending a message deletes its files. Attachments aren't encrypted by `CHAT_ENCRYPT_MESSAGES`; use an encrypted bucket if you need that.
 
-Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`.
+Listen for `MessageFlagged` to alert moderators. There is no moderation route, since who may moderate is up to the application: build one on `Message::most_flagged` and `message.flags()`, and act with `message.remove()`, which empties a message for everyone like an unsend but checks nothing (not the sender, their membership or the edit window), so call it only after your own moderator check. A removed message also gets `removed_at`, so clients can say "removed by a moderator"; it leaves `most_flagged`, keeps its flags for the record, and broadcasts `MessageRemoved`, which doesn't say who removed it.
 
 ## Mentions and pins
 
@@ -402,7 +402,7 @@ Every route needs a logged-in user, and conversation routes need that user to be
 
 Errors are a `ChatError` enum with HTTP statuses attached (403 when an action needs a member, an admin or the message's sender, 409 for a duplicate direct conversation, 422 for invalid input), so handlers can return them with `?`. The routes check membership first and answer strangers with 404, so they only see the 403s as members. New variants may be added in minor versions, so match it with a `_` arm.
 
-Events, dispatched after each change commits: `ConversationStarted`, `ConversationUpdated`, `ParticipantRoleChanged`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageEdited`, `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessagePinned`, `MessageUnpinned`, `ParticipantsMentioned`, `MessageFlagged`, `MessageUnflagged`, and the [typing and presence](#typing-and-online-status) events `ParticipantTyping` and `PresenceChanged`, which aren't stored and are published at once rather than queued.
+Events, dispatched after each change commits: `ConversationStarted`, `ConversationUpdated`, `ParticipantRoleChanged`, `ParticipantsJoined`, `ParticipantsLeft`, `MessageSent`, `MessageEdited`, `MessageUnsent`, `MessageRemoved`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessageDeletedForParticipant`, `MessageRestoredForParticipant`, `MessagePinned`, `MessageUnpinned`, `ParticipantsMentioned`, `MessageFlagged`, `MessageUnflagged`, and the [typing and presence](#typing-and-online-status) events `ParticipantTyping` and `PresenceChanged`, which aren't stored and are published at once rather than queued.
 
 ## Live updates
 
@@ -410,7 +410,7 @@ Every event except `ConversationStarted`, `MessageFlagged` and `MessageUnflagged
 
 | Channel | Who may subscribe | Events |
 | --- | --- | --- |
-| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, `ParticipantTyping`, `PresenceChanged` (when a member comes online or goes offline), and a bot's [streamed reply](#streaming-replies) |
+| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessageRemoved`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, `ParticipantTyping`, `PresenceChanged` (when a member comes online or goes offline), and a bot's [streamed reply](#streaming-replies) |
 | `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
 | `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message; `ParticipantsMentioned` when a message mentions them |
 
@@ -510,7 +510,7 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 | Mentions | Not supported | Stored per mentioned member, with unread mention counts, a mentions feed and a broadcast to whoever was mentioned |
 | Pins | Not supported | Pinned messages for everyone in a conversation, and conversations pinned to the top of one member's inbox |
 | Offline notifications | Not supported | `UnreadMessages` by mail, SMS or Slack after a delay, one per burst of messages, with per-member muting |
-| Flagging | A boolean on each recipient's notification row, no reason, nothing for moderators | One row per report with an optional reason, no flagging your own messages, `MessageFlagged` event, and a most-flagged queue |
+| Flagging | A boolean on each recipient's notification row, no reason, nothing for moderators | One row per report with an optional reason, no flagging your own messages, `MessageFlagged` event, a most-flagged queue, and `remove()` for moderators |
 
 ## Tests
 

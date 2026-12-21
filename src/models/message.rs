@@ -8,7 +8,8 @@ use serde::Serialize;
 use crate::broadcasting::dispatch;
 use crate::events::{
     MessageDeletedForParticipant, MessageEdited, MessageFlagged, MessageReactionAdded,
-    MessageReactionRemoved, MessageRestoredForParticipant, MessageUnflagged, MessageUnsent,
+    MessageReactionRemoved, MessageRemoved, MessageRestoredForParticipant, MessageUnflagged,
+    MessageUnsent,
 };
 use crate::models::{
     Attachment, Mention, MessageDeletion, MessageFlag, MessagePin, Participant, Reaction,
@@ -58,6 +59,11 @@ pub struct Message {
     /// can show "message unsent" in its place.
     #[default]
     pub unsent_at: Option<Timestamp>,
+    /// When a moderator removed the message with [`remove`](Self::remove).
+    /// A removed message is also unsent, so it is emptied and left out the
+    /// same way; this tells clients to say "removed by a moderator" instead.
+    #[default]
+    pub removed_at: Option<Timestamp>,
     /// When the message was sent.
     pub created_at: Timestamp,
     /// When the row last changed.
@@ -507,14 +513,59 @@ impl Message {
         let who = who.participant_ref();
         self.ensure_can_change(&who).await?;
 
+        self.empty(false).await?;
+
+        dispatch(MessageUnsent {
+            conversation_id: self.conversation_id,
+            message_id: self.id,
+            by: who,
+        })
+        .await
+    }
+
+    /// Removes the message for everyone, as a moderator: it is emptied
+    /// like an [unsent](Self::unsend) message and also gets
+    /// [`removed_at`](Self::removed_at). Returns whether it was newly
+    /// removed; removing it again is a no-op.
+    ///
+    /// Unlike `unsend`, this checks nothing: not who sent the message,
+    /// whether they are still a member, or the edit window. Who may
+    /// moderate is up to the application, so call it only from code that
+    /// has checked that. Flags stay, for the record, but a removed message
+    /// leaves [`most_flagged`](Self::most_flagged). Broadcasts
+    /// [`MessageRemoved`], which doesn't say who removed it.
+    pub async fn remove(&mut self) -> laravel::Result<bool> {
+        if self.removed_at.is_some() {
+            return Ok(false);
+        }
+
+        self.empty(true).await?;
+
+        dispatch(MessageRemoved {
+            conversation_id: self.conversation_id,
+            message_id: self.id,
+        })
+        .await?;
+
+        Ok(true)
+    }
+
+    /// Empties the message for everyone, keeping its row: body, data,
+    /// reactions, attachments (and their files), pins and mentions go.
+    /// `removed` also stamps `removed_at`.
+    async fn empty(&mut self, removed: bool) -> laravel::Result<()> {
         let attachments = self.attachments().await?;
+        let now = laravel::now().timestamp();
+        let unsent_at = self.unsent_at.unwrap_or(now);
+        let removed_at = removed.then_some(now);
 
         db::transaction(async |_| {
             update!(self {
                 body: "",
                 is_encrypted: false,
                 data: None::<serde_json::Value>,
-                unsent_at: laravel::now().timestamp(),
+                unsent_at: unsent_at,
+                removed_at: removed_at,
             })
             .await?;
 
@@ -528,7 +579,7 @@ impl Message {
                 .delete()
                 .await?;
 
-            // An unsent message is no longer pinned, and mentions nobody.
+            // An emptied message is no longer pinned, and mentions nobody.
             MessagePin::query()
                 .filter(MessagePin::message_id.eq(self.id))
                 .delete()
@@ -544,12 +595,7 @@ impl Message {
 
         Attachment::delete_files(&attachments).await;
 
-        dispatch(MessageUnsent {
-            conversation_id: self.conversation_id,
-            message_id: self.id,
-            by: who,
-        })
-        .await
+        Ok(())
     }
 
     // ------------------------------------------------------------ delete for me
@@ -759,15 +805,18 @@ impl Message {
     }
 
     /// A moderation queue: messages flagged by at least `min_flags` people,
-    /// most flagged first, then most recently flagged. Not exposed as a
-    /// route, since who may moderate is up to the application.
+    /// most flagged first, then most recently flagged. Messages already
+    /// [removed](Self::remove) are left out. Not exposed as a route, since
+    /// who may moderate is up to the application.
     pub async fn most_flagged(min_flags: i64, limit: i64) -> laravel::Result<Vec<FlaggedMessage>> {
         let rows = db::query!(
-            "SELECT message_id, COUNT(*) AS flags
-             FROM chat_message_flags
-             GROUP BY message_id
+            "SELECT f.message_id, COUNT(*) AS flags
+             FROM chat_message_flags f
+             JOIN chat_messages m ON m.id = f.message_id
+             WHERE m.removed_at IS NULL
+             GROUP BY f.message_id
              HAVING COUNT(*) >= {min_flags}
-             ORDER BY COUNT(*) DESC, MAX(id) DESC
+             ORDER BY COUNT(*) DESC, MAX(f.id) DESC
              LIMIT {limit}"
         )
         .select_as::<FlagCountRow>()

@@ -2,7 +2,7 @@
 
 **Goal:** let members report messages, alert your moderators when something is reported, and give moderators a page of the most-reported messages with a way to act on them.
 
-**Uses:** `message.flag`, the `MessageFlagged` event, `Message::most_flagged` and `message.flags()`.
+**Uses:** `message.flag`, the `MessageFlagged` event, `Message::most_flagged`, `message.flags()` and `message.remove()`.
 
 The package stores reports but has no moderator route, because who may moderate is up to your app.
 
@@ -45,7 +45,7 @@ async fn alert_moderators(event: Event<MessageFlagged>) -> laravel::Result<()> {
 })
 ```
 
-Copy the text now if moderators need it later: if the sender unsends the message, its text is gone, though the reports stay.
+Copy the text now if moderators need it later: if the sender unsends the message, or a moderator removes it, its text is gone, though the reports stay.
 
 ## The queue page
 
@@ -91,9 +91,33 @@ Mount it behind your login, outside the package's routes: `route.get("/moderatio
 
 What a moderator can do depends on what your app allows. Some building blocks:
 
+- **Remove the message:** `message.remove()` empties it for everyone and deletes its files, whoever sent it and however old it is. It sets `removed_at`, so clients can show "removed by a moderator", takes the message out of `most_flagged`, and broadcasts `MessageRemoved` without naming the moderator.
 - **Remove the sender from the group:** `conversation.remove_participants(&[message.sender()])`, the unchecked call for trusted code.
-- **Remove the message:** `message.unsend(&message.sender())` empties it for everyone and deletes its files, acting as the sender. It applies the sender's rules, so it fails once the sender has left or when `CHAT_EDIT_WINDOW_MINUTES` has passed; for those, hide the message in your client by its id, or update the row yourself.
 - **Hide it for one person:** `message.delete_for(&reporter)` takes it out of their timeline only.
 - **Dismiss the reports:** delete them with `MessageFlag::query().filter(MessageFlag::message_id.eq(id)).delete().await?`.
+
+A route for the first of these:
+
+```rust
+/// `POST /moderation/{message}/remove`
+pub async fn remove(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Json<Value>> {
+    ensure_moderator(&user)?;
+    let Some(mut message) = Message::find(id).await? else {
+        return Err(laravel::abort_with(404, "No such message."));
+    };
+    let removed = message.remove().await?;
+    // Record who did it here: the package doesn't keep an audit trail.
+    Ok(Json(json!({ "removed": removed })))
+}
+```
+
+In the browser, treat `MessageRemoved` like `MessageUnsent`, and check `removed_at` on loaded messages:
+
+```tsx
+{message.removed_at ? <em>Removed by a moderator</em> : message.unsent_at ? <em>Message unsent</em> : <p>{message.body}</p>}
+```
 
 Record what each moderator did in a table of your own; the package doesn't keep an audit trail.

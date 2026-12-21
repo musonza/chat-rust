@@ -15,7 +15,7 @@ pub struct Participant {
     /// The model type of the member, as in [`ParticipantRef::kind`].
     pub messageable_type: String,
     /// The participant's key, as in [`ParticipantRef::id`].
-    pub messageable_id: i64,
+    pub messageable_id: String,
     /// `member` or `admin`; see [`Role`] and [`Participant::is_admin`].
     #[default]
     pub role: String,
@@ -29,6 +29,11 @@ pub struct Participant {
     pub archived_at: Option<Timestamp>,
     /// Free-form per-member JSON, such as notification preferences.
     pub settings: Option<serde_json::Value>,
+    /// A snapshot of who the participant is, such as `{ "name": "Ada" }`,
+    /// from the resolver for their kind when they joined, or since the
+    /// last [`refresh_meta`](crate::participants::refresh_meta). `None` with
+    /// `CHAT_PARTICIPANT_META` off or no details.
+    pub meta: Option<serde_json::Value>,
     /// When the participant muted the conversation; see [`is_muted`](Self::is_muted).
     pub muted_at: Option<Timestamp>,
     /// When the mute ends. `None` with [`muted_at`](Self::muted_at) set
@@ -47,7 +52,7 @@ pub struct Participant {
 impl Participant {
     /// Who this member is.
     pub fn who(&self) -> ParticipantRef {
-        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id)
+        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id.as_str())
     }
 
     /// Whether the member is an admin of the conversation.
@@ -78,7 +83,7 @@ impl Participant {
     pub fn of(who: &impl Messageable) -> Condition {
         let who = who.participant_ref();
 
-        Participant::messageable_type.eq(who.kind) & Participant::messageable_id.eq(who.id)
+        Participant::messageable_type.eq(who.kind) & Participant::messageable_id.eq(who.id.as_str())
     }
 }
 

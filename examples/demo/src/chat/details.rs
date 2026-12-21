@@ -1,4 +1,4 @@
-use musonza_chat::{DetailsMap, ParticipantRef};
+use musonza_chat::{ParticipantId, Resolved};
 use serde_json::json;
 
 use crate::chat::ada;
@@ -14,21 +14,18 @@ fn initials(name: &str) -> String {
         .to_uppercase()
 }
 
-/// The participant details hook: one query for every user a response
-/// mentions, plus Ada, who has no table.
-pub async fn details(people: Vec<ParticipantRef>) -> laravel::Result<DetailsMap> {
-    let ids: Vec<u64> = people
-        .iter()
-        .filter(|p| p.kind == "user")
-        .map(|p| p.id as u64)
-        .collect();
+/// The resolver for `user` participants: one query for every user id the
+/// package asks about. Ids with no user aren't returned, so they can't be
+/// added to conversations.
+pub async fn users(ids: Vec<ParticipantId>) -> laravel::Result<Resolved> {
+    let ids: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
     let users = if ids.is_empty() {
         Vec::new()
     } else {
         User::query().filter(User::id.is_in(ids)).get().await?
     };
 
-    let mut map: DetailsMap = users
+    Ok(users
         .into_iter()
         .map(|user| {
             let color = COLORS[user.id as usize % COLORS.len()];
@@ -38,16 +35,19 @@ pub async fn details(people: Vec<ParticipantRef>) -> laravel::Result<DetailsMap>
                 "color": color,
                 "bot": false,
             });
-            (ParticipantRef::new("user", user.id as i64), details)
+            (ParticipantId::from(user.id), details)
         })
-        .collect();
+        .collect())
+}
 
-    if people.contains(&ada()) {
-        map.insert(
-            ada(),
-            json!({ "name": "Ada", "initials": "A", "color": "#6366f1", "bot": true }),
-        );
-    }
-
-    Ok(map)
+/// The resolver for `bot` participants: Ada, who has no table.
+pub async fn bots(ids: Vec<ParticipantId>) -> laravel::Result<Resolved> {
+    Ok(ids
+        .into_iter()
+        .filter(|id| *id == ada().id)
+        .map(|id| {
+            let details = json!({ "name": "Ada", "initials": "A", "color": "#6366f1", "bot": true });
+            (id, details)
+        })
+        .collect())
 }

@@ -8,8 +8,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .foreign_id("conversation_id")
                 .references("chat_conversations")
                 .cascade_on_delete();
-            table.string("messageable_type");
-            table.big_integer("messageable_id");
+            table.string("messageable_type").length(100);
+            table.string("messageable_id").length(191);
             // `member` or `admin`. Admins may remove members when the app's
             // removal rule is `admins`, and may change roles.
             table.string("role").length(20).default("member");
@@ -19,6 +19,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.big_integer("cleared_through_message_id").nullable();
             table.timestamp("archived_at").nullable();
             table.json("settings").nullable();
+            // A snapshot of who the participant is (name, avatar), from the
+            // resolver for their kind, so lists need no lookup to show them.
+            table.json("meta").nullable();
             table.timestamps();
 
             table

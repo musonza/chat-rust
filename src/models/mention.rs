@@ -19,7 +19,7 @@ pub struct Mention {
     /// The mentioned participant's type, as in [`ParticipantRef::kind`].
     pub messageable_type: String,
     /// The mentioned participant's id.
-    pub messageable_id: i64,
+    pub messageable_id: String,
     /// When the message was sent.
     pub created_at: Timestamp,
     /// When the row was last changed.
@@ -29,14 +29,14 @@ pub struct Mention {
 impl Mention {
     /// Who is mentioned.
     pub fn who(&self) -> ParticipantRef {
-        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id)
+        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id.as_str())
     }
 
     /// Mentions of `who`.
     pub fn of(who: &impl Messageable) -> Condition {
         let who = who.participant_ref();
 
-        Mention::messageable_type.eq(who.kind) & Mention::messageable_id.eq(who.id)
+        Mention::messageable_type.eq(who.kind) & Mention::messageable_id.eq(who.id.as_str())
     }
 
     /// Stores the mentions of a message just sent, and returns who was
@@ -68,7 +68,7 @@ impl Mention {
                 conversation_id: message.conversation_id,
                 message_id: message.id,
                 messageable_type: who.kind.as_str(),
-                messageable_id: who.id,
+                messageable_id: who.id.to_string(),
             })
             .await?;
 
@@ -152,7 +152,7 @@ fn mentioned_ids(who: &ParticipantRef, conversation_id: i64) -> laravel::db::Bui
         .select(["message_id"])
         .filter(
             laravel::db::col("messageable_type").eq(who.kind.as_str())
-                & laravel::db::col("messageable_id").eq(who.id)
+                & laravel::db::col("messageable_id").eq(who.id.as_str())
                 & laravel::db::col("conversation_id").eq(conversation_id),
         )
 }
@@ -171,7 +171,7 @@ pub async fn mentions_of(
     page: MessagePage,
 ) -> laravel::Result<Vec<Message>> {
     let me = who.participant_ref();
-    let (kind, id) = (me.kind.as_str(), me.id);
+    let (kind, id) = (me.kind.as_str(), me.id.as_str());
     let before = page.before.unwrap_or(i64::MAX);
     let limit = i64::try_from(page.limit).unwrap_or(i64::MAX);
 

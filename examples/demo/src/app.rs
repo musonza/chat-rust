@@ -1,6 +1,6 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
-use musonza_chat::{ChatServiceProvider, ParticipantDetails, RegistersBots, RegistersUnreadNotifier, details_fn};
+use musonza_chat::{ChatServiceProvider, RegistersBots, RegistersParticipantKinds, RegistersUnreadNotifier};
 
 use crate::chat::{self, Ada};
 use crate::config::services::Demo;
@@ -18,7 +18,9 @@ pub fn configure() -> ApplicationBuilder {
             providers.add(ChatServiceProvider);
         })
         .with_services(|app| {
-            app.instance_as::<dyn ParticipantDetails>(details_fn(chat::details));
+            app.chat_participants()
+                .kind("user", chat::users)
+                .kind("bot", chat::bots);
             let ada = Ada::from_config(app.config());
             app.chat_bots().add(ada);
             app.chat_notify_unread(chat::notify);

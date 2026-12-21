@@ -2,6 +2,11 @@
 //! participant is, such as a name and an avatar, so API responses can show
 //! people instead of bare ids.
 //!
+//! Resolvers registered per kind with
+//! [`app.chat_participants()`](crate::RegistersParticipantKinds::chat_participants)
+//! give details too, and also check that participants exist; prefer them.
+//! This hook still answers for kinds without a resolver.
+//!
 //! The package stores participants as a [`ParticipantRef`] (a type name and
 //! an id) and knows nothing about the application's user table. Bind an
 //! implementation of [`ParticipantDetails`] in the container and the HTTP
@@ -14,7 +19,7 @@
 //! Application::configure()
 //!     .with_services(|app| {
 //!         app.instance_as::<dyn ParticipantDetails>(details_fn(|people: Vec<ParticipantRef>| async move {
-//!             let ids: Vec<i64> = people.iter().filter(|p| p.kind == "user").map(|p| p.id).collect();
+//!             let ids: Vec<i64> = people.iter().filter(|p| p.kind == "user").filter_map(|p| p.id.parse().ok()).collect();
 //!             let users = User::query().filter(User::id.is_in(ids)).get().await?;
 //!
 //!             Ok(users
@@ -84,8 +89,9 @@ where
     }
 }
 
-/// Asks the application's [`ParticipantDetails`] hook about `people`, once,
-/// skipping duplicates. For building your own responses; the HTTP routes
+/// Details for `people`, skipping duplicates: from the resolver of each
+/// kind that has one (see [`participants`](crate::participants)), and from
+/// the application's [`ParticipantDetails`] hook for the rest, in one call. For building your own responses; the HTTP routes
 /// already call it.
 pub async fn participant_details<I>(people: I) -> laravel::Result<DetailsMap>
 where
@@ -101,7 +107,12 @@ where
         return Ok(DetailsMap::new());
     }
 
-    let hook = laravel::resolve::<dyn ParticipantDetails>().await?;
+    let (mut details, unresolved) = crate::participants::resolved_details(&people).await?;
 
-    hook.details(&people).await
+    if !unresolved.is_empty() {
+        let hook = laravel::resolve::<dyn ParticipantDetails>().await?;
+        details.extend(hook.details(&unresolved).await?);
+    }
+
+    Ok(details)
 }

@@ -8,6 +8,7 @@ The package reads these from the environment (your `.env`) when the app starts. 
 | --- | --- | --- |
 | `CHAT_MEMBER_REMOVAL` | `leave_only` | Who may remove someone else from a group: `leave_only` (nobody; members can only leave), `admins`, or `any_member`. With `admins`, only admins may add people too. An unknown value stops the app from booting. See [Conversations and members](../guides/conversations.md#adding-and-removing-members) |
 | `CHAT_NEW_MEMBERS_SEE_HISTORY` | `false` | Show people added to a group the messages sent before they joined (marked read). Off, they start at the moment they join |
+| `CHAT_PARTICIPANT_META` | `true` | Keep a snapshot of each member's details (from their kind's resolver) on the membership, so lists show names without a lookup. See [Participants and details](../guides/participant-details.md#snapshots) |
 
 ## Messages
 

@@ -80,10 +80,10 @@ paths:
               type: object
               properties:
                 participant_ids:
-                  description: The other participants.
+                  description: The other participants, of the logged-in user's kind. Each is checked by that kind's resolver.
                   type: array
                   maxItems: 500
-                  items: { type: integer, format: int64 }
+                  items: { $ref: '#/components/schemas/ParticipantIdInput' }
                   default: []
                 direct:
                   type: boolean
@@ -229,9 +229,10 @@ paths:
               required: [participant_ids]
               properties:
                 participant_ids:
+                  description: Participants of the logged-in user's kind. Each is checked by that kind's resolver.
                   type: array
                   maxItems: 500
-                  items: { type: integer, format: int64 }
+                  items: { $ref: '#/components/schemas/ParticipantIdInput' }
       responses:
         '200':
           description: The conversation with its new members.
@@ -356,7 +357,7 @@ paths:
                   description: Ids of members the message mentions, of the logged-in user's type. Ids of non-members and of the sender are dropped.
                   type: array
                   maxItems: 100
-                  items: { type: integer, format: int64 }
+                  items: { $ref: '#/components/schemas/ParticipantIdInput' }
             example:
               body: Hello!
           multipart/form-data:
@@ -942,8 +943,8 @@ components:
       name: participant
       in: path
       required: true
-      description: The participant's user id (not the participant row id).
-      schema: { type: integer, format: int64 }
+      description: The participant's id within the logged-in user's kind (not the participant row id).
+      schema: { type: string }
     Message:
       name: message
       in: path
@@ -1038,7 +1039,7 @@ components:
 
     Participant:
       type: object
-      required: [id, conversation_id, messageable_type, messageable_id, role, last_read_message_id, cleared_through_message_id, archived_at, settings, muted_at, muted_until, pinned_at, notified_through_message_id, created_at, updated_at]
+      required: [id, conversation_id, messageable_type, messageable_id, role, last_read_message_id, cleared_through_message_id, archived_at, settings, muted_at, muted_until, pinned_at, notified_through_message_id, meta, created_at, updated_at]
       properties:
         id:
           description: The participant row id.
@@ -1049,9 +1050,8 @@ components:
           description: The member's model type, such as `user` or `bot`.
           type: string
         messageable_id:
-          description: The member's id.
-          type: integer
-          format: int64
+          description: The member's id within their kind, always a string.
+          type: string
         role: { $ref: '#/components/schemas/Role' }
         last_read_message_id:
           description: The newest message the member has read. Later messages from others are unread.
@@ -1065,6 +1065,8 @@ components:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         settings:
           description: Free-form per-member JSON, or `null`.
+        meta:
+          description: A snapshot of who the member is, from their kind's resolver when they joined, or `null`. Off with `CHAT_PARTICIPANT_META=false`.
         muted_at:
           description: When the member muted the conversation, or `null`.
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
@@ -1130,7 +1132,7 @@ components:
         id: { type: integer, format: int64 }
         conversation_id: { type: integer, format: int64 }
         sender_type: { type: string }
-        sender_id: { type: integer, format: int64 }
+        sender_id: { type: string, description: "The sender's id within their kind, always a string." }
         type:
           description: The message type, such as `text`.
           type: string
@@ -1222,7 +1224,7 @@ components:
       properties:
         id: { type: integer, format: int64 }
         sender_type: { type: string }
-        sender_id: { type: integer, format: int64 }
+        sender_id: { type: string, description: "The sender's id within their kind, always a string." }
         type: { type: string }
         body:
           description: The first 200 characters of the plain text. Empty when unsent.
@@ -1240,7 +1242,15 @@ components:
         kind:
           description: The participant's model type, such as `user` or `bot`.
           type: string
-        id: { type: integer, format: int64 }
+        id:
+          description: The participant's id within their kind, always a string, such as `"42"` or a UUID.
+          type: string
+
+    ParticipantIdInput:
+      description: A participant id, as a string or an integer.
+      oneOf:
+        - { type: string, minLength: 1, maxLength: 191 }
+        - { type: integer, format: int64 }
 
     PresenceStatus:
       type: object

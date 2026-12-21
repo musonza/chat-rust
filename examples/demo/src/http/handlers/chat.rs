@@ -12,13 +12,13 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     let people: Vec<_> = users
         .iter()
         .filter(|other| other.id != user.id)
-        .map(|other| json!({ "kind": "user", "id": other.id, "name": other.name }))
+        .map(|other| json!({ "kind": "user", "id": other.id.to_string(), "name": other.name }))
         .collect();
 
     Ok(inertia::render(
         "Chat",
         props! {
-            me => json!({ "kind": "user", "id": user.id, "name": user.name }),
+            me => json!({ "kind": "user", "id": user.id.to_string(), "name": user.name }),
             people => people,
             bot => json!({ "kind": ada().kind, "id": ada().id, "name": "Ada" }),
         },

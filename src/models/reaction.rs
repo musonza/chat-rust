@@ -15,7 +15,7 @@ pub struct Reaction {
     /// The model type of the participant who reacted, as in [`ParticipantRef::kind`].
     pub messageable_type: String,
     /// The participant's key, as in [`ParticipantRef::id`].
-    pub messageable_id: i64,
+    pub messageable_id: String,
     /// The reaction, 1 to 50 characters, usually an emoji.
     pub reaction: String,
     /// When the row was created.
@@ -27,13 +27,13 @@ pub struct Reaction {
 impl Reaction {
     /// Who reacted.
     pub fn who(&self) -> ParticipantRef {
-        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id)
+        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id.as_str())
     }
 
     /// Reactions left by `who`.
     pub fn by(who: &impl Messageable) -> Condition {
         let who = who.participant_ref();
 
-        Reaction::messageable_type.eq(who.kind) & Reaction::messageable_id.eq(who.id)
+        Reaction::messageable_type.eq(who.kind) & Reaction::messageable_id.eq(who.id.as_str())
     }
 }

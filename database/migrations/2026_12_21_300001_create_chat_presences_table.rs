@@ -5,8 +5,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .create("chat_presences", |table| {
             table.id();
             // Who: one row per participant, across all conversations.
-            table.string("messageable_type");
-            table.big_integer("messageable_id");
+            table.string("messageable_type").length(100);
+            table.string("messageable_id").length(191);
             // Their latest heartbeat, or when they went offline.
             table.timestamp("last_seen_at");
             // They count as online until this moment, unless a heartbeat

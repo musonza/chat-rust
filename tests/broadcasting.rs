@@ -67,7 +67,7 @@ async fn a_new_message_goes_to_the_conversation_channel(_app: Application) -> la
             && b.payload["message"]["id"] == sent.id
             && b.payload["message"]["body"] == "Hello"
             && b.payload["message"]["type"] == "text"
-            && b.payload["sender"] == json!({ "kind": "user", "id": 1 })
+            && b.payload["sender"] == json!({ "kind": "user", "id": "1" })
             && b.socket.is_none()
     });
 
@@ -98,7 +98,7 @@ async fn renames_and_role_changes_are_broadcast(_app: Application) -> laravel::R
     broadcasts.assert_broadcasted_times::<ParticipantRoleChanged>(1);
     broadcasts.assert_broadcasted_where::<ParticipantRoleChanged>(|b| {
         b.channels == [channel.clone()]
-            && b.payload["participant"] == json!({ "kind": "user", "id": 2 })
+            && b.payload["participant"] == json!({ "kind": "user", "id": "2" })
             && b.payload["role"] == "admin"
     });
 
@@ -121,7 +121,7 @@ async fn reactions_are_broadcast(_app: Application) -> laravel::Result<()> {
         b.channels == [channel.clone()]
             && b.payload["reaction"] == "👍"
             && b.payload["message_id"] == message.id
-            && b.payload["by"]["id"] == 2
+            && b.payload["by"]["id"] == "2"
     });
     broadcasts.assert_broadcasted_times::<MessageReactionRemoved>(1);
 
@@ -171,7 +171,7 @@ async fn reading_sends_one_receipt_per_new_position(_app: Application) -> larave
             && b.payload
                 == json!({
                     "conversation_id": conversation.id,
-                    "by": { "kind": "user", "id": 2 },
+                    "by": { "kind": "user", "id": "2" },
                     "last_read_message_id": last.id,
                 })
     });
@@ -204,16 +204,16 @@ async fn joining_and_leaving_reach_each_members_own_channel(
     });
     broadcasts.assert_broadcasted_where::<ParticipantsLeft>(|b| {
         b.channels == [channel.clone(), "private-chat.participants.user.2".into()]
-            && b.payload["participants"] == json!([{ "kind": "user", "id": 2 }])
+            && b.payload["participants"] == json!([{ "kind": "user", "id": "2" }])
     });
 
     Ok(())
 }
 
 #[laravel::test(app = create)]
-async fn a_kind_that_cant_name_a_channel_is_left_out(_app: Application) -> laravel::Result<()> {
+async fn odd_kinds_and_ids_get_an_encoded_channel(_app: Application) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
-    let odd = musonza_chat::ParticipantRef::new("App\\User", 9);
+    let odd = musonza_chat::ParticipantRef::new("App\\User", "ada.l@example.com");
     let conversation = NewConversation::group([user(1), odd]).start().await?;
 
     broadcasts.assert_broadcasted_where::<ParticipantsJoined>(|b| {
@@ -221,8 +221,30 @@ async fn a_kind_that_cant_name_a_channel_is_left_out(_app: Application) -> larav
             == [
                 format!("private-chat.conversations.{}", conversation.id),
                 "private-chat.participants.user.1".into(),
+                "private-chat.participants.App=5CUser.ada=2El@example=2Ecom".into(),
             ]
     });
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn long_and_odd_ids_still_name_a_channel(_app: Application) -> laravel::Result<()> {
+    use musonza_chat::ParticipantRef;
+    use musonza_chat::broadcasting::{channel_segment, participant_channel};
+
+    let ada = ParticipantRef::new("user", "ada.l@example.com");
+    let channel = participant_channel(&ada).unwrap();
+    assert_eq!(
+        channel.name(),
+        "chat.participants.user.ada=2El@example=2Ecom"
+    );
+
+    // Long ids become a fixed-length hash that no written-out id can match.
+    let long = "x".repeat(150);
+    let segment = channel_segment(&long);
+    assert!(segment.starts_with("=H") && segment.len() == 34);
+    assert!(participant_channel(&ParticipantRef::new("user", long)).is_some());
 
     Ok(())
 }
@@ -386,7 +408,7 @@ async fn encrypted_messages_skip_the_queue(_app: Application) -> laravel::Result
     assert_eq!(published.payload["message"]["body"], "Secret");
     assert_eq!(
         published.payload["sender"],
-        json!({ "kind": "user", "id": 1 })
+        json!({ "kind": "user", "id": "1" })
     );
 
     Ok(())
@@ -412,7 +434,7 @@ async fn members_join_the_presence_channel_with_their_details(
         serde_json::from_str(granted.json()["channel_data"].as_str().unwrap()).unwrap();
     assert_eq!(member["user_id"], "user:1");
     assert_eq!(member["user_info"]["kind"], "user");
-    assert_eq!(member["user_info"]["id"], 1);
+    assert_eq!(member["user_info"]["id"], "1");
     assert!(member["user_info"]["details"].is_null());
 
     assert_eq!(subscribe(&app, &MALLORY, &channel).await, 403);

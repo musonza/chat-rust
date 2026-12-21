@@ -50,7 +50,7 @@ use musonza_chat::{Messageable, ParticipantRef};
 
 impl Messageable for User {
     fn participant_ref(&self) -> ParticipantRef {
-        ParticipantRef::new("user", self.id as i64)
+        ParticipantRef::new("user", self.id)
     }
 }
 ```

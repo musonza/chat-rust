@@ -158,7 +158,7 @@ async fn visible_everywhere(who: &impl Messageable) -> laravel::Result<Condition
         .select(["conversation_id"])
         .filter(
             db::col("messageable_type").eq(me.kind.as_str())
-                & db::col("messageable_id").eq(me.id)
+                & db::col("messageable_id").eq(me.id.as_str())
                 & db::col("cleared_through_message_id").is_null(),
         );
 

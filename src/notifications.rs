@@ -386,7 +386,7 @@ async fn notify_one(
     let unread = Message::conversation_id.eq(conversation.id)
         & Message::id.gt(read_through)
         & Message::unsent_at.is_null()
-        & !(Message::sender_type.eq(me.kind.as_str()) & Message::sender_id.eq(me.id))
+        & !(Message::sender_type.eq(me.kind.as_str()) & Message::sender_id.eq(me.id.as_str()))
         & Message::id.is_not_in(Message::deleted_ids_for(&me));
 
     let mut messages = Message::query()

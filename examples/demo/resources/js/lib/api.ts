@@ -4,7 +4,8 @@ import { echo } from '@laravel/echo-react';
 
 export interface Ref {
     kind: string;
-    id: number;
+    /** Participant ids are strings in the API, such as "42". */
+    id: string;
 }
 
 export interface Details {
@@ -18,7 +19,7 @@ export interface Participant {
     id: number;
     conversation_id: number;
     messageable_type: string;
-    messageable_id: number;
+    messageable_id: string;
     role: string;
     last_read_message_id: number | null;
     muted_at?: string | null;
@@ -80,7 +81,7 @@ export function demoUpload(message: Pick<Message, 'data'>): DemoUpload | null {
 export interface ReplyPreview {
     id: number;
     sender_type: string;
-    sender_id: number;
+    sender_id: string;
     type: string;
     body: string;
     attachment_count: number;
@@ -91,7 +92,7 @@ export interface Message {
     id: number;
     conversation_id: number;
     sender_type: string;
-    sender_id: number;
+    sender_id: string;
     type: string;
     body: string;
     data: unknown;

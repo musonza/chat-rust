@@ -123,7 +123,7 @@ async fn unread_by_conversation(
     mentions_only: bool,
 ) -> laravel::Result<HashMap<i64, i64>> {
     let who = who.participant_ref();
-    let (kind, id) = (who.kind.as_str(), who.id);
+    let (kind, id) = (who.kind.as_str(), who.id.as_str());
     let mentions_only = i64::from(mentions_only);
 
     let rows = db::query!(

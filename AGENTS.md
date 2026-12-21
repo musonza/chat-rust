@@ -23,16 +23,18 @@
 - `src/http.rs`: routes that act as the logged-in user; non-members get 404. `src/http/pins_and_mutes.rs` holds the mute, pin and mentions routes. `openapi.yaml` documents them all.
 - `src/notifications.rs`: the `UnreadNotifier` hook, `UnreadMessages` (a ready-made notification) and the delayed `NotifyUnread` job. `notified_through_message_id` on participants makes one notification per burst.
 - `src/presence.rs`: online status and last seen from heartbeats (`chat_presences`, the `Presence` model); `PresenceChanged` goes to every conversation channel of the person. Typing is `Conversation::typing` (`ParticipantTyping`). Both publish at once (`#[event(broadcast(immediately))]`) and report a failed publish instead of returning it. `src/http/presence.rs` holds their routes.
-- `src/details.rs`: the `ParticipantDetails` hook for names and avatars.
+- `src/participants.rs`: per-kind `ParticipantResolver`s (`app.chat_participants()`), `check` (run before anyone joins), `cached`, `fail_open`, `accept_if`, and `refresh_meta` for the `meta` snapshot on memberships.
+- `src/details.rs`: `participant_details` (resolvers first) and the older `ParticipantDetails` hook, used for kinds without a resolver.
 - `src/bots.rs`: the `Bot` trait, the `Bots` registry, the `ReplyAsBot` job and `ReplyStream` (streamed replies, published with `broadcasting::publish_now`).
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.
 - `src/broadcasting.rs`: channel names (including the `chat.presence.{id}` presence channel), subscription authorization, `dispatch`, which leaves out the requesting browser tab, and `publish_now` for one-off broadcasts that skip the queue.
-- `database/migrations/`: one file per table or change, dated (`2026_12_20_00000N`, then later dates for later changes). Never edit a shipped migration; add one.
+- `database/migrations/`: one file per table or change, dated (`2026_12_20_00000N`, then later dates for later changes). Never edit a migration that has shipped in a release (none has yet; 0.1.0 is unreleased); add one.
 - `tests/`: one file per feature, sharing `tests/common/mod.rs`. `tests/fuzz_*.rs` draw generated input from `tests/common/fuzz.rs` (`FUZZ_SEED`, `FUZZ_CASES`); `tests/load_broadcasting.rs` runs against a stand-in Reverb (`CHAT_LOAD_SCALE`), one port per test because the framework's HTTP client pools connections across test runtimes.
 
 ## Conventions
 
-- Participants are `ParticipantRef { kind, id }` values; any app model implements `Messageable`.
+- Participants are `ParticipantRef { kind, id }` values, with `id` a `ParticipantId` (text); any app model implements `Messageable`, and participants needn't be rows in the app's database. Store ids with `.to_string()` / compare with `.as_str()`. Anything that adds people must go through `participants::check` first, outside the transaction.
+- Build participant channel names with `broadcasting::participant_channel` (it encodes kind and id), never by hand.
 - Unsent messages stay as rows with `unsent_at` set and an empty body. Leave them out of anything counted as unread or shown to bots. Messages a moderator removed (`Message::remove`) also have `unsent_at`, plus `removed_at`, so the same filters cover them.
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.

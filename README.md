@@ -201,6 +201,8 @@ An unknown value stops the app from booting. In code, `conversation.remove_parti
 
 People added to a group start at the moment they join: messages sent before then are hidden from them, as if they had cleared the conversation. Someone removed and added back doesn't see what was said while they were out. Set `CHAT_NEW_MEMBERS_SEE_HISTORY=true` to show new members the whole history instead (it is still marked read).
 
+Who can be added at all is up to the resolver for each participant kind; see [Participant details](#participant-details).
+
 Only admins can rename a group or replace its `data`: `conversation.update_details_as(&actor, ConversationChanges::new().name("Trip"))` checks, and `update_details` is unchecked for trusted code. In a direct conversation either person may. A group started without `created_by`, or whose admins have all left, has no admin, so only your own code can change it; promote someone with `set_role_unchecked` if you need to.
 
 The `data` of a conversation or message may be at most `CHAT_MAX_DATA_BYTES` as JSON (default 16384, 16 KiB; `0` for no limit). Larger values are refused with `ChatError::DataTooLarge` (a 422 from the routes), whether they come through the routes or your own code.
@@ -254,26 +256,89 @@ The app refuses to boot with encryption on and no usable `APP_KEY`. Keys listed 
 
 ## Participant details
 
-The crate only knows participants as a type and an id. To show names and avatars, bind a `ParticipantDetails` hook; the HTTP routes then add `details` to every participant (in conversations and inbox entries) and `sender_details` to every message:
+A participant is a kind and an id: `ParticipantRef::new("user", 42)`. The id is a `ParticipantId`, stored as text, so it can be an integer key, a UUID or any string, and the participant doesn't have to be a row in your database at all: a contact in a CRM, a Slack member or a phone number works the same way.
+
+```rust
+ParticipantRef::new("user", 42);                 // an integer key
+ParticipantRef::new("user", user.uuid);          // a UUID (with the `uuid` feature, or `.to_string()`)
+ParticipantRef::new("contact", "c_81f2");         // someone in another service
+ParticipantRef::new("phone", "+263771234567");    // no record anywhere
+```
+
+`ParticipantId::from(42)` and `ParticipantId::from("42")` are the same id. JSON always carries ids as strings (`"messageable_id": "42"`), so large integer keys reach JavaScript intact; the HTTP routes accept a number or a string. Use `id.parse::<i64>()` (or your key type) to get your key back. Ids are at most 191 characters, kinds at most 100, and neither may be empty or hold control characters.
+
+### Resolvers: who exists, and who they are
+
+Register a resolver per kind. The package then checks every participant before they join a conversation, and asks the resolver for the names and avatars it shows:
+
+```rust
+use musonza_chat::participants::{accept_if, cached, fail_open};
+use musonza_chat::{ParticipantId, RegistersParticipantKinds, Resolved};
+
+Application::configure()
+    .with_services(|app| {
+        app.chat_participants()
+            // The app's users: one query for the whole batch.
+            .kind("user", |ids: Vec<ParticipantId>| async move {
+                let ids: Vec<i64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+                let users = User::query().filter(User::id.is_in(ids)).get().await?;
+                Ok(users
+                    .into_iter()
+                    .map(|u| (u.id.into(), json!({ "name": u.name, "avatar": u.avatar_url })))
+                    .collect::<Resolved>())
+            })
+            // Contacts in another service: cached for five minutes, and let
+            // through unchecked while the service is down.
+            .kind("contact", fail_open(cached(Duration::from_secs(300), crm_contacts)))
+            // Phone numbers: the shape is all there is to check.
+            .kind("phone", accept_if(|id: &ParticipantId| is_e164(id.as_str())));
+    })
+```
+
+A resolver gets a batch of ids of one kind, without duplicates, and returns the ones that exist, each with its details (`null` for none). Any id it leaves out doesn't exist, and adding it fails with `ChatError::UnknownParticipant` (422). The HTTP routes add the details to every participant (`details`) and message (`sender_details`).
+
+- **No resolvers registered:** every well-formed participant is accepted, and details come from the `ParticipantDetails` hook below.
+- **Some registered:** a kind without a resolver is refused, except your registered [bots](#bots).
+- **A resolver fails:** by default the change is refused with `ChatError::ParticipantLookupFailed` (503), so nobody unchecked gets in. Wrap it in `fail_open(..)` to report the error and let the ids through instead. Reads never fail: a failing resolver just gives no details.
+- **`cached(ttl, resolver)`** keeps what the resolver finds in the app's default cache and asks only for ids it doesn't have. Ids it didn't find aren't cached, so new people show up at once.
+
+For a resolver you want to test or reuse, implement the trait on a type:
+
+```rust
+use musonza_chat::{ParticipantId, ParticipantResolver};
+use musonza_chat::participants::ResolveFuture;
+
+struct SlackMembers { client: SlackClient }
+
+impl ParticipantResolver for SlackMembers {
+    fn resolve<'a>(&'a self, _kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a> {
+        Box::pin(async move { self.client.users_info(ids).await })
+    }
+}
+```
+
+Call `musonza_chat::participants::check(&people).await?` to run the same check in your own code, and `musonza_chat::participant_details(people).await?` for details in your own responses.
+
+### Snapshots
+
+When someone joins a conversation, what their resolver returned is stored with the membership as `meta`, so member lists and inboxes show names without calling the resolver. Snapshots don't follow later changes by themselves: when someone renames themselves, call `musonza_chat::participants::refresh_meta(&[who]).await?`, for example from a listener on your own user-updated event. Set `CHAT_PARTICIPANT_META=false` to keep no snapshots and always ask the resolvers.
+
+### The details hook
+
+Kinds without a resolver get details from the `ParticipantDetails` hook, if you bind one. It predates resolvers and doesn't check that anyone exists:
 
 ```rust
 use musonza_chat::{DetailsMap, ParticipantDetails, ParticipantRef, details_fn};
 
-Application::configure()
-    .with_services(|app| {
-        app.instance_as::<dyn ParticipantDetails>(details_fn(|people: Vec<ParticipantRef>| async move {
-            let ids: Vec<i64> = people.iter().filter(|p| p.kind == "user").map(|p| p.id).collect();
-            let users = User::query().filter(User::id.is_in(ids)).get().await?;
-
-            Ok(users
-                .into_iter()
-                .map(|u| (ParticipantRef::new("user", u.id), json!({ "name": u.name, "avatar": u.avatar_url })))
-                .collect::<DetailsMap>())
-        }));
-    })
+app.instance_as::<dyn ParticipantDetails>(details_fn(|people: Vec<ParticipantRef>| async move {
+    let ids: Vec<i64> = people.iter().filter(|p| p.kind == "user").filter_map(|p| p.id.parse().ok()).collect();
+    let users = User::query().filter(User::id.is_in(ids)).get().await?;
+    Ok(users
+        .into_iter()
+        .map(|u| (ParticipantRef::new("user", u.id), json!({ "name": u.name })))
+        .collect::<DetailsMap>())
+}));
 ```
-
-The hook gets every participant a response mentions in one call, without duplicates, so it can load them in one query. Anyone it leaves out gets `null`, which is also what everyone gets until you bind a hook. For your own responses, `musonza_chat::participant_details(people).await?` calls the same hook. You can also implement the `ParticipantDetails` trait on a struct instead of using `details_fn`.
 
 ## Bots
 
@@ -365,10 +430,10 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | Method | Path | Does |
 | --- | --- | --- |
 | GET | `/conversations?archived=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts and each conversation's participants |
-| POST | `/conversations` | Start a group (`participant_ids`, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
+| POST | `/conversations` | Start a group (`participant_ids`, strings or numbers, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
 | GET | `/conversations/{id}` | Conversation, participants, unread count |
 | PATCH | `/conversations/{id}` | Rename or replace data (`name`, `data`); admins only in a group |
-| POST | `/conversations/{id}/participants` | Add members (`participant_ids`); admins only when `CHAT_MEMBER_REMOVAL=admins` |
+| POST | `/conversations/{id}/participants` | Add members (`participant_ids`, checked by the kind's resolver); admins only when `CHAT_MEMBER_REMOVAL=admins` |
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
 | GET | `/messages/search?q=&conversation_id=&before=&limit=` | Search messages I can see, newest first, across my conversations or in one |
@@ -412,7 +477,7 @@ Every event except `ConversationStarted`, `MessageFlagged` and `MessageUnflagged
 | --- | --- | --- |
 | `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessageRemoved`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, `ParticipantTyping`, `PresenceChanged` (when a member comes online or goes offline), and a bot's [streamed reply](#streaming-replies) |
 | `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
-| `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message; `ParticipantsMentioned` when a message mentions them |
+| `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` (kind and id written with `broadcasting::channel_segment`, so `ada.l@example.com` becomes `ada=2El@example=2Ecom`) | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message; `ParticipantsMentioned` when a message mentions them |
 
 Register the authorization handlers with the app's channels, using the same user type as the routes:
 
@@ -497,7 +562,8 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 | HTTP routes | Participant passed in the request; no membership checks | Logged-in user only; members only |
 | Removing members | Any member can remove anyone | Leave-only by default; `admins` (who then also control adding) or `any_member` by config |
 | Encrypted bodies | `encrypt_messages` config | `CHAT_ENCRYPT_MESSAGES`, with the same `is_encrypted` hybrid mode, and a boot check for a missing key |
-| Participant details | `getParticipantDetails()` per model, called once per participant | One batched hook call per response, added to participants and message senders |
+| Participant keys | Eloquent morphs with integer keys; every participant is a model in the app's database | Any id (integer, UUID or string), stored as text; participants can live outside the app, such as CRM contacts or phone numbers |
+| Participant details | `getParticipantDetails()` per model, called once per participant | One batched resolver call per kind, which also checks the participant exists before they join, with optional caching, a per-kind choice to refuse or allow when it fails, and a stored snapshot so member lists need no lookup |
 | Bots | Any model can be a participant; replying is up to the app | A `Bot` trait: the package decides when a bot is addressed and sends its reply from a queued job |
 | Delete for one user | A flag on that user's notification row, which only exists for messages sent while they were a member | A row only when someone deletes; undoable; excluded from unread counts too |
 | Attachments | A message type and your own `data`; storing files is up to the app | Files stored with the framework's storage, signed expiring links, images detected by content, deleted on unsend |

@@ -10,7 +10,7 @@ pub async fn notify(unread: UnreadMessages) -> laravel::Result<()> {
     if unread.recipient.kind != "user" {
         return Ok(());
     }
-    let Some(user) = User::find(unread.recipient.id as u64).await? else {
+    let Some(user) = User::find(unread.recipient.id.parse::<u64>()?).await? else {
         return Ok(());
     };
 

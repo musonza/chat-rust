@@ -20,7 +20,7 @@ pub struct MessagePin {
     /// The type of the participant who pinned it.
     pub pinned_by_type: String,
     /// The id of the participant who pinned it.
-    pub pinned_by_id: i64,
+    pub pinned_by_id: String,
     /// When it was pinned.
     pub created_at: Timestamp,
     /// When the row was last changed.
@@ -30,7 +30,7 @@ pub struct MessagePin {
 impl MessagePin {
     /// Who pinned the message.
     pub fn pinned_by(&self) -> ParticipantRef {
-        ParticipantRef::new(self.pinned_by_type.clone(), self.pinned_by_id)
+        ParticipantRef::new(self.pinned_by_type.clone(), self.pinned_by_id.as_str())
     }
 }
 
@@ -54,7 +54,7 @@ impl Message {
             conversation_id: self.conversation_id,
             message_id: self.id,
             pinned_by_type: who.kind.as_str(),
-            pinned_by_id: who.id,
+            pinned_by_id: who.id.to_string(),
         })
         .await;
 

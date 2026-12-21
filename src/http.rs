@@ -25,7 +25,7 @@ use laravel::config::Section;
 use laravel::http::{Created, Next, NoContent, Request, Response, UploadedFile};
 use laravel::prelude::*;
 use laravel::storage::FileResponse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -36,8 +36,8 @@ use crate::models::attachment::INLINE_IMAGES;
 use crate::{
     Attachment, ChatConfig, ChatError, Conversation, ConversationChanges, DetailsMap, InboxEntry,
     InboxOptions, Message, MessagePage, MessageSearch, Messageable, NewAttachment, NewConversation,
-    OutgoingMessage, Participant, ParticipantRef, ReactionSummary, ReplyPreview, Role, inbox,
-    participant_details, search_messages,
+    OutgoingMessage, Participant, ParticipantId, ParticipantRef, ReactionSummary, ReplyPreview,
+    Role, inbox, participant_details, search_messages,
 };
 
 /// Registers the chat routes for the user type `U`.
@@ -159,7 +159,7 @@ struct StoreConversation {
     /// The other participants; the logged-in user is always included.
     #[serde(default)]
     #[validate(max_items(500))]
-    participant_ids: Vec<i64>,
+    participant_ids: Vec<serde_json::Value>,
     #[serde(default)]
     direct: bool,
     #[serde(default)]
@@ -181,7 +181,7 @@ struct UpdateConversation {
 #[validate(anyone)]
 struct AddParticipants {
     #[validate(required, max_items(500))]
-    participant_ids: Vec<i64>,
+    participant_ids: Vec<serde_json::Value>,
 }
 
 #[laravel::input]
@@ -228,7 +228,7 @@ struct SendMessage {
     /// Ids of members the message mentions, of the logged-in user's type.
     #[serde(default)]
     #[validate(max_items(100))]
-    mentions: Vec<i64>,
+    mentions: Vec<serde_json::Value>,
 }
 
 #[laravel::input]
@@ -336,10 +336,79 @@ async fn message_in(conversation: &Conversation, id: i64) -> laravel::Result<Mes
         .await
 }
 
-fn same_kind(me: &ParticipantRef, ids: &[i64]) -> Vec<ParticipantRef> {
+/// Participants of the logged-in user's kind with the given ids, each a
+/// JSON string or integer.
+fn same_kind(
+    me: &ParticipantRef,
+    ids: &[serde_json::Value],
+) -> laravel::Result<Vec<ParticipantRef>> {
     ids.iter()
-        .map(|id| ParticipantRef::new(me.kind.clone(), *id))
+        .map(|id| {
+            let id = match id {
+                serde_json::Value::String(id) => ParticipantId::from(id),
+                serde_json::Value::Number(n) if n.is_i64() || n.is_u64() => {
+                    ParticipantId::from(n.to_string())
+                }
+                other => {
+                    return Err(
+                        ChatError::InvalidParticipant(format!("{}:{other}", me.kind)).into(),
+                    );
+                }
+            };
+            Ok(ParticipantRef::new(me.kind.clone(), id))
+        })
         .collect()
+}
+
+/// Details for members: the snapshot stored with each membership when
+/// there is one, and the resolvers or details hook for the rest, in one
+/// call.
+async fn member_details(participants: &[Participant]) -> laravel::Result<DetailsMap> {
+    let missing = participants
+        .iter()
+        .filter(|p| p.meta.is_none())
+        .map(Participant::who);
+    let mut details = participant_details(missing).await?;
+
+    for participant in participants {
+        if let Some(meta) = &participant.meta {
+            details.insert(participant.who(), meta.clone());
+        }
+    }
+
+    Ok(details)
+}
+
+/// Details for the senders of `messages`, from their memberships'
+/// snapshots where possible.
+async fn sender_details(messages: &[Message]) -> laravel::Result<DetailsMap> {
+    let mut conversation_ids: Vec<i64> = messages.iter().map(|m| m.conversation_id).collect();
+    conversation_ids.sort_unstable();
+    conversation_ids.dedup();
+
+    let mut details = DetailsMap::new();
+    if !conversation_ids.is_empty() {
+        let senders: HashSet<ParticipantRef> = messages.iter().map(Message::sender).collect();
+        let members = Participant::query()
+            .filter(Participant::conversation_id.is_in(conversation_ids))
+            .get()
+            .await?;
+        for member in members {
+            let who = member.who();
+            if let (Some(meta), true) = (member.meta, senders.contains(&who)) {
+                details.insert(who, meta);
+            }
+        }
+    }
+
+    let missing: Vec<ParticipantRef> = messages
+        .iter()
+        .map(Message::sender)
+        .filter(|who| !details.contains_key(who))
+        .collect();
+    details.extend(participant_details(missing).await?);
+
+    Ok(details)
 }
 
 fn with_details(participants: Vec<Participant>, details: &DetailsMap) -> Vec<ParticipantView> {
@@ -360,7 +429,7 @@ async fn view(
     me: &ParticipantRef,
 ) -> laravel::Result<ConversationView> {
     let participants = conversation.participants().await?;
-    let details = participant_details(participants.iter().map(Participant::who)).await?;
+    let details = member_details(&participants).await?;
     let unread_count = conversation.unread_count(me).await?;
 
     Ok(ConversationView {
@@ -379,7 +448,7 @@ async fn message_views(
     let flagged = Message::flagged_by(&ids, me).await?;
     let pinned = Message::pinned_among(&ids).await?;
     let mut mentions = Message::mentions_among(&ids).await?;
-    let details = participant_details(messages.iter().map(Message::sender)).await?;
+    let details = sender_details(&messages).await?;
     let mut attachments = Attachment::for_messages(&ids).await?;
     let reply_counts = Message::reply_counts(&ids).await?;
     // Search pages span conversations, so previews are found per conversation.
@@ -452,7 +521,7 @@ async fn index<U: Authenticatable + Messageable>(
             .get()
             .await?
     };
-    let details = participant_details(participants.iter().map(Participant::who)).await?;
+    let details = member_details(&participants).await?;
 
     let mut by_conversation: HashMap<i64, Vec<Participant>> = HashMap::new();
     for participant in participants {
@@ -485,7 +554,7 @@ async fn store<U: Authenticatable + Messageable>(
     Valid(input): Valid<StoreConversation>,
 ) -> laravel::Result<Response> {
     let me = user.participant_ref();
-    let others = same_kind(&me, &input.participant_ids);
+    let others = same_kind(&me, &input.participant_ids)?;
 
     if input.direct {
         let [other] = others.as_slice() else {
@@ -561,7 +630,7 @@ async fn add_participants<U: Authenticatable + Messageable>(
     conversation
         .add_participants_as(
             &me,
-            &same_kind(&me, &input.participant_ids),
+            &same_kind(&me, &input.participant_ids)?,
             config.removal()?,
         )
         .await?;
@@ -574,7 +643,7 @@ async fn add_participants<U: Authenticatable + Messageable>(
 /// `CHAT_MEMBER_REMOVAL`.
 async fn remove_participant<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
-    Params((id, participant_id)): Params<(i64, i64)>,
+    Params((id, participant_id)): Params<(i64, String)>,
     config: Section<ChatConfig>,
 ) -> laravel::Result<NoContent> {
     let me = user.participant_ref();
@@ -592,7 +661,7 @@ async fn remove_participant<U: Authenticatable + Messageable>(
 /// admins make others admins or members.
 async fn set_role<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
-    Params((id, participant_id)): Params<(i64, i64)>,
+    Params((id, participant_id)): Params<(i64, String)>,
     Valid(input): Valid<SetRole>,
 ) -> laravel::Result<Json<ParticipantView>> {
     let me = user.participant_ref();
@@ -600,7 +669,7 @@ async fn set_role<U: Authenticatable + Messageable>(
     let target = ParticipantRef::new(me.kind.clone(), participant_id);
 
     let participant = conversation.set_role_as(&me, &target, input.role).await?;
-    let mut details = participant_details([participant.who()]).await?;
+    let mut details = member_details(std::slice::from_ref(&participant)).await?;
     let details = details.remove(&participant.who());
 
     Ok(Json(ParticipantView {
@@ -736,7 +805,7 @@ async fn send<U: Authenticatable + Messageable>(
     for file in &input.files {
         outgoing = outgoing.attach(NewAttachment::upload(file));
     }
-    outgoing = outgoing.mentions(same_kind(&me, &input.mentions));
+    outgoing = outgoing.mentions(same_kind(&me, &input.mentions)?);
 
     let message = conversation.send(&me, outgoing).await?;
     let mut views = message_views(vec![message], &me).await?;

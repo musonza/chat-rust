@@ -162,13 +162,13 @@ async fn mentions_work_through_the_api(app: Application) -> laravel::Result<()> 
         .await;
     sent.assert_created()
         .assert_json_count_at("mentions", 1)
-        .assert_json_path("mentions.0", json!({ "kind": "user", "id": 2 }));
+        .assert_json_path("mentions.0", json!({ "kind": "user", "id": "2" }));
     let message_id = sent.json()["id"].as_i64().unwrap();
 
     app.get(format!("{base}/messages"))
         .acting_as(&CAROL)
         .await
-        .assert_json_path("0.mentions.0.id", 2);
+        .assert_json_path("0.mentions.0.id", "2");
 
     app.get("/api/chat/mentions")
         .acting_as(&BOB)

@@ -111,7 +111,7 @@ async fn files_and_mentions_go_up_together(app: Application) -> laravel::Result<
     sent.assert_created()
         .assert_json_path("type", "image")
         .assert_json_path("attachments.0.name", "mockup.png")
-        .assert_json_path("mentions.0.id", bob.id);
+        .assert_json_path("mentions.0.id", bob.id.to_string());
 
     let mentions = app.get("/api/chat/mentions").acting_as(bob).await.json();
     assert!(

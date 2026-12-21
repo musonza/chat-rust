@@ -121,6 +121,25 @@ pub enum ChatError {
     #[status(422)]
     TooManyAttachments(usize),
 
+    /// A participant (in `kind:id` form) whose kind or id is empty, too
+    /// long or holds control characters. Status 422.
+    #[error("`{0}` is not a valid participant.")]
+    #[status(422)]
+    InvalidParticipant(String),
+
+    /// A participant (in `kind:id` form) that the resolver for its kind
+    /// doesn't find, or whose kind has no resolver while others do.
+    /// Status 422.
+    #[error("`{0}` doesn't exist.")]
+    #[status(422)]
+    UnknownParticipant(String),
+
+    /// The resolver for this participant kind failed, and it refuses
+    /// changes while it can't check. Status 503.
+    #[error("Participants of kind `{0}` can't be checked right now.")]
+    #[status(503)]
+    ParticipantLookupFailed(String),
+
     /// A file was larger than `CHAT_ATTACHMENT_MAX_KB`, given here. Status 422.
     #[error("An attachment can be at most {0} KB.")]
     #[status(422)]

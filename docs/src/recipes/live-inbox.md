@@ -14,7 +14,7 @@ Nothing to write: the [mounted routes](../getting-started/api-and-live-updates.m
   "participant": { "last_read_message_id": 118, "muted_at": null, "pinned_at": null },
   "unread_count": 2,
   "unread_mention_count": 1,
-  "participants": [{ "messageable_type": "user", "messageable_id": 1, "details": { "name": "Alice" } }]
+  "participants": [{ "messageable_type": "user", "messageable_id": "1", "details": { "name": "Alice" } }]
 }
 ```
 

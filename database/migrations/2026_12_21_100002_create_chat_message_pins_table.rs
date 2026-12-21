@@ -13,8 +13,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .references("chat_messages")
                 .cascade_on_delete();
             // Who pinned the message.
-            table.string("pinned_by_type");
-            table.big_integer("pinned_by_id");
+            table.string("pinned_by_type").length(100);
+            table.string("pinned_by_id").length(191);
             table.timestamps();
 
             // A message is pinned once, for everyone in the conversation.

@@ -32,7 +32,7 @@ pub struct Message {
     /// The sender's model type; see [`Message::sender`].
     pub sender_type: String,
     /// The sender's key; see [`Message::sender`].
-    pub sender_id: i64,
+    pub sender_id: String,
     /// The message type, such as `text` or `image`.
     #[column("type")]
     #[serde(rename = "type")]
@@ -88,7 +88,7 @@ pub struct ReplyPreview {
     /// The kind of participant who sent it, such as `user`.
     pub sender_type: String,
     /// The id of the participant who sent it.
-    pub sender_id: i64,
+    pub sender_id: String,
     /// The message type, such as `text` or `image`.
     #[serde(rename = "type")]
     pub kind: String,
@@ -105,7 +105,7 @@ impl ReplyPreview {
         Self {
             id: message.id,
             sender_type: message.sender_type.clone(),
-            sender_id: message.sender_id,
+            sender_id: message.sender_id.clone(),
             kind: message.kind.clone(),
             body: message.body.chars().take(200).collect(),
             attachment_count,
@@ -141,7 +141,7 @@ pub struct ReactionSummary {
 impl Message {
     /// Who sent the message.
     pub fn sender(&self) -> ParticipantRef {
-        ParticipantRef::new(self.sender_type.clone(), self.sender_id)
+        ParticipantRef::new(self.sender_type.clone(), self.sender_id.as_str())
     }
 
     /// Whether `who` sent the message.
@@ -267,7 +267,7 @@ impl Message {
         let created = create!(Reaction {
             message_id: self.id,
             messageable_type: who.kind.as_str(),
-            messageable_id: who.id,
+            messageable_id: who.id.to_string(),
             reaction,
         })
         .await;
@@ -615,7 +615,7 @@ impl Message {
         let created = create!(MessageDeletion {
             message_id: self.id,
             messageable_type: who.kind.as_str(),
-            messageable_id: who.id,
+            messageable_id: who.id.to_string(),
         })
         .await;
 
@@ -671,7 +671,7 @@ impl Message {
             .select(["message_id"])
             .filter(
                 db::col("messageable_type").eq(who.kind.as_str())
-                    & db::col("messageable_id").eq(who.id),
+                    & db::col("messageable_id").eq(who.id.as_str()),
             )
     }
 
@@ -705,7 +705,7 @@ impl Message {
         let created = create!(MessageFlag {
             message_id: self.id,
             messageable_type: who.kind.as_str(),
-            messageable_id: who.id,
+            messageable_id: who.id.to_string(),
             reason: reason.map(str::to_owned),
         })
         .await;

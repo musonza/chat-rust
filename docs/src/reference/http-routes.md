@@ -15,10 +15,10 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | Method | Path | Does |
 | --- | --- | --- |
 | GET | `/conversations?archived=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts and each conversation's participants |
-| POST | `/conversations` | Start a group (`participant_ids`, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
+| POST | `/conversations` | Start a group (`participant_ids`, strings or numbers, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
 | GET | `/conversations/{id}` | Conversation, participants, unread count |
 | PATCH | `/conversations/{id}` | Rename or replace data (`name`, `data`); admins only in a group |
-| POST | `/conversations/{id}/participants` | Add members (`participant_ids`); admins only when `CHAT_MEMBER_REMOVAL=admins` |
+| POST | `/conversations/{id}/participants` | Add members (`participant_ids`, checked by the kind's resolver); admins only when `CHAT_MEMBER_REMOVAL=admins` |
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
 | GET | `/messages/search?q=&conversation_id=&before=&limit=` | Search messages I can see, newest first, across my conversations or in one |

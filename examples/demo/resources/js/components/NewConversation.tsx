@@ -10,11 +10,11 @@ interface Props {
 }
 
 export default function NewConversation({ people, bot, onClose, onStarted }: Props) {
-    const [picked, setPicked] = useState<number[]>([]);
+    const [picked, setPicked] = useState<string[]>([]);
     const [name, setName] = useState('');
     const [error, setError] = useState<string | null>(null);
 
-    const toggle = (id: number) =>
+    const toggle = (id: string) =>
         setPicked((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));
 
     const start = async () => {

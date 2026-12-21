@@ -57,7 +57,7 @@ async fn starting_a_group_includes_the_user(app: Application) {
         .assert_created()
         .assert_json(json!({ "name": "Trip", "private": true, "unread_count": 0 }))
         .assert_json_count_at("participants", 3)
-        .assert_json_path("participants.0.messageable_id", 1);
+        .assert_json_path("participants.0.messageable_id", "1");
 }
 
 #[laravel::test(app = create)]
@@ -98,7 +98,7 @@ async fn messages_flow_through_the_api(app: Application) -> laravel::Result<()> 
             .json(json!({ "body": body }))
             .await
             .assert_created()
-            .assert_json(json!({ "body": body, "type": "text", "sender_id": 1 }));
+            .assert_json(json!({ "body": body, "type": "text", "sender_id": "1" }));
     }
 
     // Bob's inbox shows three unread.
@@ -408,9 +408,9 @@ fn with_details() -> laravel::foundation::ApplicationBuilder {
                 Ok(people
                     .into_iter()
                     .filter_map(|who| {
-                        let name = match (who.kind.as_str(), who.id) {
-                            ("user", 1) => "Alice",
-                            ("user", 2) => "Bob",
+                        let name = match (who.kind.as_str(), who.id.as_str()) {
+                            ("user", "1") => "Alice",
+                            ("user", "2") => "Bob",
                             _ => return None,
                         };
                         Some((who, json!({ "name": name })))

@@ -1,22 +1,85 @@
-# Participant details
+# Participants and details
 
-The crate only knows participants as a type and an id. To show names and avatars, bind a `ParticipantDetails` hook; the HTTP routes then add `details` to every participant (in conversations and inbox entries) and `sender_details` to every message:
+A participant is a kind and an id: `ParticipantRef::new("user", 42)`. The id is a `ParticipantId`, stored as text, so it can be an integer key, a UUID or any string, and the participant doesn't have to be a row in your database at all: a contact in a CRM, a Slack member or a phone number works the same way.
+
+```rust
+ParticipantRef::new("user", 42);                 // an integer key
+ParticipantRef::new("user", user.uuid);          // a UUID (with the `uuid` feature, or `.to_string()`)
+ParticipantRef::new("contact", "c_81f2");         // someone in another service
+ParticipantRef::new("phone", "+263771234567");    // no record anywhere
+```
+
+`ParticipantId::from(42)` and `ParticipantId::from("42")` are the same id. JSON always carries ids as strings (`"messageable_id": "42"`), so large integer keys reach JavaScript intact; the HTTP routes accept a number or a string. Use `id.parse::<i64>()` (or your key type) to get your key back. Ids are at most 191 characters, kinds at most 100, and neither may be empty or hold control characters.
+
+## Resolvers: who exists, and who they are
+
+Register a resolver per kind. The package then checks every participant before they join a conversation, and asks the resolver for the names and avatars it shows:
+
+```rust
+use musonza_chat::participants::{accept_if, cached, fail_open};
+use musonza_chat::{ParticipantId, RegistersParticipantKinds, Resolved};
+
+Application::configure()
+    .with_services(|app| {
+        app.chat_participants()
+            // The app's users: one query for the whole batch.
+            .kind("user", |ids: Vec<ParticipantId>| async move {
+                let ids: Vec<i64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+                let users = User::query().filter(User::id.is_in(ids)).get().await?;
+                Ok(users
+                    .into_iter()
+                    .map(|u| (u.id.into(), json!({ "name": u.name, "avatar": u.avatar_url })))
+                    .collect::<Resolved>())
+            })
+            // Contacts in another service: cached for five minutes, and let
+            // through unchecked while the service is down.
+            .kind("contact", fail_open(cached(Duration::from_secs(300), crm_contacts)))
+            // Phone numbers: the shape is all there is to check.
+            .kind("phone", accept_if(|id: &ParticipantId| is_e164(id.as_str())));
+    })
+```
+
+A resolver gets a batch of ids of one kind, without duplicates, and returns the ones that exist, each with its details (`null` for none). Any id it leaves out doesn't exist, and adding it fails with `ChatError::UnknownParticipant` (422). The HTTP routes add the details to every participant (`details`) and message (`sender_details`).
+
+- **No resolvers registered:** every well-formed participant is accepted, and details come from the `ParticipantDetails` hook below.
+- **Some registered:** a kind without a resolver is refused, except your registered [bots](bots.md).
+- **A resolver fails:** by default the change is refused with `ChatError::ParticipantLookupFailed` (503), so nobody unchecked gets in. Wrap it in `fail_open(..)` to report the error and let the ids through instead. Reads never fail: a failing resolver just gives no details.
+- **`cached(ttl, resolver)`** keeps what the resolver finds in the app's default cache and asks only for ids it doesn't have. Ids it didn't find aren't cached, so new people show up at once.
+
+For a resolver you want to test or reuse, implement the trait on a type:
+
+```rust
+use musonza_chat::{ParticipantId, ParticipantResolver};
+use musonza_chat::participants::ResolveFuture;
+
+struct SlackMembers { client: SlackClient }
+
+impl ParticipantResolver for SlackMembers {
+    fn resolve<'a>(&'a self, _kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a> {
+        Box::pin(async move { self.client.users_info(ids).await })
+    }
+}
+```
+
+Call `musonza_chat::participants::check(&people).await?` to run the same check in your own code, and `musonza_chat::participant_details(people).await?` for details in your own responses.
+
+## Snapshots
+
+When someone joins a conversation, what their resolver returned is stored with the membership as `meta`, so member lists and inboxes show names without calling the resolver. Snapshots don't follow later changes by themselves: when someone renames themselves, call `musonza_chat::participants::refresh_meta(&[who]).await?`, for example from a listener on your own user-updated event. Set `CHAT_PARTICIPANT_META=false` to keep no snapshots and always ask the resolvers.
+
+## The details hook
+
+Kinds without a resolver get details from the `ParticipantDetails` hook, if you bind one. It predates resolvers and doesn't check that anyone exists:
 
 ```rust
 use musonza_chat::{DetailsMap, ParticipantDetails, ParticipantRef, details_fn};
 
-Application::configure()
-    .with_services(|app| {
-        app.instance_as::<dyn ParticipantDetails>(details_fn(|people: Vec<ParticipantRef>| async move {
-            let ids: Vec<i64> = people.iter().filter(|p| p.kind == "user").map(|p| p.id).collect();
-            let users = User::query().filter(User::id.is_in(ids)).get().await?;
-
-            Ok(users
-                .into_iter()
-                .map(|u| (ParticipantRef::new("user", u.id), json!({ "name": u.name, "avatar": u.avatar_url })))
-                .collect::<DetailsMap>())
-        }));
-    })
+app.instance_as::<dyn ParticipantDetails>(details_fn(|people: Vec<ParticipantRef>| async move {
+    let ids: Vec<i64> = people.iter().filter(|p| p.kind == "user").filter_map(|p| p.id.parse().ok()).collect();
+    let users = User::query().filter(User::id.is_in(ids)).get().await?;
+    Ok(users
+        .into_iter()
+        .map(|u| (ParticipantRef::new("user", u.id), json!({ "name": u.name })))
+        .collect::<DetailsMap>())
+}));
 ```
-
-The hook gets every participant a response mentions in one call, without duplicates, so it can load them in one query. Anyone it leaves out gets `null`, which is also what everyone gets until you bind a hook. For your own responses, `musonza_chat::participant_details(people).await?` calls the same hook. You can also implement the `ParticipantDetails` trait on a struct instead of using `details_fn`.

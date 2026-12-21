@@ -54,7 +54,7 @@ async fn members_pin_messages_for_everyone(_app: Application) -> laravel::Result
     broadcasts.assert_broadcasted_where::<MessagePinned>(|b| {
         b.channels == [channel.clone()]
             && b.payload["message_id"] == first.id
-            && b.payload["by"]["id"] == 2
+            && b.payload["by"]["id"] == "2"
     });
 
     assert!(first.unpin(&user(1)).await?);

@@ -178,7 +178,7 @@ async fn unsending_empties_a_message_for_everyone(_app: Application) -> laravel:
     assert_eq!(musonza_chat::total_unread(&user(2)).await?, 0);
 
     broadcasts.assert_broadcasted_where::<MessageUnsent>(|b| {
-        b.payload["message_id"] == message.id && b.payload["by"]["id"] == 1
+        b.payload["message_id"] == message.id && b.payload["by"]["id"] == "1"
     });
 
     // And it can't be edited or unsent again.

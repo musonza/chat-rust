@@ -24,7 +24,7 @@ interface Props {
     grouped: boolean;
     details: Details | null | undefined;
     /** Who a reply quotes, by sender key. */
-    nameOf: (senderType: string, senderId: number) => string;
+    nameOf: (senderType: string, senderId: string) => string;
     mentionNames: string[];
     actions: MessageActions;
     highlighted?: boolean;

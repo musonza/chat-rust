@@ -36,7 +36,7 @@ interface Stream {
 /** What the package's presence channel says about each member. */
 interface PresenceMember {
     kind: string;
-    id: number;
+    id: string;
     details: Details | null;
 }
 
@@ -179,7 +179,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
     }, [conversation]);
 
     const nameOf = useCallback(
-        (senderType: string, senderId: number) => detailsByKey[`${senderType}:${senderId}`]?.name ?? 'Someone',
+        (senderType: string, senderId: string) => detailsByKey[`${senderType}:${senderId}`]?.name ?? 'Someone',
         [detailsByKey],
     );
 

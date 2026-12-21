@@ -25,6 +25,7 @@ mod new_conversation;
 pub mod notifications;
 mod outgoing;
 mod participant_ref;
+pub mod participants;
 pub mod presence;
 mod search;
 mod text;
@@ -52,7 +53,12 @@ pub use notifications::{
     RegistersUnreadNotifier, UnreadMessages, UnreadNotifications, UnreadNotifier,
 };
 pub use outgoing::OutgoingMessage;
-pub use participant_ref::{Messageable, ParticipantRef};
+pub use participant_ref::{
+    MAX_ID_CHARS, MAX_KIND_CHARS, Messageable, ParticipantId, ParticipantRef,
+};
+pub use participants::{
+    OnError, ParticipantKinds, ParticipantResolver, RegistersParticipantKinds, Resolved,
+};
 pub use presence::PresenceStatus;
 pub use search::{MessageSearch, search_messages};
 
@@ -75,6 +81,8 @@ impl ServiceProvider for ChatServiceProvider {
         app.instance_as::<dyn ParticipantDetails>(std::sync::Arc::new(NoDetails));
         // Bind the bot list even when the application registers no bots.
         app.builder::<Bots>();
+        // Bind the participant kinds even when the application registers none.
+        app.builder::<ParticipantKinds>();
         app.events().listen(bots::on_message_sent);
         // Bind the notifier slot even when the application sets none.
         app.builder::<UnreadNotifications>();

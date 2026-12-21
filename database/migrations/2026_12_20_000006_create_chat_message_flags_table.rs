@@ -9,8 +9,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .references("chat_messages")
                 .cascade_on_delete();
             // Who reported the message.
-            table.string("messageable_type");
-            table.big_integer("messageable_id");
+            table.string("messageable_type").length(100);
+            table.string("messageable_id").length(191);
             table.string("reason").length(500).nullable();
             table.timestamps();
 

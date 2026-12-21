@@ -113,11 +113,18 @@ impl Conversation {
     }
 
     /// The key that identifies the direct conversation between two
-    /// participants, the same whichever order they are given in.
+    /// participants, the same whichever order they are given in, such as
+    /// `user:1|user:2`. A pair whose key would be longer than the column's
+    /// 255 characters is stored as `sha256:` and the key's hash instead.
     pub fn direct_key_for(a: &ParticipantRef, b: &ParticipantRef) -> String {
         let (first, second) = if a <= b { (a, b) } else { (b, a) };
+        let key = format!("{}|{}", first.key(), second.key());
 
-        format!("{}|{}", first.key(), second.key())
+        if key.chars().count() <= 255 {
+            return key;
+        }
+
+        format!("sha256:{}", crate::text::sha256_hex(key.as_bytes()))
     }
 
     /// The direct conversation between two participants, if there is one.
@@ -194,7 +201,9 @@ impl Conversation {
             return Err(ChatError::DirectConversationIsFixed.into());
         }
 
-        let added = db::transaction(async |_| self.insert_participants(people).await).await?;
+        let found = crate::participants::check(people).await?;
+        let added =
+            db::transaction(async |_| self.insert_participants(people, &found).await).await?;
 
         if !added.is_empty() {
             dispatch(ParticipantsJoined {
@@ -211,10 +220,14 @@ impl Conversation {
     /// returns the ones it inserted. New members start with everything
     /// sent so far marked as read and, unless `CHAT_NEW_MEMBERS_SEE_HISTORY`
     /// is on, hidden from them.
+    /// `found` is what [`participants::check`](crate::participants::check)
+    /// returned for them, kept as each new member's `meta`.
     pub(crate) async fn insert_participants(
         &self,
         people: &[ParticipantRef],
+        found: &crate::DetailsMap,
     ) -> laravel::Result<Vec<ParticipantRef>> {
+        let keep_meta = crate::participants::keeps_meta();
         let mut added = Vec::new();
         let see_history = laravel::config()
             .section::<ChatConfig>()
@@ -233,9 +246,10 @@ impl Conversation {
             create!(Participant {
                 conversation_id: self.id,
                 messageable_type: who.kind.as_str(),
-                messageable_id: who.id,
+                messageable_id: who.id.to_string(),
                 last_read_message_id: self.last_message_id,
                 cleared_through_message_id: cleared_through,
+                meta: keep_meta.then(|| found.get(who).cloned()).flatten(),
             })
             .await?;
 
@@ -470,7 +484,7 @@ impl Conversation {
             let sent = create!(Message {
                 conversation_id: self.id,
                 sender_type: sender.kind.as_str(),
-                sender_id: sender.id,
+                sender_id: sender.id.to_string(),
                 kind: message.kind.as_str(),
                 body: stored_body.as_str(),
                 is_encrypted: encrypt,
@@ -725,7 +739,8 @@ impl Conversation {
                 Message::conversation_id.eq(self.id)
                     & Message::id.gt(after)
                     & Message::unsent_at.is_null()
-                    & !(Message::sender_type.eq(me.kind.as_str()) & Message::sender_id.eq(me.id))
+                    & !(Message::sender_type.eq(me.kind.as_str())
+                        & Message::sender_id.eq(me.id.as_str()))
                     & Message::id.is_not_in(Message::deleted_ids_for(&me)),
             )
             .count()

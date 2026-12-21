@@ -1,0 +1,409 @@
+//! Participant kinds: which ids of each kind exist, and who they are.
+//!
+//! A [`ParticipantRef`] is a kind and an id. The package doesn't need the
+//! participant to be a row in the app's database, so a kind can be the
+//! app's users (with integer or UUID keys), contacts in a CRM, Slack
+//! members or phone numbers. Register a resolver per kind and the package
+//! checks every participant before it is added to a conversation, and asks
+//! the resolver for names and avatars to show:
+//!
+//! ```ignore
+//! use musonza_chat::participants::{accept_if, cached, fail_open};
+//! use musonza_chat::{ParticipantId, RegistersParticipantKinds, Resolved};
+//!
+//! Application::configure().with_services(|app| {
+//!     app.chat_participants()
+//!         // The app's users, with UUID keys.
+//!         .kind("user", |ids: Vec<ParticipantId>| async move {
+//!             let ids: Vec<Uuid> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+//!             let users = User::query().filter(User::id.is_in(ids)).get().await?;
+//!             Ok(users
+//!                 .into_iter()
+//!                 .map(|u| (u.id.into(), json!({ "name": u.name })))
+//!                 .collect::<Resolved>())
+//!         })
+//!         // Contacts in another service, cached for five minutes, let
+//!         // through while that service is down.
+//!         .kind("contact", fail_open(cached(Duration::from_secs(300), lookup_contacts)))
+//!         // Phone numbers, checked for shape only.
+//!         .kind("phone", accept_if(|id: &ParticipantId| is_e164(id.as_str())));
+//! })
+//! ```
+//!
+//! A resolver gets a batch of ids and returns the ones that exist, each
+//! with its details (`null` for none). Ids it leaves out don't exist.
+//!
+//! With no resolvers registered, every well-formed participant is accepted,
+//! as before. Once any is registered, a kind without one is refused, except
+//! the participants of the app's registered [bots](crate::Bot).
+//!
+//! What a resolver returns for a participant is also stored with each of
+//! their memberships as [`Participant::meta`](crate::Participant::meta), so
+//! lists of members show names without calling the resolver. Turn that off
+//! with `CHAT_PARTICIPANT_META=false`, and refresh it after someone changes
+//! their name with [`refresh_meta`].
+
+use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use laravel::container::Registrar;
+
+use crate::details::DetailsMap;
+use crate::models::Participant;
+use crate::{Bots, ChatConfig, ChatError, ParticipantId, ParticipantRef};
+
+/// What a resolver found: each id that exists, with its details, such as
+/// `{ "name": "Ada" }`, or `null` for none.
+pub type Resolved = HashMap<ParticipantId, serde_json::Value>;
+
+/// The future [`ParticipantResolver::resolve`] returns.
+pub type ResolveFuture<'a> = Pin<Box<dyn Future<Output = laravel::Result<Resolved>> + Send + 'a>>;
+
+/// Says which ids of one kind exist and who they are. Register one per kind
+/// with [`ParticipantKinds::kind`]. An async closure that takes a
+/// `Vec<ParticipantId>` and returns [`Resolved`] is one already; implement
+/// the trait on a type of your own for something you want to test or reuse.
+pub trait ParticipantResolver: Send + Sync + 'static {
+    /// The ids among `ids`, all of kind `kind`, that exist, with their
+    /// details. The list has no duplicates.
+    fn resolve<'a>(&'a self, kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a>;
+
+    /// What to do when [`resolve`](Self::resolve) fails, such as when the
+    /// service behind it is down. [`OnError::Refuse`] by default.
+    fn on_error(&self) -> OnError {
+        OnError::Refuse
+    }
+}
+
+impl<F, Fut> ParticipantResolver for F
+where
+    F: Fn(Vec<ParticipantId>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = laravel::Result<Resolved>> + Send + 'static,
+{
+    fn resolve<'a>(&'a self, _kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a> {
+        Box::pin(self(ids.to_vec()))
+    }
+}
+
+/// What happens when a resolver fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OnError {
+    /// Refuse the change with [`ChatError::ParticipantLookupFailed`]
+    /// (status 503). Nobody unknown gets in while the resolver is down.
+    Refuse,
+    /// Report the error and accept the ids unchecked, without details.
+    /// Chat keeps working while the resolver is down.
+    Allow,
+}
+
+/// The registered participant kinds. Reach it with
+/// [`app.chat_participants()`](RegistersParticipantKinds::chat_participants)
+/// in `with_services`.
+#[derive(Default, Clone)]
+pub struct ParticipantKinds {
+    kinds: HashMap<String, Arc<dyn ParticipantResolver>>,
+}
+
+impl ParticipantKinds {
+    /// Registers the resolver for participants of `kind`, replacing any
+    /// registered before.
+    pub fn kind(
+        &mut self,
+        kind: impl Into<String>,
+        resolver: impl ParticipantResolver,
+    ) -> &mut Self {
+        self.kinds.insert(kind.into(), Arc::new(resolver));
+        self
+    }
+
+    /// Whether any kind has a resolver. With none, every well-formed
+    /// participant is accepted.
+    pub fn is_empty(&self) -> bool {
+        self.kinds.is_empty()
+    }
+
+    /// The resolver for `kind`, if one is registered.
+    pub fn resolver(&self, kind: &str) -> Option<Arc<dyn ParticipantResolver>> {
+        self.kinds.get(kind).cloned()
+    }
+}
+
+/// Adds `app.chat_participants()` to the registrar.
+pub trait RegistersParticipantKinds {
+    /// The participant kinds, to register [`kind`](ParticipantKinds::kind)s on.
+    fn chat_participants(&mut self) -> &mut ParticipantKinds;
+}
+
+impl RegistersParticipantKinds for Registrar {
+    fn chat_participants(&mut self) -> &mut ParticipantKinds {
+        self.builder::<ParticipantKinds>()
+    }
+}
+
+// ---------------------------------------------------------------- helpers
+
+/// A resolver that accepts the ids `accept` approves, without details and
+/// without a lookup: for kinds such as phone numbers, where the shape of
+/// the id is all there is to check.
+pub fn accept_if<P>(accept: P) -> AcceptIf<P>
+where
+    P: Fn(&ParticipantId) -> bool + Send + Sync + 'static,
+{
+    AcceptIf(accept)
+}
+
+/// See [`accept_if`].
+pub struct AcceptIf<P>(P);
+
+impl<P> ParticipantResolver for AcceptIf<P>
+where
+    P: Fn(&ParticipantId) -> bool + Send + Sync + 'static,
+{
+    fn resolve<'a>(&'a self, _kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a> {
+        let found = ids
+            .iter()
+            .filter(|id| (self.0)(id))
+            .map(|id| (id.clone(), serde_json::Value::Null))
+            .collect();
+
+        Box::pin(async move { Ok(found) })
+    }
+}
+
+/// Wraps a resolver so what it finds is kept in the app's default cache
+/// for `ttl`, and only ids missing from the cache are asked for. Ids the
+/// resolver doesn't find aren't cached, so someone new is found as soon as
+/// they exist. If the cache can't be read or written, the resolver is asked
+/// directly and the error reported.
+pub fn cached<R: ParticipantResolver>(ttl: Duration, resolver: R) -> Cached<R> {
+    Cached { ttl, resolver }
+}
+
+/// See [`cached`].
+pub struct Cached<R> {
+    ttl: Duration,
+    resolver: R,
+}
+
+impl<R: ParticipantResolver> ParticipantResolver for Cached<R> {
+    fn resolve<'a>(&'a self, kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a> {
+        Box::pin(async move {
+            let keys: Vec<String> = ids.iter().map(|id| cache_key(kind, id)).collect();
+            let hits: Vec<Option<serde_json::Value>> = match laravel::cache::many(&keys).await {
+                Ok(hits) => hits,
+                Err(error) => {
+                    laravel::report(error);
+                    vec![None; ids.len()]
+                }
+            };
+
+            let mut found = Resolved::new();
+            let mut missing = Vec::new();
+            for (id, hit) in ids.iter().zip(hits) {
+                match hit {
+                    Some(details) => {
+                        found.insert(id.clone(), details);
+                    }
+                    None => missing.push(id.clone()),
+                }
+            }
+
+            if missing.is_empty() {
+                return Ok(found);
+            }
+
+            let fresh = self.resolver.resolve(kind, &missing).await?;
+            let entries: Vec<(String, &serde_json::Value)> = fresh
+                .iter()
+                .map(|(id, details)| (cache_key(kind, id), details))
+                .collect();
+            let ttl = laravel::time::ExactDuration::from(self.ttl);
+            if let Err(error) = laravel::cache::put_many(entries, ttl).await {
+                laravel::report(error);
+            }
+
+            found.extend(fresh);
+            Ok(found)
+        })
+    }
+
+    fn on_error(&self) -> OnError {
+        self.resolver.on_error()
+    }
+}
+
+fn cache_key(kind: &str, id: &ParticipantId) -> String {
+    let key = ParticipantRef::new(kind, id).key();
+    if key.len() <= 150 {
+        format!("musonza_chat.participant.{key}")
+    } else {
+        format!(
+            "musonza_chat.participant.sha256.{}",
+            crate::text::sha256_hex(key.as_bytes())
+        )
+    }
+}
+
+/// Wraps a resolver so that when it fails, the ids are accepted unchecked
+/// and the error is reported ([`OnError::Allow`]), instead of the change
+/// being refused.
+pub fn fail_open<R: ParticipantResolver>(resolver: R) -> FailOpen<R> {
+    FailOpen(resolver)
+}
+
+/// See [`fail_open`].
+pub struct FailOpen<R>(R);
+
+impl<R: ParticipantResolver> ParticipantResolver for FailOpen<R> {
+    fn resolve<'a>(&'a self, kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a> {
+        self.0.resolve(kind, ids)
+    }
+
+    fn on_error(&self) -> OnError {
+        OnError::Allow
+    }
+}
+
+// ---------------------------------------------------------------- checks
+
+async fn kinds() -> laravel::Result<laravel::container::Inject<ParticipantKinds>> {
+    laravel::resolve::<ParticipantKinds>().await
+}
+
+fn by_kind(people: &[ParticipantRef]) -> BTreeMap<&str, Vec<ParticipantId>> {
+    let mut grouped: BTreeMap<&str, Vec<ParticipantId>> = BTreeMap::new();
+    for who in people {
+        let ids = grouped.entry(who.kind.as_str()).or_default();
+        if !ids.contains(&who.id) {
+            ids.push(who.id.clone());
+        }
+    }
+    grouped
+}
+
+/// Checks that each of `people` may join a conversation: that it can be
+/// stored and, when any resolver is registered, that its kind's resolver
+/// finds it. Returns the details the resolvers gave.
+///
+/// # Errors
+///
+/// [`ChatError::InvalidParticipant`] for an empty, overlong or malformed
+/// kind or id, [`ChatError::UnknownParticipant`] for one that doesn't
+/// exist or whose kind has no resolver, and
+/// [`ChatError::ParticipantLookupFailed`] when a resolver that refuses on
+/// error fails.
+pub async fn check(people: &[ParticipantRef]) -> laravel::Result<DetailsMap> {
+    if let Some(bad) = people.iter().find(|who| !who.is_valid()) {
+        return Err(ChatError::InvalidParticipant(bad.key()).into());
+    }
+
+    let kinds = kinds().await?;
+    let mut details = DetailsMap::new();
+    if kinds.is_empty() {
+        return Ok(details);
+    }
+
+    let bots = laravel::resolve::<Bots>().await?;
+    let people: Vec<ParticipantRef> = people
+        .iter()
+        .filter(|who| !bots.is_bot(*who))
+        .cloned()
+        .collect();
+
+    for (kind, ids) in by_kind(&people) {
+        let Some(resolver) = kinds.resolver(kind) else {
+            let who = ParticipantRef::new(kind, ids[0].clone());
+            return Err(ChatError::UnknownParticipant(who.key()).into());
+        };
+
+        let found = match resolver.resolve(kind, &ids).await {
+            Ok(found) => found,
+            Err(error) => {
+                laravel::report(error);
+                match resolver.on_error() {
+                    OnError::Allow => continue,
+                    _ => return Err(ChatError::ParticipantLookupFailed(kind.to_owned()).into()),
+                }
+            }
+        };
+
+        for id in ids {
+            match found.get(&id) {
+                None => {
+                    return Err(
+                        ChatError::UnknownParticipant(ParticipantRef::new(kind, id).key()).into(),
+                    );
+                }
+                Some(serde_json::Value::Null) => {}
+                Some(value) => {
+                    details.insert(ParticipantRef::new(kind, id), value.clone());
+                }
+            }
+        }
+    }
+
+    Ok(details)
+}
+
+/// Details from the registered resolvers for the participants whose kind
+/// has one; the rest are left out. A resolver that fails is reported and
+/// gives no details, so a page still loads while it is down.
+pub(crate) async fn resolved_details(
+    people: &[ParticipantRef],
+) -> laravel::Result<(DetailsMap, Vec<ParticipantRef>)> {
+    let kinds = kinds().await?;
+    let mut details = DetailsMap::new();
+    let mut unresolved = Vec::new();
+
+    for (kind, ids) in by_kind(people) {
+        let Some(resolver) = kinds.resolver(kind) else {
+            unresolved.extend(ids.into_iter().map(|id| ParticipantRef::new(kind, id)));
+            continue;
+        };
+
+        match resolver.resolve(kind, &ids).await {
+            Ok(found) => {
+                for (id, value) in found {
+                    if !value.is_null() {
+                        details.insert(ParticipantRef::new(kind, id), value);
+                    }
+                }
+            }
+            Err(error) => laravel::report(error),
+        }
+    }
+
+    Ok((details, unresolved))
+}
+
+/// Whether participant snapshots are kept, from `CHAT_PARTICIPANT_META`.
+pub(crate) fn keeps_meta() -> bool {
+    laravel::config().section::<ChatConfig>().participant_meta
+}
+
+/// Asks the resolvers about `people` again and stores what they say as the
+/// [`meta`](Participant::meta) of each of their memberships. Call it when
+/// someone changes their name or avatar, such as from a listener on the
+/// app's own user-updated event. Does nothing with `CHAT_PARTICIPANT_META`
+/// off. Participants a resolver no longer finds keep their old snapshot.
+pub async fn refresh_meta(people: &[ParticipantRef]) -> laravel::Result<()> {
+    if !keeps_meta() || people.is_empty() {
+        return Ok(());
+    }
+
+    let details = crate::participant_details(people.iter().cloned()).await?;
+
+    for (who, meta) in details {
+        Participant::query()
+            .filter(Participant::of(&who))
+            .update()
+            .meta(Some(meta))
+            .await?;
+    }
+
+    Ok(())
+}

@@ -14,7 +14,7 @@ pub struct MessageFlag {
     /// The model type of the participant who flagged it, as in [`ParticipantRef::kind`].
     pub messageable_type: String,
     /// The participant's key, as in [`ParticipantRef::id`].
-    pub messageable_id: i64,
+    pub messageable_id: String,
     /// Why they flagged it, up to 500 characters.
     pub reason: Option<String>,
     /// When the row was created.
@@ -26,13 +26,13 @@ pub struct MessageFlag {
 impl MessageFlag {
     /// Who reported the message.
     pub fn who(&self) -> ParticipantRef {
-        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id)
+        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id.as_str())
     }
 
     /// Flags raised by `who`.
     pub fn by(who: &impl Messageable) -> Condition {
         let who = who.participant_ref();
 
-        MessageFlag::messageable_type.eq(who.kind) & MessageFlag::messageable_id.eq(who.id)
+        MessageFlag::messageable_type.eq(who.kind) & MessageFlag::messageable_id.eq(who.id.as_str())
     }
 }

@@ -6,7 +6,10 @@
 //!   members joining or leaving. Only members may subscribe.
 //! - `chat.participants.{kind}.{id}`, such as `chat.participants.user.42`:
 //!   conversations someone was added to or removed from, for their inbox.
-//!   Only that participant may subscribe.
+//!   Only that participant may subscribe. The kind and id are written with
+//!   [`channel_segment`], so ids holding dots, colons or other characters
+//!   channel names can't carry still get a channel; use
+//!   [`participant_channel`] rather than building the name by hand.
 //!
 //! And one presence channel per conversation, `chat.presence.{id}`, which
 //! tells members who else has the conversation open, and carries typing
@@ -52,19 +55,54 @@ pub fn conversation_channel(id: i64) -> laravel::Result<Channel> {
     Channel::private(format!("chat.conversations.{id}"))
 }
 
-/// The private channel of one participant. `None` when the participant's
-/// kind has characters a channel name can't hold; keep kinds to ASCII
-/// letters, digits, `_` and `-`.
+/// The private channel of one participant, `chat.participants.{kind}.{id}`
+/// with both parts written by [`channel_segment`]. `None` only for a
+/// participant that can't be stored anyway (see [`ParticipantRef::is_valid`]).
 pub fn participant_channel(who: &ParticipantRef) -> Option<Channel> {
-    let valid = !who.kind.is_empty()
-        && who
-            .kind
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+    if !who.is_valid() {
+        return None;
+    }
 
-    valid
-        .then(|| Channel::private(format!("chat.participants.{}.{}", who.kind, who.id)).ok())
-        .flatten()
+    Channel::private(format!(
+        "chat.participants.{}.{}",
+        channel_segment(&who.kind),
+        channel_segment(who.id.as_str())
+    ))
+    .ok()
+}
+
+/// The longest [`channel_segment`] before it is shortened to a hash, so a
+/// participant channel stays within the 164 characters Pusher-protocol
+/// servers allow.
+const MAX_SEGMENT_CHARS: usize = 64;
+
+/// One part of a channel name, such as a participant's kind or id, in the
+/// characters channel names allow. ASCII letters, digits, `_`, `-`, `@`
+/// and `,` are kept; any other byte becomes `=` and two uppercase hex
+/// digits, so `ada.l@example.com` becomes `ada=2El@example=2Ecom`. A part
+/// longer than 64 characters once written that way becomes `=H` and 32 hex
+/// digits of its SHA-256, which no written-out part can be.
+///
+/// Clients that build a participant's channel name themselves must write
+/// it the same way.
+pub fn channel_segment(part: &str) -> String {
+    let mut segment = String::with_capacity(part.len());
+
+    for byte in part.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'@' | b',') {
+            segment.push(char::from(byte));
+        } else {
+            segment.push_str(&format!("={byte:02X}"));
+        }
+    }
+
+    if segment.len() <= MAX_SEGMENT_CHARS {
+        return segment;
+    }
+
+    let mut hashed = crate::text::sha256_hex(part.as_bytes());
+    hashed.truncate(32);
+    format!("=H{hashed}")
 }
 
 /// Authorizes subscriptions to the chat channels for the user type `U`,
@@ -119,9 +157,11 @@ async fn presence<U: Authenticatable + Messageable>(
 /// Only the participant themselves may listen to their own channel.
 async fn participant<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
-    Params((kind, id)): Params<(String, i64)>,
+    Params((kind, id)): Params<(String, String)>,
 ) -> bool {
-    user.participant_ref() == ParticipantRef::new(kind, id)
+    let me = user.participant_ref();
+
+    channel_segment(&me.kind) == kind && channel_segment(me.id.as_str()) == id
 }
 
 /// Dispatches a chat event, leaving out the browser tab that sent the

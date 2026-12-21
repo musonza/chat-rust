@@ -41,6 +41,13 @@ pub struct ChatConfig {
     #[env("CHAT_MAX_DATA_BYTES", default = 16384)]
     pub max_data_bytes: u64,
 
+    /// Whether each membership keeps a snapshot of who the participant is
+    /// ([`Participant::meta`](crate::Participant::meta)), from the
+    /// resolver for their kind, so lists of members show names without a
+    /// lookup. On by default.
+    #[env("CHAT_PARTICIPANT_META", default = true)]
+    pub participant_meta: bool,
+
     /// The PostgreSQL text search configuration that message search uses,
     /// such as `english`, `simple` (no stemming, for any language) or
     /// `german`. The full-text index is built with the value set when the

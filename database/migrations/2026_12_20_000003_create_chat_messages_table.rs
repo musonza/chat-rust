@@ -10,8 +10,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .cascade_on_delete();
             // The sender is stored directly, so a message keeps its author
             // after the author leaves the conversation.
-            table.string("sender_type");
-            table.big_integer("sender_id");
+            table.string("sender_type").length(100);
+            table.string("sender_id").length(191);
             table.string("type").default("text");
             table.text("body");
             table.json("data").nullable();

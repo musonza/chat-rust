@@ -8,8 +8,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .foreign_id("message_id")
                 .references("chat_messages")
                 .cascade_on_delete();
-            table.string("messageable_type");
-            table.big_integer("messageable_id");
+            table.string("messageable_type").length(100);
+            table.string("messageable_id").length(191);
             // An emoji or a name such as `like`.
             table.string("reaction").length(50);
             table.timestamps();

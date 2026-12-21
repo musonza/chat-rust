@@ -17,7 +17,8 @@ This crate is a redesign of [musonza/chat](https://github.com/musonza/chat) for 
 | HTTP routes | Participant passed in the request; no membership checks | Logged-in user only; members only |
 | Removing members | Any member can remove anyone | Leave-only by default; `admins` (who then also control adding) or `any_member` by config |
 | Encrypted bodies | `encrypt_messages` config | `CHAT_ENCRYPT_MESSAGES`, with the same `is_encrypted` hybrid mode, and a boot check for a missing key |
-| Participant details | `getParticipantDetails()` per model, called once per participant | One batched hook call per response, added to participants and message senders |
+| Participant keys | Eloquent morphs with integer keys; every participant is a model in the app's database | Any id (integer, UUID or string), stored as text; participants can live outside the app, such as CRM contacts or phone numbers |
+| Participant details | `getParticipantDetails()` per model, called once per participant | One batched resolver call per kind, which also checks the participant exists before they join, with optional caching, a per-kind choice to refuse or allow when it fails, and a stored snapshot so member lists need no lookup |
 | Bots | Any model can be a participant; replying is up to the app | A `Bot` trait: the package decides when a bot is addressed and sends its reply from a queued job |
 | Delete for one user | A flag on that user's notification row, which only exists for messages sent while they were a member | A row only when someone deletes; undoable; excluded from unread counts too |
 | Attachments | A message type and your own `data`; storing files is up to the app | Files stored with the framework's storage, signed expiring links, images detected by content, deleted on unsend |

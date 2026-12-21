@@ -12,7 +12,7 @@ interface Props {
     meKey: string;
     people: Mentionable[];
     detailsByKey: Record<string, Details | null>;
-    nameOf: (senderType: string, senderId: number) => string;
+    nameOf: (senderType: string, senderId: string) => string;
     mentionNames: string[];
     actions: MessageActions;
     send: (body: string, files: File[], mentions: Ref[], replyTo: number) => Promise<void>;

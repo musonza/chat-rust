@@ -9,8 +9,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .references("chat_messages")
                 .cascade_on_delete();
             // Who deleted the message for themselves. Everyone else still sees it.
-            table.string("messageable_type");
-            table.big_integer("messageable_id");
+            table.string("messageable_type").length(100);
+            table.string("messageable_id").length(191);
             table.timestamps();
 
             // Leads with the participant, so "the messages I deleted" is one

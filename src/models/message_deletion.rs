@@ -15,7 +15,7 @@ pub struct MessageDeletion {
     /// The model type of the participant who deleted it, as in [`ParticipantRef::kind`].
     pub messageable_type: String,
     /// The participant's key, as in [`ParticipantRef::id`].
-    pub messageable_id: i64,
+    pub messageable_id: String,
     /// When the row was created.
     pub created_at: Timestamp,
     /// When the row last changed.
@@ -25,13 +25,14 @@ pub struct MessageDeletion {
 impl MessageDeletion {
     /// Who deleted the message.
     pub fn who(&self) -> ParticipantRef {
-        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id)
+        ParticipantRef::new(self.messageable_type.clone(), self.messageable_id.as_str())
     }
 
     /// Deletions made by `who`.
     pub fn by(who: &impl Messageable) -> Condition {
         let who = who.participant_ref();
 
-        MessageDeletion::messageable_type.eq(who.kind) & MessageDeletion::messageable_id.eq(who.id)
+        MessageDeletion::messageable_type.eq(who.kind)
+            & MessageDeletion::messageable_id.eq(who.id.as_str())
     }
 }

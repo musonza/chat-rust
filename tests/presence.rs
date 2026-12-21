@@ -65,7 +65,7 @@ async fn typing_goes_to_the_conversation_channel(_app: Application) -> laravel::
             && b.payload
                 == json!({
                     "conversation_id": conversation.id,
-                    "participant": { "kind": "user", "id": 1 },
+                    "participant": { "kind": "user", "id": "1" },
                     "typing": true,
                 })
     });
@@ -114,7 +114,7 @@ async fn coming_online_is_announced_once(app: Application) -> laravel::Result<()
         expected.sort();
 
         channels == expected
-            && b.payload["participant"] == json!({ "kind": "user", "id": 1 })
+            && b.payload["participant"] == json!({ "kind": "user", "id": "1" })
             && b.payload["online"] == true
             && b.payload.get("conversation_ids").is_none()
     });
@@ -195,14 +195,14 @@ async fn contacts_come_online_first(app: Application) -> laravel::Result<()> {
     app.travel(5.seconds());
     heartbeat(&user(2)).await?;
 
-    let order: Vec<i64> = contacts_presence(&user(1))
+    let order: Vec<String> = contacts_presence(&user(1))
         .await?
         .into_iter()
-        .map(|status| status.participant.id)
+        .map(|status| status.participant.id.into_string())
         .collect();
 
     // Online, then last seen most recently, then never seen.
-    assert_eq!(order, [2, 4, 3]);
+    assert_eq!(order, ["2", "4", "3"]);
 
     Ok(())
 }
@@ -247,14 +247,14 @@ async fn the_routes(app: Application) -> laravel::Result<()> {
         .acting_as(&BOB)
         .await
         .assert_ok()
-        .assert_json(json!({ "participant": { "kind": "user", "id": 2 }, "online": true }));
+        .assert_json(json!({ "participant": { "kind": "user", "id": "2" }, "online": true }));
 
     app.get("/api/chat/presence")
         .acting_as(&ALICE)
         .await
         .assert_ok()
         .assert_json_count(1)
-        .assert_json_path("0.participant.id", 2)
+        .assert_json_path("0.participant.id", "2")
         .assert_json_path("0.online", true);
 
     app.get(format!("{base}/presence"))
@@ -262,7 +262,7 @@ async fn the_routes(app: Application) -> laravel::Result<()> {
         .await
         .assert_ok()
         .assert_json_count(2)
-        .assert_json_path("0.participant.id", 1)
+        .assert_json_path("0.participant.id", "1")
         .assert_json_path("0.online", false)
         .assert_json_path("1.online", true);
 

@@ -106,6 +106,8 @@ impl NewConversation {
             .section::<ChatConfig>()
             .check_data_size(self.data.as_ref())?;
 
+        let found = crate::participants::check(&people).await?;
+
         let direct_key = if self.direct {
             if people.len() != 2 {
                 return Err(ChatError::InvalidDirectParticipants.into());
@@ -144,7 +146,7 @@ impl NewConversation {
                 }
             }
 
-            conversation.insert_participants(&ordered).await?;
+            conversation.insert_participants(&ordered, &found).await?;
 
             if let (Some(creator), false) = (&self.creator, self.direct) {
                 conversation.write_role(creator, Role::Admin).await?;

@@ -23,7 +23,7 @@ interface Props {
  */
 export default function GroupSettings({ base, conversation, me, people, onChanged, onLeft, onClose }: Props) {
     const [name, setName] = useState(conversation.name ?? '');
-    const [adding, setAdding] = useState<number[]>([]);
+    const [adding, setAdding] = useState<string[]>([]);
     const [error, setError] = useState<string | null>(null);
     const meKey = `${me.kind}:${me.id}`;
     const admin = conversation.participants.find((p) => participantKey(p) === meKey)?.role === 'admin';
@@ -52,13 +52,13 @@ export default function GroupSettings({ base, conversation, me, people, onChange
             setAdding([]);
         });
 
-    const remove = (id: number) =>
+    const remove = (id: string) =>
         run(async () => {
             await api('DELETE', `${base}/participants/${id}`);
             await reload();
         });
 
-    const setRole = (id: number, role: 'admin' | 'member') =>
+    const setRole = (id: string, role: 'admin' | 'member') =>
         run(async () => {
             await api('PUT', `${base}/participants/${id}/role`, { role });
             await reload();

@@ -10,6 +10,38 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Added
 
+- Participants can have any id: `ParticipantRef::id` is now a
+  `ParticipantId`, stored as text, so integer keys, UUIDs and string ids
+  (a CRM contact, a Slack member, a phone number) all work, and a
+  participant doesn't have to be a row in the app's database.
+- Participant resolvers, one per kind, registered with
+  `app.chat_participants().kind(..)`: an async closure or a type that
+  implements `ParticipantResolver`. They check that participants exist
+  before anyone is added (`ChatError::UnknownParticipant`), give the
+  details the routes show, and can be wrapped in `cached(ttl, ..)`,
+  `fail_open(..)` or replaced by `accept_if(..)`. A failing resolver
+  refuses changes (`ChatError::ParticipantLookupFailed`, 503) unless it
+  fails open. With no resolvers registered, anyone is accepted as before.
+- A `meta` snapshot of each member's details on `chat_participants`, so
+  member lists need no lookup (`CHAT_PARTICIPANT_META`, on by default), and
+  `participants::refresh_meta` to update it after a rename.
+- `broadcasting::channel_segment`, which writes a kind or id in the
+  characters channel names allow.
+
+### Changed
+
+- Participant ids are strings in JSON (`messageable_id`, `sender_id`,
+  `{ kind, id }`); the routes accept a string or a number.
+- `messageable_id`, `sender_id` and `pinned_by_id` columns are strings of
+  up to 191 characters, and the `*_type` columns up to 100. The existing
+  migrations were changed in place, since 0.1.0 isn't released: run
+  `migrate:fresh` on a development database made from an earlier main.
+- Participant channels encode odd kinds and ids instead of leaving those
+  participants without a channel.
+- `ParticipantRef::key()` escapes `%`, `:` and `|`, and direct conversation
+  keys longer than 255 characters are stored as a SHA-256 hash, so two
+  pairs never share a key.
+
 - `Message::remove` for moderators: empties a message for everyone like an
   unsend, without the sender, membership or edit-window checks, and sets
   the new `removed_at` column. Removed messages leave `most_flagged` and

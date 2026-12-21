@@ -79,7 +79,7 @@ pub async fn heartbeat(who: &impl Messageable) -> laravel::Result<PresenceStatus
         Presence::of(&who),
         create!(Presence {
             messageable_type: who.kind.as_str(),
-            messageable_id: who.id,
+            messageable_id: who.id.to_string(),
             last_seen_at: now,
             online_until: until,
         }),
@@ -220,11 +220,14 @@ async fn contacts_of(viewer: &ParticipantRef) -> laravel::Result<BTreeSet<Partic
 async fn statuses(
     people: impl IntoIterator<Item = ParticipantRef>,
 ) -> laravel::Result<HashMap<ParticipantRef, PresenceStatus>> {
-    let mut by_kind: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut by_kind: HashMap<String, Vec<String>> = HashMap::new();
     let mut result = HashMap::new();
 
     for who in people {
-        by_kind.entry(who.kind.clone()).or_default().push(who.id);
+        by_kind
+            .entry(who.kind.clone())
+            .or_default()
+            .push(who.id.to_string());
         result.insert(who.clone(), PresenceStatus::never_seen(who));
     }
 

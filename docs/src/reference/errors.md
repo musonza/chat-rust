@@ -23,6 +23,9 @@ Expected failures are `musonza_chat::ChatError` values. Each has an HTTP status 
 | `InvalidReplyTarget` | 422 | A reply named a message outside the conversation, one the sender can't see, or none |
 | `TooManyAttachments(max)` | 422 | More than 10 files on one message |
 | `AttachmentTooLarge(kb)` | 422 | A file was larger than `CHAT_ATTACHMENT_MAX_KB` |
+| `InvalidParticipant(key)` | 422 | A participant's kind or id was empty, too long or held control characters |
+| `UnknownParticipant(key)` | 422 | The resolver for the participant's kind didn't find them, or their kind has no resolver while others do |
+| `ParticipantLookupFailed(kind)` | 503 | That kind's resolver failed, and it refuses changes while it can't check |
 | `DataTooLarge { max_bytes }` | 422 | `data` was larger than `CHAT_MAX_DATA_BYTES` |
 | `EmptySearch` | 422 | Search terms were blank |
 

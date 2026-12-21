@@ -20,7 +20,7 @@
 - [Unread notifications](guides/notifications.md)
 - [Live updates](guides/live-updates.md)
 - [Bots](guides/bots.md)
-- [Participant details](guides/participant-details.md)
+- [Participants and details](guides/participant-details.md)
 - [Encryption at rest](guides/encryption.md)
 
 # Recipes

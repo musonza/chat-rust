@@ -237,7 +237,7 @@ async fn the_routes_show_replies_and_counts(app: Application) -> laravel::Result
         .assert_created()
         .assert_json(json!({
             "reply_to_id": root_id,
-            "reply_to": { "id": root_id, "body": "Lunch?", "sender_id": 1, "type": "text" },
+            "reply_to": { "id": root_id, "body": "Lunch?", "sender_id": "1", "type": "text" },
         }));
 
     app.get(format!("{base}/messages"))

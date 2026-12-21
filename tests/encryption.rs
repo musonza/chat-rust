@@ -62,7 +62,7 @@ async fn messages_from_before_encryption_stay_readable(_app: Application) -> lar
     create!(Message {
         conversation_id: conversation.id,
         sender_type: "user",
-        sender_id: 1_i64,
+        sender_id: "1",
         body: "Old and plain",
     })
     .await?;

@@ -45,7 +45,7 @@ import { useState } from 'react';
 type Ref = { kind: string; id: number };
 interface Participant {
     messageable_type: string;
-    messageable_id: number;
+    messageable_id: string;
     last_read_message_id: number | null;
     details: { name: string; bot?: boolean } | null;
 }

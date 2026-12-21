@@ -9,5 +9,5 @@ mod notify;
 pub mod tools;
 
 pub use ada::{Ada, Claude, ada};
-pub use details::details;
+pub use details::{bots, users};
 pub use notify::notify;

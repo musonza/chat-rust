@@ -54,7 +54,7 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
     common::configure().with_services(|app| {
         app.chat_notify_unread(|unread: UnreadMessages| async move {
             let user = User {
-                id: unread.recipient.id,
+                id: unread.recipient.id.parse()?,
             };
             notification::to(&user).send(unread).await?;
             Ok(())

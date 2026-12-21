@@ -16,13 +16,19 @@ cp .env.example .env
 npm install
 cargo run -- key:generate
 cargo run -- migrate
-cargo run -- db:seed
 ```
 
-Then start the app, its queue worker and Vite with `laravel dev` (or `npm run dev` without the Laravel CLI), and the WebSocket server in a second terminal:
+Start the WebSocket server and leave it running. Seeding sends messages, which are broadcast through it:
 
 ```shell
 cargo run -- reverb:start
+```
+
+In a second terminal, also in `examples/demo`, seed the database, then start the app, its queue worker and Vite with `laravel dev` (or `npm run dev` without the Laravel CLI):
+
+```shell
+cargo run -- db:seed
+npm run dev
 ```
 
 Open http://localhost:8000, sign in as Alice, and open a private window as Bob. Everything either of you does shows up for the other straight away.

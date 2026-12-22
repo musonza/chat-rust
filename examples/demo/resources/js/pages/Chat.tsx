@@ -12,6 +12,7 @@ import {
     type Details,
     type InboxEntry,
     isMuted,
+    isNotesToSelf,
     key,
     type Message,
     participantKey,
@@ -305,6 +306,7 @@ export default function Chat({ me, people, bot }: Props) {
                                 const others = entry.participants.filter((p) => participantKey(p) !== key(me));
                                 const name = title(entry.conversation, entry.participants, me);
                                 const active = entry.conversation.id === openId;
+                                const notes = isNotesToSelf(entry.conversation, entry.participants);
                                 const muted = isMuted(entry.participant);
                                 const typingNames = typistsIn(entry.conversation.id).map(
                                     (who) =>
@@ -325,7 +327,7 @@ export default function Chat({ me, people, bot }: Props) {
                                         >
                                             {entry.conversation.direct_key ? (
                                                 <Avatar
-                                                    details={others[0]?.details}
+                                                    details={(notes ? entry.participants : others)[0]?.details}
                                                     online={
                                                         other
                                                             ? isOnline(presence[participantKey(other)], now)
@@ -355,7 +357,9 @@ export default function Chat({ me, people, bot }: Props) {
                                                             ? other
                                                                 ? (lastSeen(presence[participantKey(other)], now) ??
                                                                   'Direct message')
-                                                                : 'Bot'
+                                                                : notes
+                                                                  ? 'Only you can see this'
+                                                                  : 'Bot'
                                                             : `${entry.participant_count} members${onlineCount > 0 ? ` · ${onlineCount} online` : ''}`}
                                                     </span>
                                                 )}
@@ -415,7 +419,13 @@ export default function Chat({ me, people, bot }: Props) {
                 </main>
             </div>
             {creating && (
-                <NewConversation people={people} bot={bot} onClose={() => setCreating(false)} onStarted={started} />
+                <NewConversation
+                    me={me}
+                    people={people}
+                    bot={bot}
+                    onClose={() => setCreating(false)}
+                    onStarted={started}
+                />
             )}
         </>
     );

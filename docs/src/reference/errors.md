@@ -5,7 +5,7 @@ Expected failures are `musonza_chat::ChatError` values. Each has an HTTP status 
 | Variant | Status | When |
 | --- | --- | --- |
 | `NoParticipants` | 422 | A conversation was started with nobody in it |
-| `InvalidDirectParticipants` | 422 | A direct conversation needs exactly two different participants |
+| `InvalidDirectParticipants` | 422 | A direct conversation was started with nobody to talk to, or with more than two participants |
 | `DirectConversationExists` | 409 | The pair already has a direct conversation; use `Conversation::find_or_start_direct` |
 | `DirectConversationIsFixed` | 422 | Someone tried to add to or remove from a direct conversation |
 | `NotAParticipant(who)` | 403 | The participant (as `kind:id`) is not a member |

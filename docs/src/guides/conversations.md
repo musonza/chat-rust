@@ -1,6 +1,6 @@
 # Conversations and members
 
-A conversation is either **direct** (exactly two participants, fixed for life) or a **group** (any number, who can come and go). Participants are `ParticipantRef { kind, id }` values, so users, bots and any other model can share a conversation.
+A conversation is either **direct** (two participants, or one and themselves, fixed for life) or a **group** (any number, who can come and go). Participants are `ParticipantRef { kind, id }` values, so users, bots and any other model can share a conversation.
 
 ## Starting conversations
 
@@ -29,6 +29,19 @@ if let Some(last) = directory.last() {
 ```
 
 `NewConversation::direct(&a, &b).start()` fails with `ChatError::DirectConversationExists` when the pair already has one; `find_or_start_direct` returns the existing one instead.
+
+### A conversation with yourself
+
+Give the same participant twice for a place to keep notes, links and files:
+
+```rust
+let mut notes = Conversation::find_or_start_direct(&alice, &alice).await?;
+notes.send(&alice, "Book the flights").await?;
+```
+
+Over HTTP, send the user's own id: `POST /conversations` with `{"participant_ids": [1], "direct": true}`. Each participant has one, and Alice is its only member. Her own messages never count as unread and never notify her. Everything else works as in any conversation, including search, attachments and live updates on her other devices.
+
+To label it in your interface, look for a direct conversation (`direct_key` is set) with a `participant_count` of 1. Members can't leave a direct conversation, so one between two people always has both.
 
 ## Per-member state
 

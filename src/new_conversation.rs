@@ -42,8 +42,10 @@ impl NewConversation {
         }
     }
 
-    /// A direct conversation between exactly two participants. There can be
-    /// only one per pair, which the database enforces.
+    /// A direct conversation between two participants. There can be only one
+    /// per pair, which the database enforces. Give the same participant twice
+    /// for a conversation with themselves, to keep notes in: it has one
+    /// member, and there is one per participant.
     pub fn direct(a: &impl Messageable, b: &impl Messageable) -> Self {
         Self {
             participants: vec![a.participant_ref(), b.participant_ref()],
@@ -93,7 +95,7 @@ impl NewConversation {
     ///
     /// [`ChatError::NoParticipants`] with nobody to add,
     /// [`ChatError::InvalidDirectParticipants`] for a direct conversation
-    /// without two distinct participants, and
+    /// [created by](Self::created_by) someone who isn't in it, and
     /// [`ChatError::DirectConversationExists`] when that pair already has one.
     pub async fn start(self) -> laravel::Result<Conversation> {
         let mut people = self.participants.clone();
@@ -111,11 +113,14 @@ impl NewConversation {
         let found = crate::participants::check(&people).await?;
 
         let direct_key = if self.direct {
-            if people.len() != 2 {
+            // The pair as given, which is the same participant twice in a
+            // conversation with themselves. `created_by` adds a third entry
+            // for someone outside the pair.
+            let [a, b] = self.participants.as_slice() else {
                 return Err(ChatError::InvalidDirectParticipants.into());
-            }
+            };
 
-            let key = Conversation::direct_key_for(&people[0], &people[1]);
+            let key = Conversation::direct_key_for(a, b);
 
             if let Some(existing) =
                 Conversation::first_where(Conversation::direct_key.eq(&key)).await?
@@ -188,6 +193,7 @@ impl NewConversation {
 
 impl Conversation {
     /// The direct conversation between two participants, started if needed.
+    /// Give the same participant twice for their conversation with themselves.
     pub async fn find_or_start_direct(
         a: &impl Messageable,
         b: &impl Messageable,

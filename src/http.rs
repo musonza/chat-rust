@@ -170,7 +170,8 @@ struct MembersQuery {
 #[laravel::input]
 #[validate(anyone)]
 struct StoreConversation {
-    /// The other participants; the logged-in user is always included.
+    /// The other participants; the logged-in user is always included. Their
+    /// own id, with `direct`, starts a conversation with themselves.
     #[serde(default)]
     #[validate(max_items(500))]
     participant_ids: Vec<serde_json::Value>,

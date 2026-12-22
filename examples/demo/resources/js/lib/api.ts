@@ -203,12 +203,18 @@ export function summary(message: { body: string; unsent_at: string | null; attac
     return files === 1 ? `📎 ${message.attachments![0].name}` : `📎 ${files} files`;
 }
 
+/** Whether this is someone's direct conversation with themselves. */
+export function isNotesToSelf(conversation: { direct_key: string | null }, participants: Participant[]) {
+    return conversation.direct_key !== null && participants.length === 1;
+}
+
 export function title(
     conversation: { name: string | null; direct_key: string | null },
     participants: Participant[],
     me: Ref,
 ) {
     if (conversation.name) return conversation.name;
+    if (isNotesToSelf(conversation, participants)) return 'Notes to self';
     const others = participants.filter((p) => participantKey(p) !== key(me));
     return others.map((p) => p.details?.name ?? participantKey(p)).join(', ') || 'Just you';
 }

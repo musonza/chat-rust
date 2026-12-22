@@ -86,6 +86,52 @@ async fn a_direct_conversation_is_found_again(app: Application) {
 }
 
 #[laravel::test(app = create)]
+async fn a_user_can_message_themselves(app: Application) {
+    let notes = json!({ "participant_ids": [1], "direct": true });
+    let first = app
+        .post("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .json(notes.clone())
+        .await;
+    first
+        .assert_created()
+        .assert_json(json!({ "direct_key": "user:1|user:1", "participant_count": 1 }))
+        .assert_json_count_at("participants", 1);
+    let id = id_of(&first.json());
+
+    let again = app
+        .post("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .json(notes)
+        .await;
+    again.assert_ok();
+    assert_eq!(id_of(&again.json()), id);
+
+    app.post(format!("/api/chat/conversations/{id}/messages"))
+        .acting_as(&ALICE)
+        .json(json!({ "body": "Book the flights" }))
+        .await
+        .assert_created();
+    app.get("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .await
+        .assert_ok()
+        .assert_json_path("0.unread_count", 0)
+        .assert_json_path("0.participant_count", 1);
+    app.get(format!("/api/chat/conversations/{id}"))
+        .acting_as(&BOB)
+        .await
+        .assert_not_found();
+
+    // Nobody named is a mistake, not a conversation with oneself.
+    app.post("/api/chat/conversations")
+        .acting_as(&ALICE)
+        .json(json!({ "participant_ids": [], "direct": true }))
+        .await
+        .assert_status(422);
+}
+
+#[laravel::test(app = create)]
 async fn messages_flow_through_the_api(app: Application) -> laravel::Result<()> {
     let conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
         .start()

@@ -10,6 +10,11 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Added
 
+- A direct conversation with yourself, for notes: give the same participant
+  twice to `Conversation::find_or_start_direct` or `NewConversation::direct`,
+  or send the user's own id to `POST /conversations` with `direct: true`.
+  There is one per participant, with one member, and it never counts as
+  unread. It used to fail with `ChatError::InvalidDirectParticipants`.
 - Participants can have any id: `ParticipantRef::id` is now a
   `ParticipantId`, stored as text, so integer keys, UUIDs and string ids
   (a CRM contact, a Slack member, a phone number) all work, and a

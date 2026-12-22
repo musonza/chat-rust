@@ -9,6 +9,7 @@ import {
     type DemoUpload,
     type Details,
     isMuted,
+    isNotesToSelf,
     key,
     type Message,
     type Participant,
@@ -565,6 +566,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
     if (!conversation) return <div className="m-auto text-slate-400">Loading…</div>;
 
     const others = conversation.participants.filter((p) => participantKey(p) !== meKey);
+    const notes = isNotesToSelf(conversation, conversation.participants);
     const hereNow = others.filter((p) => participantKey(p) in here);
     const typingNames = typists.filter((k) => k !== meKey).map((k) => detailsByKey[k]?.name ?? k);
     const humans = others.filter((p) => !p.details?.bot);
@@ -626,7 +628,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                                     {conversation.direct_key ? 'typing…' : `${typingNames.join(', ')} typing…`}
                                 </span>
                             ) : (
-                                (status ?? 'A bot: always around')
+                                (status ?? (notes ? 'Only you can see this' : 'A bot: always around'))
                             )}
                         </p>
                     </div>

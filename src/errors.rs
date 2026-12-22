@@ -10,9 +10,9 @@ pub enum ChatError {
     #[status(422)]
     NoParticipants,
 
-    /// A direct conversation was started with other than two distinct
-    /// participants. Status 422.
-    #[error("A direct conversation needs exactly two different participants.")]
+    /// A direct conversation was started with nobody to talk to, or with
+    /// more than two participants. Status 422.
+    #[error("A direct conversation is between two participants, or one and themselves.")]
     #[status(422)]
     InvalidDirectParticipants,
 
@@ -28,7 +28,7 @@ pub enum ChatError {
     },
 
     /// Someone tried to add or remove a participant in a direct conversation,
-    /// whose two members never change. Status 422.
+    /// whose members never change. Status 422.
     #[error("Participants can't be added to or removed from a direct conversation.")]
     #[status(422)]
     DirectConversationIsFixed,

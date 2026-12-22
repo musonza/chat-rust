@@ -4,7 +4,10 @@ use common::user;
 use laravel::event;
 use laravel::testing::prelude::*;
 use musonza_chat::events::{ConversationStarted, ParticipantsJoined, ParticipantsLeft};
-use musonza_chat::{ChatError, Conversation, ConversationPage, NewConversation};
+use musonza_chat::{
+    ChatError, Conversation, ConversationPage, InboxOptions, MessagePage, NewConversation, inbox,
+    total_unread,
+};
 
 #[laravel::test(app = common::create)]
 async fn a_group_conversation_starts_with_its_participants(
@@ -96,18 +99,71 @@ async fn there_is_one_direct_conversation_per_pair(_app: Application) -> laravel
 }
 
 #[laravel::test(app = common::create)]
-async fn a_direct_conversation_needs_two_different_people(
+async fn a_participant_has_one_conversation_with_themselves(
     _app: Application,
 ) -> laravel::Result<()> {
+    let mut notes = Conversation::find_or_start_direct(&user(1), &user(1)).await?;
+    assert!(notes.is_direct());
+    assert_eq!(notes.participant_count().await?, 1);
+
+    let again = Conversation::find_or_start_direct(&user(1), &user(1)).await?;
+    assert_eq!(again.id, notes.id);
     let error = NewConversation::direct(&user(1), &user(1))
+        .created_by(&user(1))
         .start()
         .await
-        .expect_err("same person");
-
+        .expect_err("they already have one");
     assert!(matches!(
         error.downcast_ref::<ChatError>(),
-        Some(ChatError::InvalidDirectParticipants)
+        Some(ChatError::DirectConversationExists { conversation_id }) if *conversation_id == notes.id
     ));
+
+    // It is not mixed up with other people's, or with their other DMs.
+    let bobs = Conversation::find_or_start_direct(&user(2), &user(2)).await?;
+    let dm = Conversation::find_or_start_direct(&user(1), &user(2)).await?;
+    assert_ne!(bobs.id, notes.id);
+    assert_ne!(dm.id, notes.id);
+    assert_eq!(dm.participant_count().await?, 2);
+
+    notes.send(&user(1), "Book the flights").await?;
+    let page = notes.messages_for(&user(1), MessagePage::latest(5)).await?;
+    assert_eq!(page[0].body, "Book the flights");
+    assert_eq!(notes.unread_count(&user(1)).await?, 0);
+    assert_eq!(total_unread(&user(1)).await?, 0);
+    let entries = inbox(&user(1), InboxOptions::default()).await?;
+    let entry = entries.iter().find(|e| e.conversation.id == notes.id);
+    assert_eq!(entry.expect("listed in the inbox").unread_count, 0);
+
+    // Nobody else can be let in, and nobody can leave.
+    for result in [
+        notes.add_participants(&[user(2)]).await,
+        notes.remove_participants(&[user(1)]).await,
+    ] {
+        assert!(matches!(
+            result.expect_err("fixed").downcast_ref::<ChatError>(),
+            Some(ChatError::DirectConversationIsFixed)
+        ));
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_direct_conversation_is_not_started_by_an_outsider(
+    _app: Application,
+) -> laravel::Result<()> {
+    for other in [user(1), user(2)] {
+        let error = NewConversation::direct(&user(1), &other)
+            .created_by(&user(3))
+            .start()
+            .await
+            .expect_err("not theirs to start");
+
+        assert!(matches!(
+            error.downcast_ref::<ChatError>(),
+            Some(ChatError::InvalidDirectParticipants)
+        ));
+    }
 
     Ok(())
 }

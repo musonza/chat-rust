@@ -175,7 +175,8 @@ impl ConversationChanges {
 const INSERT_CHUNK: usize = 1_000;
 
 impl Conversation {
-    /// Whether this is a direct conversation between two participants.
+    /// Whether this is a direct conversation, between two participants or
+    /// one participant and themselves.
     pub fn is_direct(&self) -> bool {
         self.direct_key.is_some()
     }
@@ -196,6 +197,7 @@ impl Conversation {
     }
 
     /// The direct conversation between two participants, if there is one.
+    /// Give the same participant twice for their conversation with themselves.
     /// One indexed lookup, rather than intersecting both members' conversations.
     pub async fn between(
         a: &impl Messageable,

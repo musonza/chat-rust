@@ -12,8 +12,9 @@ use laravel::testing::prelude::*;
 use laravel::time::{SignedDuration, ToSpan};
 use musonza_chat::notifications::NotifyUnread;
 use musonza_chat::{
-    Bot, BotTurn, DetailsMap, Message, NewConversation, OutgoingMessage, ParticipantDetails,
-    ParticipantRef, RegistersBots, RegistersUnreadNotifier, UnreadMessages, details_fn,
+    Bot, BotTurn, Conversation, DetailsMap, Message, NewConversation, OutgoingMessage,
+    ParticipantDetails, ParticipantRef, RegistersBots, RegistersUnreadNotifier, UnreadMessages,
+    details_fn,
 };
 use serde_json::json;
 
@@ -114,6 +115,24 @@ async fn each_message_queues_a_check_after_the_delay(_app: Application) -> larav
     jobs.assert_pushed_where::<NotifyUnread>(|pushed| {
         pushed.job().message_id == message.id && pushed.delay() == 10.minutes()
     });
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn messages_to_yourself_do_not_notify_you(_app: Application) -> laravel::Result<()> {
+    let sent = notification::fake();
+    let mut notes = Conversation::find_or_start_direct(&user(1), &user(1)).await?;
+
+    // The sync queue runs the check at once.
+    notes
+        .send(
+            &user(1),
+            OutgoingMessage::text("Book the flights").mention(&user(1)),
+        )
+        .await?;
+
+    sent.assert_nothing_sent();
 
     Ok(())
 }

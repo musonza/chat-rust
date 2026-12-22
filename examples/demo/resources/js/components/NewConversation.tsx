@@ -3,13 +3,14 @@ import { useState } from 'react';
 import { api, chat, type Ref } from '../lib/api';
 
 interface Props {
+    me: Ref;
     people: (Ref & { name: string })[];
     bot: Ref & { name: string };
     onClose: () => void;
     onStarted: (id: number) => void;
 }
 
-export default function NewConversation({ people, bot, onClose, onStarted }: Props) {
+export default function NewConversation({ me, people, bot, onClose, onStarted }: Props) {
     const [picked, setPicked] = useState<string[]>([]);
     const [name, setName] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -34,6 +35,18 @@ export default function NewConversation({ people, bot, onClose, onStarted }: Pro
     const talkToBot = async () => {
         const conversation = await api<{ id: number }>('POST', '/demo/ada');
         onStarted(conversation.id);
+    };
+
+    const noteToSelf = async () => {
+        try {
+            const conversation = await api<{ id: number }>('POST', chat('/conversations'), {
+                participant_ids: [me.id],
+                direct: true,
+            });
+            onStarted(conversation.id);
+        } catch (e) {
+            setError((e as Error).message);
+        }
     };
 
     return (
@@ -65,13 +78,22 @@ export default function NewConversation({ people, bot, onClose, onStarted }: Pro
                 )}
                 {error && <p className="mt-3 text-sm text-rose-600">{error}</p>}
                 <div className="mt-5 flex items-center justify-between">
-                    <button
-                        type="button"
-                        onClick={talkToBot}
-                        className="text-sm font-medium text-indigo-600 hover:underline"
-                    >
-                        Chat with {bot.name} ✦
-                    </button>
+                    <div className="flex flex-col items-start gap-1">
+                        <button
+                            type="button"
+                            onClick={talkToBot}
+                            className="text-sm font-medium text-indigo-600 hover:underline"
+                        >
+                            Chat with {bot.name} ✦
+                        </button>
+                        <button
+                            type="button"
+                            onClick={noteToSelf}
+                            className="text-sm font-medium text-indigo-600 hover:underline"
+                        >
+                            Notes to self
+                        </button>
+                    </div>
                     <button
                         type="button"
                         disabled={picked.length === 0}

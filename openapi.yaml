@@ -71,9 +71,10 @@ paths:
       summary: Start a conversation
       description: |
         Starts a group, or a direct conversation with `direct: true` and
-        exactly one other participant. The user is always included and
+        exactly one participant id. The user is always included and
         becomes the group's first admin. A direct conversation that already
-        exists is returned with `200`.
+        exists is returned with `200`. The user's own id with `direct: true`
+        gives their conversation with themselves, which has one member.
       parameters:
         - $ref: '#/components/parameters/SocketId'
       requestBody:
@@ -1083,7 +1084,7 @@ components:
           description: '`false` for public groups.'
           type: boolean
         direct_key:
-          description: Set only on direct conversations, such as `user:1|user:2`.
+          description: Set only on direct conversations, such as `user:1|user:2`, or `user:1|user:1` for a conversation with oneself.
           type: [string, 'null']
         data:
           description: Free-form JSON stored on the conversation, or `null`.

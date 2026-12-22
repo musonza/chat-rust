@@ -36,6 +36,7 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 ## Try this
 
 - **Typing and online status:** start typing as Alice. Bob sees "typing…" in the conversation's header and in his inbox, even with another conversation open. Green dots show who is online; close Bob's window and Alice sees "Last seen just now" under his name.
+- **Notes to self:** use New, then "Notes to self", for a conversation only you are in.
 - Send a message, then react to it as Bob. Alice sees the reaction, and "Seen by Bob" under her message.
 - Hover your own message to edit or unsend it. Unsent messages leave a placeholder for everyone.
 - **Attachments:** drag images or files onto a conversation (or paste them, or use 📎). Images show as previews, other files as downloads, for everyone at once.

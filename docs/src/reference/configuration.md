@@ -18,6 +18,7 @@ The package reads these from the environment (your `.env`) when the app starts. 
 | `CHAT_MAX_DATA_BYTES` | `16384` | The largest `data` a conversation or message may carry, as JSON. Larger is refused with `DataTooLarge` (422). `0` means no limit |
 | `CHAT_ENCRYPT_MESSAGES` | `false` | Encrypt message bodies at rest with `APP_KEY`. The app won't boot with it on and no usable key. See [Encryption at rest](../guides/encryption.md) |
 | `CHAT_SEARCH_LANGUAGE` | `english` | The PostgreSQL text search configuration for [search](../guides/search.md), such as `simple` or `german`. Read when the migration builds the index. MySQL and SQLite ignore it |
+| `CHAT_SEARCH_WITH_ENGINE` | `true` | Search with the engine the app registered with `app.chat_search_engine(..)`, if any. Off, searches use the database while the engine is still kept up to date |
 
 ## Attachments
 

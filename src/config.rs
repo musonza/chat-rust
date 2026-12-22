@@ -56,6 +56,15 @@ pub struct ChatConfig {
     #[env("CHAT_SEARCH_LANGUAGE", default = "english")]
     pub search_language: String,
 
+    /// Whether searches use the app's
+    /// [`MessageSearchEngine`](crate::MessageSearchEngine), when it has
+    /// registered one. Turn it off while
+    /// [`IndexAllMessages`](crate::IndexAllMessages) fills a new engine, or
+    /// to go back to searching the database: the engine is still kept up to
+    /// date. On by default.
+    #[env("CHAT_SEARCH_WITH_ENGINE", default = true)]
+    pub search_with_engine: bool,
+
     /// The storage disk for message attachments. Empty, the default, means
     /// the app's default disk (`FILESYSTEM_DISK`). Keep it a private disk:
     /// files are reached through signed links.

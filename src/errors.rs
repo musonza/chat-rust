@@ -109,6 +109,12 @@ pub enum ChatError {
     #[status(422)]
     EmptySearch,
 
+    /// The application's search engine failed, and it doesn't leave searches
+    /// to the database then. Status 503.
+    #[error("Search is unavailable right now.")]
+    #[status(503)]
+    SearchUnavailable,
+
     /// A reply named a message outside the conversation, one the sender
     /// can't see, or one that doesn't exist. Status 422.
     #[error("A reply must be to a message in the same conversation.")]

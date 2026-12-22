@@ -180,6 +180,7 @@ paths:
         `-word`); MySQL and MariaDB use their full-text index; SQLite matches messages
         containing every word. Leaves out messages the user deleted for themselves or
         cleared, unsent messages, and encrypted messages, which can't be searched.
+        An app that registers its own search engine decides how terms match.
         Pass the last id of a page as `before` to get the next, older page.
       parameters:
         - name: q
@@ -214,6 +215,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503':
+          description: The app's own search engine failed, and it doesn't leave searches to the database then.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /conversations/{conversation}/participants:
     parameters:

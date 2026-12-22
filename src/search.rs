@@ -10,11 +10,28 @@
 //! Encrypted bodies (`CHAT_ENCRYPT_MESSAGES`) are ciphertext in the
 //! database, so search can't match them and leaves them out. Messages
 //! stored before encryption was turned on stay searchable.
+//!
+//! An application can search with an engine of its own instead: see
+//! [`MessageSearchEngine`]. The database then still decides who may see
+//! each result, and answers when the engine can't.
+
+mod engine;
+mod indexing;
 
 use laravel::db::{self, Condition, Driver};
 
 use crate::models::{Conversation, Message, MessagePage, Participant};
-use crate::{ChatConfig, ChatError, Messageable};
+use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
+
+pub(crate) use engine::RegisteredEngine;
+pub use engine::{
+    EngineQuery, MessageDocument, MessageSearchEngine, OnSearchError, RegistersMessageSearchEngine,
+    SearchScope,
+};
+pub use indexing::{IndexAllMessages, IndexMessages};
+pub(crate) use indexing::{
+    on_message_edited, on_message_removed, on_message_sent, on_message_unsent,
+};
 
 /// The most words the SQLite fallback matches; later words are ignored.
 const MAX_FALLBACK_WORDS: usize = 16;
@@ -71,6 +88,11 @@ impl MessageSearch {
 /// messages, and encrypted messages. Searching a conversation `who` is not
 /// in is a [`ChatError::NotAParticipant`]; blank terms are a
 /// [`ChatError::EmptySearch`].
+///
+/// With a [`MessageSearchEngine`] registered and `CHAT_SEARCH_WITH_ENGINE`
+/// on, the engine finds the messages. If it fails, the database does, or the
+/// search fails with [`ChatError::SearchUnavailable`], as the engine's
+/// [`on_error`](MessageSearchEngine::on_error) says.
 pub async fn search_messages(
     who: &impl Messageable,
     mut search: MessageSearch,
@@ -101,6 +123,10 @@ pub async fn search_messages(
         None => visible_everywhere(who).await?,
     };
 
+    if let Some(found) = search_with_engine(&me, terms, &search, &condition).await? {
+        return Ok(found);
+    }
+
     if let Some(before) = search.before {
         condition &= Message::id.lt(before);
     }
@@ -118,6 +144,45 @@ pub async fn search_messages(
     Message::decrypt_all(&mut messages)?;
 
     Ok(messages)
+}
+
+/// What the application's engine finds among the messages that are
+/// `visible`, or `None` when the database should search: there is no engine,
+/// it is switched off, or it failed and leaves searches to the database then.
+async fn search_with_engine(
+    me: &ParticipantRef,
+    terms: &str,
+    search: &MessageSearch,
+    visible: &Condition,
+) -> laravel::Result<Option<Vec<Message>>> {
+    if !laravel::config().section::<ChatConfig>().search_with_engine {
+        return Ok(None);
+    }
+    let Some(engine) = engine::registered().await? else {
+        return Ok(None);
+    };
+
+    let query = EngineQuery {
+        terms: terms.to_owned(),
+        who: me.clone(),
+        conversations: engine::scopes(me, search.conversation_id).await?,
+        before: search.before,
+        limit: search.limit,
+    };
+
+    match engine::search(engine.as_ref(), query, visible).await? {
+        Ok(mut messages) => {
+            Message::decrypt_all(&mut messages)?;
+            Ok(Some(messages))
+        }
+        Err(error) => {
+            laravel::report(error);
+            match engine.on_error() {
+                OnSearchError::UseDatabase => Ok(None),
+                OnSearchError::Refuse => Err(ChatError::SearchUnavailable.into()),
+            }
+        }
+    }
 }
 
 /// How many of the newest messages PostgreSQL looks through, step by step.

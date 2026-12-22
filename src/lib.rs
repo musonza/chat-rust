@@ -65,7 +65,10 @@ pub use participants::{
     RegistersParticipantKinds, Resolved,
 };
 pub use presence::PresenceStatus;
-pub use search::{MessageSearch, search_messages};
+pub use search::{
+    EngineQuery, IndexAllMessages, IndexMessages, MessageDocument, MessageSearch,
+    MessageSearchEngine, OnSearchError, RegistersMessageSearchEngine, SearchScope, search_messages,
+};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -88,6 +91,15 @@ impl ServiceProvider for ChatServiceProvider {
         app.builder::<Bots>();
         // Bind the participant kinds even when the application registers none.
         app.builder::<ParticipantKinds>();
+        // Bind the search engine slot even when the application sets none.
+        // These listen first, so a bot or notifier that fails can't keep a
+        // message out of the engine.
+        app.builder::<search::RegisteredEngine>();
+        app.events()
+            .listen(search::on_message_sent)
+            .listen(search::on_message_edited)
+            .listen(search::on_message_unsent)
+            .listen(search::on_message_removed);
         app.events().listen(bots::on_message_sent);
         // Bind the notifier slot even when the application sets none.
         app.builder::<UnreadNotifications>();

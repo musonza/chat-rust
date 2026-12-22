@@ -28,6 +28,7 @@ Expected failures are `musonza_chat::ChatError` values. Each has an HTTP status 
 | `ParticipantLookupFailed(kind)` | 503 | That kind's resolver failed, and it refuses changes while it can't check |
 | `DataTooLarge { max_bytes }` | 422 | `data` was larger than `CHAT_MAX_DATA_BYTES` |
 | `EmptySearch` | 422 | Search terms were blank |
+| `SearchUnavailable` | 503 | The app's own search engine failed, and it doesn't leave searches to the database then |
 
 The enum is `#[non_exhaustive]`: new variants may come in minor versions, so match it with a `_` arm. Methods return `laravel::Result`, so to inspect a failure, downcast the error:
 

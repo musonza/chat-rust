@@ -31,6 +31,15 @@ Each new `laravel-rust` minor version means a new minor version here.
   column on `chat_participants`.
 - `broadcasting::channel_segment`, which writes a kind or id in the
   characters channel names allow.
+- Apps can search messages with an engine of their own: implement
+  `MessageSearchEngine` (search, index, remove) and register it with
+  `app.chat_search_engine(..)`. Every result is still checked against the
+  database, encrypted messages never reach the engine, and when it fails
+  the database answers, or the search is refused
+  (`ChatError::SearchUnavailable`, 503) if the engine asks for that. The
+  queued `IndexMessages` job keeps the engine up to date, `IndexAllMessages`
+  fills or repairs it, and `CHAT_SEARCH_WITH_ENGINE=false` switches searches
+  back to the database.
 
 ### Fixed
 

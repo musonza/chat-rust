@@ -1,0 +1,58 @@
+/* On a phone, show each table row as a block with its cells stacked, so no
+   table scrolls sideways. tables.js copies the column names into data-label. */
+@media screen and (max-width: 800px) {
+    .table-wrapper table,
+    .table-wrapper tbody,
+    .table-wrapper tr,
+    .table-wrapper td {
+        display: block;
+    }
+
+    .table-wrapper table {
+        width: 100%;
+        margin: 0;
+    }
+
+    /* Hidden from view, still read out by screen readers. */
+    .table-wrapper thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .table-wrapper tbody tr {
+        padding: 10px 14px;
+        border: 1px var(--table-border-color) solid;
+    }
+
+    .table-wrapper tbody tr + tr {
+        border-top: none;
+    }
+
+    .table-wrapper tbody td {
+        padding: 0;
+        border: none;
+        overflow-wrap: anywhere;
+    }
+
+    .table-wrapper tbody td + td {
+        margin-top: 8px;
+    }
+
+    .table-wrapper tbody td:first-child {
+        font-weight: 600;
+    }
+
+    .table-wrapper tbody td:empty {
+        display: none;
+    }
+
+    .table-wrapper tbody td[data-label]:not(:first-child)::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 0.8em;
+        opacity: 0.75;
+    }
+}

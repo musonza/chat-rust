@@ -12,6 +12,8 @@ create-missing = false
 site-url = "/chat-rust/"
 git-repository-url = "https://github.com/musonza/chat-rust"
 edit-url-template = "https://github.com/musonza/chat-rust/edit/main/docs/{path}"
+additional-css = ["theme/tables.css"]
+additional-js = ["theme/tables.js"]
 
 [output.html.playground]
 runnable = false

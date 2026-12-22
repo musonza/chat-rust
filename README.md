@@ -242,7 +242,9 @@ create index chat_messages_body_fulltext on chat_messages
     using gin ((to_tsvector('simple', coalesce(translate("body", '<>', '  '), ''))));
 ```
 
-**Encrypted messages can't be searched.** With `CHAT_ENCRYPT_MESSAGES` on, bodies are ciphertext in the database, so search leaves those messages out. Messages stored before encryption was turned on stay searchable. If you need both, index the plain text in a search engine of your own (for example from a `MessageSent` listener) and accept that the engine then holds it.
+**Encrypted messages can't be searched.** With `CHAT_ENCRYPT_MESSAGES` on, bodies are ciphertext in the database, so search leaves those messages out. Messages stored before encryption was turned on stay searchable. They are never handed to a search engine you plug in either. If you need both, index the plain text in a search engine of your own (for example from a `MessageSent` listener) and accept that the engine then holds it.
+
+**To use a search engine instead of the database**, register one with `app.chat_search_engine(..)`. `LaravelSearch`, behind the `laravel-search` feature, works with Meilisearch and Typesense; for any other, implement `MessageSearchEngine`. The engine only suggests message ids, which are checked against the database, so it can't show anyone a message they may not see. If it fails, the database answers. The [search guide](https://musonza.github.io/chat-rust/guides/search.html#plugging-in-a-search-engine) covers setup, filling the engine and switching over.
 
 ## Encrypting messages
 
@@ -587,7 +589,7 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 | Streaming bot replies | Not supported | `turn.stream()` shows a reply as it is written, then saves it once |
 | Typing and online status | Not supported | Server-checked typing events that reach inboxes too, online status and last seen from heartbeats (shown only to people who share a conversation), and a presence channel per conversation for who has it open |
 | Editing group details | Any member can rename a group or change its data | Admins only, and `data` is capped at `CHAT_MAX_DATA_BYTES` |
-| Search | Not supported | Full-text search on PostgreSQL, MySQL and MariaDB, a word-match fallback on SQLite |
+| Search | Not supported | Full-text search on PostgreSQL, MySQL and MariaDB, a word-match fallback on SQLite, or a search engine you plug in |
 | Mentions | Not supported | Stored per mentioned member, with unread mention counts, a mentions feed and a broadcast to whoever was mentioned |
 | Pins | Not supported | Pinned messages for everyone in a conversation, and conversations pinned to the top of one member's inbox |
 | Offline notifications | Not supported | `UnreadMessages` by mail, SMS or Slack after a delay, one per burst of messages, with per-member muting |

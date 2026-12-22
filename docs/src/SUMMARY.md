@@ -34,6 +34,7 @@
 - [Unread messages by email](recipes/unread-email.md)
 - [Posting messages from your own code](recipes/app-messages.md)
 - [A moderation queue](recipes/moderation-queue.md)
+- [Searching with OpenSearch](recipes/opensearch.md)
 
 # Reference
 

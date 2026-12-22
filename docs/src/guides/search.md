@@ -31,6 +31,101 @@ create index chat_messages_body_fulltext on chat_messages
     using gin ((to_tsvector('simple', coalesce(translate("body", '<>', '  '), ''))));
 ```
 
-**Encrypted messages can't be searched.** With `CHAT_ENCRYPT_MESSAGES` on, bodies are ciphertext in the database, so search leaves those messages out. Messages stored before encryption was turned on stay searchable. If you need both, index the plain text in a search engine of your own (for example from a `MessageSent` listener) and accept that the engine then holds it.
+**Encrypted messages can't be searched.** With `CHAT_ENCRYPT_MESSAGES` on, bodies are ciphertext in the database, so search leaves those messages out. Messages stored before encryption was turned on stay searchable. They are never handed to a [search engine you plug in](#plugging-in-a-search-engine) either. If you need both, index the plain text yourself (for example from a `MessageSent` listener) and accept that the engine then holds it.
 
 Over HTTP, the same search is `GET /messages/search?q=`, with optional `conversation_id`, `before` and `limit`.
+
+## Plugging in a search engine
+
+Database search needs no setup and suits most apps. Plug in a search engine when you want what the database lacks, such as typo tolerance, or when your app already runs one. Don't expect it to be faster: with 2 million messages on one machine, Meilisearch took 6 to 120 ms per search and PostgreSQL 11 to 69 ms.
+
+Whichever engine you use:
+
+- **It can't show anyone a message they may not see.** The engine only suggests message ids. The package loads those messages from the database, through the same access rules as its own search.
+- **If it fails, the database answers.** The error is reported, and the search still returns results. An engine of your own can [refuse instead](#when-the-engine-is-down).
+- **It holds a copy of your message text.** Secure and back it up as you do the database. Encrypted messages never reach it.
+- **How words match is up to the engine**, so results can differ from the database's. They still come newest first and page with `before`.
+
+### Meilisearch or Typesense
+
+`LaravelSearch` searches messages with the framework's own `SEARCH_ENGINE`. Turn on the `laravel-search` feature:
+
+```toml
+musonza-chat = { version = "0.1", features = ["laravel-search"] }
+```
+
+Register the engine:
+
+```rust
+use musonza_chat::{LaravelSearch, RegistersMessageSearchEngine};
+
+// src/app.rs
+.with_services(|app| {
+    app.chat_search_engine(LaravelSearch);
+})
+```
+
+Then set the engine's variables:
+
+| Engine | Variables |
+| --- | --- |
+| Meilisearch | `SEARCH_ENGINE=meilisearch`, `MEILISEARCH_HOST`, `MEILISEARCH_KEY` |
+| Typesense | `SEARCH_ENGINE=typesense`, `TYPESENSE_HOST`, `TYPESENSE_PORT`, `TYPESENSE_PROTOCOL`, `TYPESENSE_API_KEY` |
+
+Run the framework's `search:index` command on every deploy. It creates the `chat_messages` index with the settings that search needs. Then [add the messages you already have](#adding-the-messages-you-already-have).
+
+Setting `SEARCH_ENGINE` for your own models doesn't send any messages there. Only registering `LaravelSearch` does. While `SEARCH_ENGINE` is `database`, the default, the package's own database search answers, so local development needs no server.
+
+An engine registered with the framework's `app.search().extend(..)` works too if it can sort matches by `message_id`, newest first. Turbopuffer can't, so the app doesn't start with it.
+
+### Any other engine
+
+Implement `MessageSearchEngine` and register it the same way, with `app.chat_search_engine(..)`:
+
+| Method | What it does |
+| --- | --- |
+| `search(&query)` | Returns the ids of matching messages, newest (highest) first, at most `query.limit` of them. Return fewer only when there are no more: a short answer is taken as the last one |
+| `index(&messages)` | Stores messages, replacing any with the same id. The same message may come more than once |
+| `remove(&ids)` | Forgets messages. An id the engine doesn't hold isn't an error |
+| `on_error()` | Optional. What a search does when the engine fails |
+| `is_enabled()` | Optional. Return `false` to use the database, for example where the engine isn't set up |
+
+A query carries the `terms`, `who` is searching, the `conversations` they are in, `before` for paging, and the `limit`. Filter on `conversations`: results from elsewhere are dropped, and the package then has to ask again to fill the page. Each one also has an `after`, the message id the person can see from. An engine may ignore it, at the same cost.
+
+Give the engine's client a short timeout, because a search waits for it before turning to the database.
+
+For a complete engine, see the recipe [Searching with OpenSearch](../recipes/opensearch.md).
+
+### Adding the messages you already have
+
+New messages reach the engine by themselves. For the ones from before, dispatch `IndexAllMessages` once:
+
+```rust
+use musonza_chat::IndexAllMessages;
+
+laravel::queue::dispatch(IndexAllMessages::default()).await?;
+```
+
+On a site already in use, switch over like this:
+
+1. Deploy with `CHAT_SEARCH_WITH_ENGINE=false`. New messages go to the engine, and searches stay on the database.
+2. Dispatch `IndexAllMessages` and wait until it is done. It works newest first, and queues another job for the rest every 20 seconds or so, so a large table doesn't run into the worker's timeout.
+3. Remove the setting. Searches now use the engine. To go back, set it to `false` again.
+
+### Keeping it up to date
+
+After each send, edit, unsend and removal, a queued `IndexMessages` job updates the engine, so run a queue worker. Jobs hold message ids, not text, and read the messages when they run. They can run late, twice or out of order, and the engine still ends up with what the database holds.
+
+If you change messages with a query of your own, dispatch `IndexMessages { message_ids }` for them. If the engine missed changes, for example after an outage outlasted the job's retries, run `IndexAllMessages` again. It never empties the engine first, so searches keep working while it runs.
+
+### When the engine is down
+
+By default the database answers. If your database couldn't take that extra load, refuse the search instead:
+
+```rust
+fn on_error(&self) -> OnSearchError {
+    OnSearchError::Refuse
+}
+```
+
+The search then fails with `ChatError::SearchUnavailable`, a 503 from the routes.

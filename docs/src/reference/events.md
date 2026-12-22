@@ -1,6 +1,6 @@
 # Events and channels
 
-Every change dispatches an event after its transaction commits. They are ordinary Laravel for Rust events in `musonza_chat::events`, so your app can listen to any of them (to index messages in a search engine, alert moderators, update counters), and most are also broadcast to browsers.
+Every change dispatches an event after its transaction commits. They are ordinary Laravel for Rust events in `musonza_chat::events`, so your app can listen to any of them (to alert moderators or update counters), and most are also broadcast to browsers.
 
 ## Listening in Rust
 

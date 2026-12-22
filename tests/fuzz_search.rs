@@ -7,6 +7,7 @@ mod common;
 use common::fuzz::{cases, encode, nasty_text, samples, seed};
 use common::{HeaderGuard, User, user};
 use laravel::auth::Authenticate;
+use laravel::db::Driver;
 use laravel::testing::prelude::*;
 use musonza_chat::{ChatError, MessageSearch, NewConversation, search_messages};
 use proptest::prelude::*;
@@ -80,6 +81,12 @@ async fn any_terms_search_without_failing(app: Application) -> laravel::Result<(
 #[laravel::test(app = create)]
 async fn any_body_is_stored_and_found_by_its_words(_app: Application) -> laravel::Result<()> {
     let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    // While MySQL writes its full-text index from memory to disk, a search
+    // can miss a row for a moment, about once in 2,000 rows.
+    let attempts = match common::chat_connection()?.driver() {
+        Driver::MySql | Driver::MariaDb => 20,
+        _ => 1,
+    };
 
     for (index, (noise, before)) in samples((nasty_text(10), any::<bool>()), cases(128))
         .into_iter()
@@ -100,9 +107,16 @@ async fn any_body_is_stored_and_found_by_its_words(_app: Application) -> laravel
             .await
             .unwrap_or_else(|error| panic!("{case}: {error:#}"));
 
-        let hits = search_messages(&user(1), MessageSearch::new(marker.clone()))
-            .await
-            .unwrap_or_else(|error| panic!("{case}: {error:#}"));
+        let mut hits = Vec::new();
+        for _ in 0..attempts {
+            hits = search_messages(&user(1), MessageSearch::new(marker.clone()))
+                .await
+                .unwrap_or_else(|error| panic!("{case}: {error:#}"));
+            if !hits.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
         assert_eq!(
             hits.iter().map(|hit| hit.id).collect::<Vec<_>>(),
             [sent.id],

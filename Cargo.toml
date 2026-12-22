@@ -36,6 +36,6 @@ uuid = { version = "1", optional = true }
 
 [dev-dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
-laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite", "database-postgres"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite", "database-postgres", "database-mysql"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["macros", "net", "io-util", "rt-multi-thread", "time", "sync"] }

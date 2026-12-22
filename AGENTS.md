@@ -5,14 +5,14 @@
 ## Build and test
 
 - Needs Rust 1.99 or newer (`laravel-rust` 0.4 requires it).
-- Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres. Tests use SQLite by default with `refresh_database`, each in its own in-memory database (a shared file makes them fail now and then with "database is locked"), and the `sync` queue, so queued work (such as bot replies) runs inline.
+- Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres, or `mysql://...` for MySQL, where each test gets a new database and commits (`tests/common/mysql.rs` says why). Tests use SQLite by default with `refresh_database`, each in its own in-memory database (a shared file makes them fail now and then with "database is locked"), and the `sync` queue, so queued work (such as bot replies) runs inline.
 - `LaravelSearch` and its tests need `--features laravel-search`. `TEST_MEILISEARCH_HOST` and `TEST_TYPESENSE_HOST` (with `TYPESENSE_API_KEY`) point them at real servers, as CI does; without them those two tests pass without checking anything.
-- CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite and Postgres. Run fmt and clippy before pushing.
+- CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite, Postgres and MySQL. Run fmt and clippy before pushing.
 - `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
 - `cargo publish` needs `--features sqlite` so its verify build has a driver. CI runs `cargo publish --dry-run --features sqlite`.
 - `#![warn(missing_docs)]` is on, and CI turns warnings into errors: document every public item.
 - `CHAT_TABLE_PREFIX=support_ cargo test` runs the tests with other table names, as CI does. The prefix is compiled in, so this rebuilds the crate.
-- `CHAT_DATABASE_CONNECTION=chat cargo test` puts the chat tables on a second database (in-memory SQLite, or `TEST_CHAT_DATABASE_URL`). CI runs it with the app on SQLite and the chat tables on Postgres.
+- `CHAT_DATABASE_CONNECTION=chat cargo test` puts the chat tables on a second database (in-memory SQLite, or `TEST_CHAT_DATABASE_URL`). CI runs it with the app on SQLite and the chat tables on Postgres, and with both on MySQL.
 - `openapi.yaml` describes the routes in `src/http.rs`. Change it with any route, input or response change; `tests/openapi.rs` fails when the two list different routes.
 - Public enums are `#[non_exhaustive]`; HTTP handlers and their request and view types stay private to `src/http.rs`.
 - Record user-visible changes in CHANGELOG.md under Unreleased.
@@ -53,6 +53,7 @@
 - Queries that take the newest rows of one conversation bind their limit (`LIMIT {limit}` in `Sql`). The query builder writes it into the SQL, and PostgreSQL then reuses a plan that reads the whole conversation; see `Conversation::messages_as`. To check a query, set `plan_cache_mode = force_generic_plan`.
 - `NotifyUnread` runs once for the whole group, then queues itself with `membership_ids` for each batch. Load what members share once per batch, not per member.
 - The PostgreSQL search expression in `src/search.rs` and the index built by the latest search-index migration must match, or search stops using the index.
+- On MySQL, a required word that its full-text index leaves out (shorter than three letters, or a stopword) matches nothing. `MySqlWords` in `src/search.rs` keeps those out of the index search.
 - A `MessageSearchEngine` only suggests ids. Load them through the visibility conditions in `search_messages`, never straight from the engine's answer. `IndexMessages` holds ids, not text, and reads each message again after writing it; keep both. Code that changes whether or how a message can be found must queue it.
 - Never mark `Message` as `searchable`: the framework would send every message to the app's `SEARCH_ENGINE`, including for apps that set it for other models. `LaravelSearch` uses a read-only model of its own.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.

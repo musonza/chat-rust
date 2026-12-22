@@ -250,7 +250,7 @@ How terms match depends on the database:
 | Database | Matching |
 | --- | --- |
 | PostgreSQL | Full-text search on a GIN index the migrations add, with web-search syntax: `"exact phrase"`, `or`, `-word`. Words are stemmed with `CHAT_SEARCH_LANGUAGE` (default `english`; use `simple` for no stemming, or another PostgreSQL text search configuration such as `german`) |
-| MySQL / MariaDB | The `FULLTEXT` index the migrations add, in natural language mode |
+| MySQL / MariaDB | The `FULLTEXT` index the migrations add: messages that contain every word, ignoring case. That index leaves out common English words such as `the`, so they are ignored, and words of one or two letters, which are looked for in the messages themselves |
 | SQLite | No full-text index: messages that contain every word, ignoring ASCII case. It reads every message the person can see, so it suits small apps, development and tests |
 
 The PostgreSQL index is built with the `CHAT_SEARCH_LANGUAGE` set when the migration runs. If you change it later, rebuild the index in a migration of your own, or search falls back to reading every row:
@@ -626,6 +626,8 @@ Each test runs against its own in-memory SQLite database. To run them on Postgre
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1/chat_test cargo test
 ```
 
+A `mysql://` URL works too, with a user who may create and drop databases. Each test then empties a numbered copy, such as `chat_test_1`, and commits what it writes, because MySQL's full-text search only finds committed messages.
+
 The suite includes fuzz tests for search and attachments (`tests/fuzz_*.rs`) and broadcasting load tests (`tests/load_broadcasting.rs`, against a stand-in Reverb). Both run small by default. For a longer run, set `FUZZ_CASES` and `FUZZ_SEED` (a failing case prints its seed), and `CHAT_LOAD_SCALE`; `--nocapture` shows the load timings:
 
 ```shell
@@ -633,7 +635,7 @@ FUZZ_CASES=5000 FUZZ_SEED=42 cargo test --test fuzz_search --test fuzz_attachmen
 CHAT_LOAD_SCALE=10 cargo test --test load_broadcasting -- --nocapture
 ```
 
-CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on both SQLite and Postgres, checks that the crate builds on Rust 1.99, and packages it with `cargo publish --dry-run --features sqlite`. Every Monday it also runs the fuzz tests with a fresh seed and the load tests at ten times their size.
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite, Postgres and MySQL, checks that the crate builds on Rust 1.99, and packages it with `cargo publish --dry-run --features sqlite`. Every Monday it also runs the fuzz tests with a fresh seed and the load tests at ten times their size.
 
 To build the crate on its own, pick a driver: `cargo build --features sqlite`. `laravel-rust`'s `database` feature doesn't compile without one.
 

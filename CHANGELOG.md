@@ -250,6 +250,9 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Fixed
 
+- On MySQL and MariaDB, a search for several words found messages with any
+  one of them. Now every word must match, as on the other databases. Words
+  of one or two letters are found too, which that index leaves out.
 - A NUL character in a message body or search terms made PostgreSQL fail
   the request (500), and on SQLite hid the message from search. NUL
   characters are now dropped from bodies (on send and edit) and from search

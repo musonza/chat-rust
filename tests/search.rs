@@ -2,10 +2,11 @@ mod common;
 
 use common::{HeaderGuard, User, user};
 use laravel::auth::Authenticate;
+use laravel::db::{AssertSqlSafe, Driver};
 use laravel::model::row;
 use laravel::testing::prelude::*;
 use musonza_chat::{
-    ChatError, Message, MessagePage, MessageSearch, NewConversation, OutgoingMessage,
+    ChatError, Message, MessagePage, MessageSearch, NewConversation, OutgoingMessage, TABLE_PREFIX,
     search_messages,
 };
 
@@ -45,6 +46,19 @@ macro_rules! fails_with {
             Some($pattern)
         )
     };
+}
+
+/// MySQL keeps new rows' words in memory and writes them to the full-text
+/// index every few thousand rows. A search at that moment finds nothing. This
+/// writes them now, so that it doesn't happen in the middle of a test.
+async fn write_search_index() -> laravel::Result<()> {
+    let connection = common::chat_connection()?;
+    if matches!(connection.driver(), Driver::MySql | Driver::MariaDb) {
+        let sql = format!("optimize table {TABLE_PREFIX}messages");
+        connection.query(AssertSqlSafe(sql)).statement().await?;
+    }
+
+    Ok(())
 }
 
 const ALICE: User = User { id: 1 };
@@ -156,9 +170,32 @@ async fn like_wildcards_are_plain_text(_app: Application) -> laravel::Result<()>
 
     let hits = search_messages(&user(1), MessageSearch::new("%")).await?;
     let driver = common::chat_connection()?.driver();
-    if driver == laravel::db::Driver::Sqlite {
+    if driver != Driver::Postgres {
         assert_eq!(bodies(&hits), ["50% off today"]);
     }
+
+    Ok(())
+}
+
+/// MySQL's full-text index has no words of one or two letters, and none of
+/// the most common English ones.
+#[laravel::test(app = create)]
+async fn short_and_common_words_do_not_hide_matches(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(2), "Is the js bundle ok?").await?;
+    conversation
+        .send(&user(2), "The css bundle is fine")
+        .await?;
+
+    let hits = search_messages(&user(1), MessageSearch::new("the bundle is")).await?;
+    assert_eq!(
+        bodies(&hits),
+        ["The css bundle is fine", "Is the js bundle ok?"]
+    );
+    let hits = search_messages(&user(1), MessageSearch::new("bundle js")).await?;
+    assert_eq!(bodies(&hits), ["Is the js bundle ok?"]);
+    let hits = search_messages(&user(1), MessageSearch::new("ok")).await?;
+    assert_eq!(bodies(&hits), ["Is the js bundle ok?"]);
 
     Ok(())
 }
@@ -270,6 +307,7 @@ async fn rare_words_are_found_behind_many_newer_messages(_app: Application) -> l
     }))
     .await?;
     group.send(&user(2), "zebra three").await?;
+    write_search_index().await?;
 
     // Newest first, whether the matches are recent, old, or both.
     let hits = search_messages(&user(1), MessageSearch::new("zebra")).await?;
@@ -315,6 +353,8 @@ async fn common_words_are_found_behind_many_newer_messages(
             .await?;
         }
     }
+
+    write_search_index().await?;
 
     let hits = search_messages(&user(1), MessageSearch::new("harbour").limit(2)).await?;
     assert_eq!(bodies(&hits), ["harbour 10099", "harbour 10098"]);

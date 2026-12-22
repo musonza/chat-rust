@@ -56,6 +56,10 @@ jobs:
           # wrong one finds no table, or the wrong kind of SQL.
           - database: sqlite
             connection: chat
+          - database: mysql
+          - database: mysql
+            prefix: support_chat_
+            connection: chat
     services:
       postgres:
         image: postgres:17
@@ -70,6 +74,18 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: chat_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping --host=127.0.0.1 --password=secret"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -77,6 +93,9 @@ jobs:
       - name: Use Postgres
         if: matrix.database == 'postgres'
         run: echo "TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/chat_test" >> "$GITHUB_ENV"
+      - name: Use MySQL
+        if: matrix.database == 'mysql'
+        run: echo "TEST_DATABASE_URL=mysql://root:secret@127.0.0.1:3306/chat_test" >> "$GITHUB_ENV"
       - name: Use another table prefix
         if: matrix.prefix
         run: echo "CHAT_TABLE_PREFIX=${{ matrix.prefix }}" >> "$GITHUB_ENV"
@@ -84,7 +103,7 @@ jobs:
         if: matrix.connection
         run: |
           echo "CHAT_DATABASE_CONNECTION=${{ matrix.connection }}" >> "$GITHUB_ENV"
-          echo "TEST_CHAT_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/chat_test" >> "$GITHUB_ENV"
+          echo "TEST_CHAT_DATABASE_URL=${{ matrix.database == 'mysql' && 'mysql://root:secret@127.0.0.1:3306/chat_test' || 'postgres://postgres:postgres@127.0.0.1:5432/chat_test' }}" >> "$GITHUB_ENV"
       - run: cargo test --locked --features laravel-search
 
   search:

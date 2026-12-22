@@ -3,6 +3,7 @@
 #![allow(clippy::disallowed_methods)]
 
 pub mod fuzz;
+mod mysql;
 
 use laravel::auth::{Authenticatable, RequestGuard};
 use laravel::config::database::ConnectionConfig;
@@ -21,13 +22,26 @@ pub fn configure() -> ApplicationBuilder {
     // with, but the earlier test's connection closes in the background. If it
     // still holds the write lock, the next test fails to boot with "database
     // is locked".
-    let url = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".into());
+    let mut url = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".into());
 
     // Built with CHAT_DATABASE_CONNECTION, the chat tables go on a database of
     // their own, and the app's has none of them. A query on the wrong one fails.
-    let chat = std::env::var("TEST_CHAT_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".into());
+    let mut chat =
+        std::env::var("TEST_CHAT_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".into());
 
-    Application::configure()
+    let mut slots = Vec::new();
+    if mysql::is_mysql(&url) {
+        let slot = mysql::Slot::take(&url);
+        url = slot.url.clone();
+        slots.push(slot);
+    }
+    if DATABASE_CONNECTION.is_some() && mysql::is_mysql(&chat) {
+        let slot = mysql::Slot::take(&chat);
+        chat = slot.url.clone();
+        slots.push(slot);
+    }
+
+    let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", url)
         .with_config(move |config, _| {
@@ -39,8 +53,13 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_providers(|providers| {
             providers.add(ChatServiceProvider);
-        })
-        .refresh_database()
+        });
+
+    if slots.is_empty() {
+        app.refresh_database()
+    } else {
+        mysql::with_new_databases(app, slots)
+    }
 }
 
 pub fn create() -> Application {

@@ -8,13 +8,14 @@
 
 Each member has one read position, `last_read_message_id`: everything up to that id is read. So "has Carol seen message 120?" is `carol.last_read_message_id >= 120`, with no per-message rows. The position moves when a member marks the conversation read, and when they send a message (sending counts as reading everything before it).
 
-`GET /conversations/{id}` returns every participant with their position:
+`GET /conversations/{id}` returns the first 10 members with their positions (`GET /conversations/{id}/participants` lists everyone, a page at a time):
 
 ```json
 {
   "id": 7,
   "name": "Launch team",
   "unread_count": 0,
+  "participant_count": 2,
   "participants": [
     { "messageable_type": "user", "messageable_id": 2, "last_read_message_id": 120, "details": { "name": "Bob" } },
     { "messageable_type": "user", "messageable_id": 3, "last_read_message_id": 118, "details": { "name": "Carol" } }

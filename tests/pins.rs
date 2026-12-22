@@ -5,7 +5,7 @@ use laravel::auth::Authenticate;
 use laravel::broadcast;
 use laravel::testing::prelude::*;
 use musonza_chat::events::{MessagePinned, MessageUnpinned};
-use musonza_chat::{ChatError, InboxOptions, Messageable, NewConversation, inbox};
+use musonza_chat::{ChatError, InboxOptions, MessagePage, Messageable, NewConversation, inbox};
 use serde_json::json;
 
 fn create() -> Application {
@@ -45,7 +45,9 @@ async fn members_pin_messages_for_everyone(_app: Application) -> laravel::Result
     assert!(first.is_pinned().await?);
 
     // Most recently pinned first, the same for everyone.
-    let pinned = conversation.pinned_messages(&user(1)).await?;
+    let pinned = conversation
+        .pinned_messages(&user(1), MessagePage::latest(25))
+        .await?;
     let ids: Vec<i64> = pinned.iter().map(|m| m.id).collect();
     assert_eq!(ids, [second.id, first.id]);
 
@@ -60,7 +62,13 @@ async fn members_pin_messages_for_everyone(_app: Application) -> laravel::Result
     assert!(first.unpin(&user(1)).await?);
     assert!(!first.unpin(&user(1)).await?);
     broadcasts.assert_broadcasted_times::<MessageUnpinned>(1);
-    assert_eq!(conversation.pinned_messages(&user(1)).await?.len(), 1);
+    assert_eq!(
+        conversation
+            .pinned_messages(&user(1), MessagePage::latest(25))
+            .await?
+            .len(),
+        1
+    );
 
     Ok(())
 }
@@ -102,10 +110,21 @@ async fn pins_respect_what_each_member_hid(_app: Application) -> laravel::Result
     conversation.clear(&user(2)).await?;
     deleted.delete_for(&user(3)).await?;
 
-    assert_eq!(conversation.pinned_messages(&user(1)).await?.len(), 2);
-    assert!(conversation.pinned_messages(&user(2)).await?.is_empty());
+    assert_eq!(
+        conversation
+            .pinned_messages(&user(1), MessagePage::latest(25))
+            .await?
+            .len(),
+        2
+    );
+    assert!(
+        conversation
+            .pinned_messages(&user(2), MessagePage::latest(25))
+            .await?
+            .is_empty()
+    );
     let carol: Vec<i64> = conversation
-        .pinned_messages(&user(3))
+        .pinned_messages(&user(3), MessagePage::latest(25))
         .await?
         .iter()
         .map(|m| m.id)

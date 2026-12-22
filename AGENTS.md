@@ -43,6 +43,7 @@
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.
 - Drop NUL characters from text that is stored or searched (`crate::text::without_nul`); PostgreSQL refuses them.
 - Unread counts stop at `MAX_UNREAD_COUNT` everywhere. `unread_counts` in `src/inbox.rs` explains why its query is written the way it is; time any change to it on Postgres with long backlogs.
+- Every list that can grow has a limit and a way to the next page. Page by id where the order is the id, and by a cursor from `src/cursor.rs` where it isn't: rows move, so a cursor holds the sort values, not just an id.
 - `NotifyUnread` runs once for the whole group, then queues itself with `membership_ids` for each batch. Load what members share once per batch, not per member.
 - The PostgreSQL search expression in `src/search.rs` and the index built by the latest search-index migration must match, or search stops using the index.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.

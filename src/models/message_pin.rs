@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use crate::broadcasting::dispatch;
 use crate::events::{MessagePinned, MessageUnpinned};
 use crate::models::{Conversation, Message};
-use crate::{ChatError, Messageable, ParticipantRef};
+use crate::{ChatError, MessagePage, Messageable, ParticipantRef};
 
 /// A message pinned in its conversation, for everyone in it.
 #[model(table = "chat_message_pins")]
@@ -124,28 +124,48 @@ impl Message {
 }
 
 impl Conversation {
-    /// The pinned messages `who` can see, most recently pinned first.
-    /// Messages they cleared or deleted for themselves are left out.
-    pub async fn pinned_messages(&self, who: &impl Messageable) -> laravel::Result<Vec<Message>> {
+    /// The pinned messages `who` can see, most recently pinned first, a page
+    /// at a time. Messages they cleared or deleted for themselves are left
+    /// out.
+    ///
+    /// `page.before` is the id of the last message of the page before. If
+    /// that message has been unpinned since, its place is gone and the list
+    /// starts at the top again.
+    pub async fn pinned_messages(
+        &self,
+        who: &impl Messageable,
+        page: MessagePage,
+    ) -> laravel::Result<Vec<Message>> {
         let participant = self.require_participation(who).await?;
 
-        let pins = MessagePin::query()
-            .filter(MessagePin::conversation_id.eq(self.id))
-            .order_by(MessagePin::id.desc())
-            .get()
-            .await?;
+        let mut listed = MessagePin::conversation_id.eq(self.id)
+            & MessagePin::message_id.gt(participant.cleared_through_message_id.unwrap_or(0))
+            & MessagePin::message_id.is_not_in(Message::deleted_ids_for(&participant.who()));
+        if let Some(message_id) = page.before
+            && let Some(pin) = MessagePin::first_where(
+                MessagePin::message_id.eq(message_id) & MessagePin::conversation_id.eq(self.id),
+            )
+            .await?
+        {
+            listed &= MessagePin::id.lt(pin.id);
+        }
 
-        if pins.is_empty() {
+        let ids: Vec<i64> = MessagePin::query()
+            .filter(listed)
+            .order_by(MessagePin::id.desc())
+            .limit(page.limit)
+            .get()
+            .await?
+            .into_iter()
+            .map(|pin| pin.message_id)
+            .collect();
+
+        if ids.is_empty() {
             return Ok(Vec::new());
         }
 
-        let ids: Vec<i64> = pins.iter().map(|pin| pin.message_id).collect();
         let mut messages = Message::query()
-            .filter(
-                Message::id.is_in(ids.clone())
-                    & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0))
-                    & Message::id.is_not_in(Message::deleted_ids_for(&participant.who())),
-            )
+            .filter(Message::id.is_in(ids.clone()))
             .get()
             .await?;
 

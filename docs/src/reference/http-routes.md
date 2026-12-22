@@ -14,10 +14,11 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 
 | Method | Path | Does |
 | --- | --- | --- |
-| GET | `/conversations?archived=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts and each conversation's participants |
+| GET | `/conversations?archived=&before=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts, each conversation's first 10 members and `participant_count`. Pass the last entry's `cursor` as `before` for the next page |
 | POST | `/conversations` | Start a group (`participant_ids`, strings or numbers, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
-| GET | `/conversations/{id}` | Conversation, participants, unread count |
+| GET | `/conversations/{id}` | Conversation, my membership (`participant`), the first 10 members, `participant_count`, unread count |
 | PATCH | `/conversations/{id}` | Rename or replace data (`name`, `data`); admins only in a group |
+| GET | `/conversations/{id}/participants?after=&limit=` | Members in the order they joined; pass the last `id` as `after` for the next page |
 | POST | `/conversations/{id}/participants` | Add members (`participant_ids`, checked by the kind's resolver); admins only when `CHAT_MEMBER_REMOVAL=admins` |
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
@@ -31,12 +32,12 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | POST / DELETE | `/conversations/{id}/archive` | Archive / unarchive for me |
 | PUT / DELETE | `/conversations/{id}/mute` | Mute for me (optional `minutes`, otherwise until unmuted) / unmute |
 | PUT / DELETE | `/conversations/{id}/pin` | Pin to the top of my inbox / unpin |
-| GET | `/conversations/{id}/pins` | Pinned messages, most recently pinned first |
+| GET | `/conversations/{id}/pins?before=&limit=` | Pinned messages, most recently pinned first |
 | POST / DELETE | `/conversations/{id}/messages/{message}/pin` | Pin / unpin a message for everyone |
 | GET | `/mentions?before=&limit=` | Messages that mention me, newest first, across my conversations |
 | POST | `/conversations/{id}/typing` | Tell the others I'm typing (`typing`, default `true`; `false` when I stop) |
-| GET | `/conversations/{id}/presence` | Online status and last seen of each member |
-| GET | `/presence` | Online status and last seen of everyone I share a conversation with, online first |
+| GET | `/conversations/{id}/presence?limit=` | Online status and last seen of up to `limit` members (100 by default), online first |
+| GET | `/presence?limit=` | Online status and last seen of up to `limit` people I share a conversation with (100 by default), online first |
 | POST / DELETE | `/presence` | Heartbeat: keep me online for `CHAT_ONLINE_SECONDS` / go offline now |
 | POST | `/conversations/{id}/messages/{message}/reactions` | React (`reaction`) |
 | DELETE | `/conversations/{id}/messages/{message}/reactions/{reaction}` | Remove my reaction |

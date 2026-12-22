@@ -15,6 +15,7 @@ pub mod attachments;
 pub mod bots;
 pub mod broadcasting;
 mod config;
+mod cursor;
 mod details;
 mod errors;
 pub mod events;
@@ -37,6 +38,7 @@ use laravel::foundation::ServiceProvider;
 pub use attachments::NewAttachment;
 pub use bots::{Bot, BotTurn, Bots, Incoming, RegistersBots, ReplyStream, TranscriptLine};
 pub use config::{ChatConfig, MemberRemoval, Role};
+pub use cursor::{ConversationCursor, FlaggedCursor, InvalidCursor};
 pub use details::{
     DetailsFn, DetailsFuture, DetailsMap, NoDetails, ParticipantDetails, details_fn,
     participant_details,
@@ -47,7 +49,9 @@ pub use models::{
     Attachment, Conversation, FlaggedMessage, Mention, Message, MessageDeletion, MessageFlag,
     MessagePin, Participant, Presence, Reaction, ReactionSummary, ReplyPreview, mentions_of,
 };
-pub use models::{ConversationChanges, MessagePage};
+pub use models::{
+    ConversationChanges, ConversationPage, FlaggedPage, MessagePage, ParticipantPage,
+};
 pub use new_conversation::NewConversation;
 pub use notifications::{
     RegistersUnreadNotifier, UnreadMessages, UnreadNotifications, UnreadNotifier,

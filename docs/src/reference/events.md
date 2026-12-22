@@ -45,7 +45,7 @@ Every payload carries `conversation_id`. Participants are `{ kind, id }` objects
 | `MessageFlagged` | `message_id`, `by`, `reason` | Not broadcast |
 | `MessageUnflagged` | `message_id`, `by` | Not broadcast |
 | `ParticipantTyping` | `conversation_id`, `participant`, `typing` | The conversation, at once (not queued) |
-| `PresenceChanged` | `participant`, `online`, `last_seen_at`, `online_until` | Every conversation the participant is in, at once (not queued) |
+| `PresenceChanged` | `participant`, `online`, `last_seen_at`, `online_until` | Every conversation the participant is in, at once (not queued), or through the queue when there are more than 100 |
 
 A bot's [streamed reply](../guides/bots.md#streaming-replies) adds `BotReplyStarted`, `BotReplyStatus`, `BotReplyDelta` and `BotReplyEnded` on the conversation's channel. They are published straight to the broadcast connection and are not app events.
 

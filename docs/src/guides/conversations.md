@@ -22,7 +22,10 @@ let mut team = NewConversation::group([&alice, &bob, &carol])
 
 // Public groups can be listed for anyone to discover
 let open = NewConversation::group([&alice]).name("Help").public().start().await?;
-let directory = Conversation::public(50).await?;
+let directory = Conversation::public(ConversationPage::latest(50)).await?;
+if let Some(last) = directory.last() {
+    let more = Conversation::public(ConversationPage::before(last.cursor(), 50)).await?;
+}
 ```
 
 `NewConversation::direct(&a, &b).start()` fails with `ChatError::DirectConversationExists` when the pair already has one; `find_or_start_direct` returns the existing one instead.
@@ -41,6 +44,8 @@ team.pin_for(&bob).await?;          // top of Bob's inbox
 
 let me = team.participation(&bob).await?;   // Option<Participant>
 let everyone = team.participants().await?;
+let first = team.participants_page(ParticipantPage::first(100)).await?;  // for groups that can grow large
+let count = team.participant_count().await?;
 ```
 
 ## Renaming a group

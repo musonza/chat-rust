@@ -72,7 +72,7 @@ dm.archive(&bob).await?;
 
 // Inbox: pinned conversations first, then most recent activity, with unread
 // and unread-mention counts
-let entries = inbox(&bob, InboxOptions::default()).await?;
+let entries = inbox(&bob, InboxOptions::default()).await?;              // next page: before: Some(last.cursor())
 team.pin_for(&bob).await?;          // to the top of Bob's inbox only
 team.mute(&bob, None).await?;       // no unread notifications, except mentions
 
@@ -91,7 +91,7 @@ let feed = musonza_chat::mentions_of(&bob, MessagePage::latest(25)).await?;
 
 // Pinned messages, for everyone in the conversation
 message.pin(&bob).await?;
-let pinned = team.pinned_messages(&carol).await?;   // most recently pinned first
+let pinned = team.pinned_messages(&carol, MessagePage::latest(25)).await?;   // most recently pinned first
 
 // Edit and unsend: only the sender, while still a member
 let mut mine = dm.send(&alice, "Helo").await?;
@@ -105,7 +105,7 @@ message.restore_for(&bob).await?;   // undo
 // Flagging: one report per person, optional reason, not on your own messages
 message.flag(&bob, Some("spam")).await?;
 message.unflag(&bob).await?;
-let queue = Message::most_flagged(2, 50).await?; // flagged by 2+ people, most flagged first
+let queue = Message::most_flagged(2, FlaggedPage::first(50)).await?; // flagged by 2+ people, most flagged first
 ```
 
 Set `CHAT_EDIT_WINDOW_MINUTES` to limit how long after sending a message can be edited or unsent (default: no limit). An unsent message stays in the timeline with an empty `body`, no `data`, no reactions and `unsent_at` set, so clients can show "message unsent" in its place; it no longer counts as unread, and bots never see it. Flags on it stay, but its text is gone, so moderators who need the text should act on `MessageFlagged` when it arrives.
@@ -443,10 +443,11 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 
 | Method | Path | Does |
 | --- | --- | --- |
-| GET | `/conversations?archived=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts and each conversation's participants |
+| GET | `/conversations?archived=&before=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts, each conversation's first 10 members and `participant_count`. Pass the last entry's `cursor` as `before` for the next page |
 | POST | `/conversations` | Start a group (`participant_ids`, strings or numbers, `name`, `public`, `data`) or a direct conversation (`direct: true`, one id; an existing one comes back with 200) |
-| GET | `/conversations/{id}` | Conversation, participants, unread count |
+| GET | `/conversations/{id}` | Conversation, my membership (`participant`), the first 10 members, `participant_count`, unread count |
 | PATCH | `/conversations/{id}` | Rename or replace data (`name`, `data`); admins only in a group |
+| GET | `/conversations/{id}/participants?after=&limit=` | Members in the order they joined; pass the last `id` as `after` for the next page |
 | POST | `/conversations/{id}/participants` | Add members (`participant_ids`, checked by the kind's resolver); admins only when `CHAT_MEMBER_REMOVAL=admins` |
 | DELETE | `/conversations/{id}/participants/{user_id}` | Leave, or remove a member if the removal rule allows |
 | PUT | `/conversations/{id}/participants/{user_id}/role` | Admins set `role` to `admin` or `member` |
@@ -460,12 +461,12 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | POST / DELETE | `/conversations/{id}/archive` | Archive / unarchive for me |
 | PUT / DELETE | `/conversations/{id}/mute` | Mute for me (optional `minutes`, otherwise until unmuted) / unmute |
 | PUT / DELETE | `/conversations/{id}/pin` | Pin to the top of my inbox / unpin |
-| GET | `/conversations/{id}/pins` | Pinned messages, most recently pinned first |
+| GET | `/conversations/{id}/pins?before=&limit=` | Pinned messages, most recently pinned first |
 | POST / DELETE | `/conversations/{id}/messages/{message}/pin` | Pin / unpin a message for everyone |
 | GET | `/mentions?before=&limit=` | Messages that mention me, newest first, across my conversations |
 | POST | `/conversations/{id}/typing` | Tell the others I'm typing (`typing`, default `true`; `false` when I stop) |
-| GET | `/conversations/{id}/presence` | Online status and last seen of each member |
-| GET | `/presence` | Online status and last seen of everyone I share a conversation with, online first |
+| GET | `/conversations/{id}/presence?limit=` | Online status and last seen of up to `limit` members (100 by default), online first |
+| GET | `/presence?limit=` | Online status and last seen of up to `limit` people I share a conversation with (100 by default), online first |
 | POST / DELETE | `/presence` | Heartbeat: keep me online for `CHAT_ONLINE_SECONDS` / go offline now |
 | POST | `/conversations/{id}/messages/{message}/reactions` | React (`reaction`) |
 | DELETE | `/conversations/{id}/messages/{message}/reactions/{reaction}` | Remove my reaction |
@@ -521,7 +522,7 @@ The package answers three questions, each its own way:
 
 - **Who is typing?** `conversation.typing(&me, true)` (`POST /conversations/{id}/typing`) publishes `ParticipantTyping { conversation_id, participant, typing }` on the conversation's channel straight away, leaving out the sender's tab. The server checks membership and fills in `participant` from the logged-in user, so nobody can type as someone else, and inboxes, which listen on every conversation's channel, can show "typing…" in the list too. Nothing is stored.
 - **Who is online?** Each open app sends a heartbeat, `presence::heartbeat(&me)` (`POST /presence`), about every half `CHAT_ONLINE_SECONDS` (60 by default). Someone counts as online until that long after their latest one, or until `presence::go_offline` (`DELETE /presence`) when they close the app or sign out. Coming online and going offline publish `PresenceChanged { participant, online, last_seen_at, online_until }` on the channel of every conversation they are in. A tab that dies without a word just stops sending heartbeats, so clients show someone as offline once `online_until` passes. Someone with two tabs open who closes one shows as offline until the other's next heartbeat.
-- **When was someone last seen?** `presence::presence_of(&me, people)` and `presence::contacts_presence(&me)` (`GET /presence`, `GET /conversations/{id}/presence`) return a `PresenceStatus` with `online` and `last_seen_at`. Only people who share a conversation with the viewer are included, so strangers' habits stay private.
+- **When was someone last seen?** `presence::presence_of(&me, people)` and `presence::contacts_presence(&me, 100)` (`GET /presence`, `GET /conversations/{id}/presence`) return a `PresenceStatus` with `online` and `last_seen_at`. Only people who share a conversation with the viewer are included, so strangers' habits stay private.
 
 ```js
 // While the app is open.

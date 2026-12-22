@@ -13,9 +13,11 @@ mod presence;
 mod reaction;
 
 pub use attachment::Attachment;
-pub use conversation::{Conversation, ConversationChanges, MessagePage};
+pub use conversation::{
+    Conversation, ConversationChanges, ConversationPage, MessagePage, ParticipantPage,
+};
 pub use mention::{Mention, mentions_of};
-pub use message::{FlaggedMessage, Message, ReactionSummary, ReplyPreview};
+pub use message::{FlaggedMessage, FlaggedPage, Message, ReactionSummary, ReplyPreview};
 pub use message_deletion::MessageDeletion;
 pub use message_flag::MessageFlag;
 pub use message_pin::MessagePin;

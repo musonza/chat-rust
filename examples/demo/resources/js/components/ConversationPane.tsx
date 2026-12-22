@@ -17,6 +17,7 @@ import {
     type Ref,
     senderKey,
     title,
+    withMembers,
 } from '../lib/api';
 import { isOnline, lastSeen, type PresenceStatus, useTypingSender } from '../lib/presence';
 import Avatar from './Avatar';
@@ -90,13 +91,13 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
 
     // ------------------------------------------------------------ loading
 
-    const loadPins = useCallback(() => void api<Message[]>('GET', `${base}/pins`).then(setPins), [base]);
+    const loadPins = useCallback(() => void api<Message[]>('GET', `${base}/pins?limit=100`).then(setPins), [base]);
 
     useEffect(() => {
         let cancelled = false;
         void (async () => {
             const [loaded, page] = await Promise.all([
-                api<Conversation>('GET', base),
+                api<Conversation>('GET', base).then(withMembers),
                 api<Message[]>('GET', `${base}/messages?limit=${PAGE}`),
             ]);
             if (cancelled) return;
@@ -277,7 +278,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
 
     useEffect(() => {
         const channel = echo().private(`chat.conversations.${id}`);
-        const reload = () => void api<Conversation>('GET', base).then(setConversation);
+        const reload = () => void api<Conversation>('GET', base).then(withMembers).then(setConversation);
 
         const handlers: Record<string, (event: any) => void> = {
             MessageSent: (e: { message: Message; sender: Ref; attachments: Message['attachments'] }) => {
@@ -530,7 +531,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
         jumpTo: (messageId) => void jumpTo(messageId),
     };
 
-    const mine = conversation?.participants.find((p) => participantKey(p) === meKey);
+    const mine = conversation?.participant;
 
     const mute = (minutes: number | null) =>
         run(async () => {
@@ -552,6 +553,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
             (current) =>
                 current && {
                     ...current,
+                    participant: { ...current.participant, ...row },
                     participants: current.participants.map((p) => (p.id === row.id ? { ...p, ...row } : p)),
                 },
         );
@@ -819,7 +821,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                     me={me}
                     people={people}
                     onChanged={(updated) => {
-                        setConversation(updated);
+                        void withMembers(updated).then(setConversation);
                         onChanged();
                     }}
                     onLeft={onLeft}

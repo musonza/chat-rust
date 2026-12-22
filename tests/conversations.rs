@@ -4,7 +4,7 @@ use common::user;
 use laravel::event;
 use laravel::testing::prelude::*;
 use musonza_chat::events::{ConversationStarted, ParticipantsJoined, ParticipantsLeft};
-use musonza_chat::{ChatError, Conversation, NewConversation};
+use musonza_chat::{ChatError, Conversation, ConversationPage, NewConversation};
 
 #[laravel::test(app = common::create)]
 async fn a_group_conversation_starts_with_its_participants(
@@ -162,7 +162,7 @@ async fn public_conversations_are_listed(_app: Application) -> laravel::Result<(
         .start()
         .await?;
 
-    let listed: Vec<i64> = Conversation::public(10)
+    let listed: Vec<i64> = Conversation::public(ConversationPage::latest(10))
         .await?
         .iter()
         .map(|c| c.id)

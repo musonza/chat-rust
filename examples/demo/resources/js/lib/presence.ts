@@ -82,7 +82,7 @@ export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
 
     // Everyone I share a conversation with, again when the list changes.
     useEffect(() => {
-        void api<PresenceStatus[]>('GET', chat('/presence')).then((list) =>
+        void api<PresenceStatus[]>('GET', chat('/presence?limit=500')).then((list) =>
             setPresence(Object.fromEntries(list.map((status) => [key(status.participant), status]))),
         );
     }, [ids]);

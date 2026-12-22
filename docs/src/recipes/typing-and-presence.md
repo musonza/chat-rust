@@ -51,7 +51,7 @@ export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
         };
     }, []);
 
-    // Everyone I share a conversation with.
+    // The people I share a conversation with, online ones first (up to 100; `?limit=` goes to 500).
     useEffect(() => {
         api<PresenceStatus[]>('GET', '/api/chat/presence').then((list) =>
             setPresence(Object.fromEntries(list.map((s) => [key(s.participant), s]))),

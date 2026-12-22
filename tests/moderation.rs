@@ -8,8 +8,8 @@ use musonza_chat::events::{
     MessageDeletedForParticipant, MessageFlagged, MessageRemoved, MessageUnflagged,
 };
 use musonza_chat::{
-    ChatError, InboxOptions, Message, MessagePage, NewConversation, OutgoingMessage, inbox,
-    mentions_of, total_unread,
+    ChatError, FlaggedPage, InboxOptions, Message, MessagePage, NewConversation, OutgoingMessage,
+    inbox, mentions_of, total_unread,
 };
 use serde_json::json;
 
@@ -197,7 +197,11 @@ async fn the_moderation_queue_is_empty_without_flags(_app: Application) -> larav
     let mut conversation = NewConversation::direct(&user(1), &user(2)).start().await?;
     conversation.send(&user(1), "Nothing to see").await?;
 
-    assert!(Message::most_flagged(1, 10).await?.is_empty());
+    assert!(
+        Message::most_flagged(1, FlaggedPage::first(10))
+            .await?
+            .is_empty()
+    );
 
     Ok(())
 }
@@ -222,14 +226,14 @@ async fn the_moderation_queue_lists_the_most_flagged_first(
         twice.flag(&user(who), None).await?;
     }
 
-    let queue = Message::most_flagged(1, 10).await?;
+    let queue = Message::most_flagged(1, FlaggedPage::first(10)).await?;
     let summary: Vec<_> = queue
         .iter()
         .map(|f| (f.message.body.as_str(), f.flag_count))
         .collect();
     assert_eq!(summary, [("Thrice", 3), ("Twice", 2), ("Once", 1)]);
 
-    let queue = Message::most_flagged(2, 1).await?;
+    let queue = Message::most_flagged(2, FlaggedPage::first(1)).await?;
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].message.id, thrice.id);
 
@@ -238,7 +242,7 @@ async fn the_moderation_queue_lists_the_most_flagged_first(
         thrice.unflag(&user(who)).await?;
     }
     once.unflag(&user(2)).await?;
-    let queue = Message::most_flagged(0, 10).await?;
+    let queue = Message::most_flagged(0, FlaggedPage::first(10)).await?;
     let summary: Vec<_> = queue
         .iter()
         .map(|f| (f.message.body.as_str(), f.flag_count))
@@ -265,7 +269,7 @@ async fn moderators_read_flagged_messages_as_plain_text(_app: Application) -> la
     conversation.send(&user(1), "Hidden from 2").await?;
     spam.flag(&user(2), Some("Spam")).await?;
 
-    let queue = Message::most_flagged(1, 10).await?;
+    let queue = Message::most_flagged(1, FlaggedPage::first(10)).await?;
     assert_eq!(queue[0].message.body, "Buy now");
 
     let latest = conversation
@@ -321,7 +325,12 @@ async fn a_moderator_can_remove_any_message(app: Application) -> laravel::Result
     assert!(seen[0].data.is_none());
     assert!(seen[0].removed_at.is_some());
     assert!(message.reactions().await?.is_empty());
-    assert!(conversation.pinned_messages(&user(2)).await?.is_empty());
+    assert!(
+        conversation
+            .pinned_messages(&user(2), MessagePage::latest(25))
+            .await?
+            .is_empty()
+    );
     assert!(
         mentions_of(&user(3), MessagePage::latest(10))
             .await?
@@ -349,11 +358,16 @@ async fn removed_messages_leave_the_moderation_queue(_app: Application) -> larav
         spam.flag(&reporter, None).await?;
         rude.flag(&reporter, None).await?;
     }
-    assert_eq!(Message::most_flagged(2, 10).await?.len(), 2);
+    assert_eq!(
+        Message::most_flagged(2, FlaggedPage::first(10))
+            .await?
+            .len(),
+        2
+    );
 
     spam.remove().await?;
 
-    let queue = Message::most_flagged(2, 10).await?;
+    let queue = Message::most_flagged(2, FlaggedPage::first(10)).await?;
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].message.id, rude.id);
 

@@ -40,12 +40,16 @@ paths:
       tags: [Conversations]
       operationId: listConversations
       summary: The user's inbox
-      description: Conversations, most recent activity first, each with the user's unread count and every participant.
+      description: The conversations the user pinned, then the rest, each by most recent activity, with the user's unread counts and the first members. Pass the last entry's `cursor` as `before` for the next page.
       parameters:
         - name: archived
           in: query
           description: List archived conversations instead of active ones.
           schema: { type: boolean, default: false }
+        - name: before
+          in: query
+          description: The `cursor` of the last entry of the page before. Anything else is a 422.
+          schema: { type: string, maxLength: 100 }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
@@ -215,6 +219,31 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Conversation'
       - $ref: '#/components/parameters/SocketId'
+    get:
+      tags: [Participants]
+      operationId: listParticipants
+      summary: A conversation's members, in the order they joined
+      description: Pass the last `id` of a page as `after` to get the next one.
+      parameters:
+        - name: after
+          in: query
+          description: Only members who joined after the one with this `id`.
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        '200':
+          description: The members.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ParticipantView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
     post:
       tags: [Participants]
       operationId: addParticipants
@@ -767,7 +796,15 @@ paths:
       tags: [Pins and mentions]
       operationId: listPinnedMessages
       summary: Pinned messages, most recently pinned first
-      description: Leaves out messages the user cleared or deleted for themselves.
+      description: Leaves out messages the user cleared or deleted for themselves. If the message given as `before` has been unpinned, the list starts at the top again.
+      parameters:
+        - name: before
+          in: query
+          description: Only messages pinned before this message id was. Pass the last id of a page to get the next one.
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
       responses:
         '200':
           description: The pinned messages.
@@ -779,6 +816,7 @@ paths:
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /conversations/{conversation}/messages/{message}/pin:
     parameters:
@@ -871,8 +909,13 @@ paths:
     get:
       tags: [Typing and presence]
       operationId: conversationPresence
-      summary: Online status of each member
-      description: Every member of the conversation, the user included, ordered by participant.
+      summary: Online status of the members
+      description: Online people first, then by most recently seen, then those never seen. The user is included.
+      parameters:
+        - name: limit
+          in: query
+          description: How many people to list.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
       responses:
         '200':
           description: The statuses.
@@ -884,6 +927,7 @@ paths:
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /presence:
     parameters:
@@ -891,8 +935,13 @@ paths:
     get:
       tags: [Typing and presence]
       operationId: contactsPresence
-      summary: Online status of everyone the user shares a conversation with
-      description: Online people first, then by most recently seen. The user is left out.
+      summary: Online status of the people the user shares a conversation with
+      description: Online people first, then by most recently seen, then those never seen. The user is left out.
+      parameters:
+        - name: limit
+          in: query
+          description: How many people to list.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
       responses:
         '200':
           description: The statuses.
@@ -903,6 +952,7 @@ paths:
                 items: { $ref: '#/components/schemas/PresenceStatus' }
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
     post:
       tags: [Typing and presence]
       operationId: heartbeat
@@ -1099,11 +1149,20 @@ components:
       allOf:
         - $ref: '#/components/schemas/Conversation'
         - type: object
-          required: [participants, unread_count]
+          required: [participant, participants, participant_count, unread_count]
           properties:
+            participant:
+              description: The logged-in user's own membership.
+              allOf: [{ $ref: '#/components/schemas/Participant' }]
             participants:
+              description: The first 10 members. `GET /conversations/{conversation}/participants` lists them all.
               type: array
+              maxItems: 10
               items: { $ref: '#/components/schemas/ParticipantView' }
+            participant_count:
+              description: How many members there are.
+              type: integer
+              minimum: 0
             unread_count:
               description: How many messages from others the user hasn't read. Counting stops at 100, which means 100 or more.
               type: integer
@@ -1112,7 +1171,7 @@ components:
 
     InboxEntry:
       type: object
-      required: [conversation, participant, unread_count, unread_mention_count, participants]
+      required: [conversation, participant, unread_count, unread_mention_count, participants, participant_count, cursor]
       properties:
         conversation: { $ref: '#/components/schemas/Conversation' }
         participant:
@@ -1129,9 +1188,17 @@ components:
           minimum: 0
           maximum: 100
         participants:
-          description: Everyone in the conversation, so a client can show who a direct conversation is with.
+          description: The first 10 members, so a client can show who a direct conversation is with.
           type: array
+          maxItems: 10
           items: { $ref: '#/components/schemas/ParticipantView' }
+        participant_count:
+          description: How many members there are.
+          type: integer
+          minimum: 0
+        cursor:
+          description: Pass the last entry's as `before` for the next page. Its form may change, so don't build one.
+          type: string
 
     Message:
       type: object

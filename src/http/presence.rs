@@ -5,8 +5,8 @@ use laravel::http::NoContent;
 use laravel::prelude::*;
 
 use super::conversation_for;
+use crate::Messageable;
 use crate::presence::{self, PresenceStatus};
-use crate::{Messageable, Participant};
 
 pub(super) fn register<U>(route: &mut Router)
 where
@@ -47,37 +47,37 @@ async fn typing<U: Authenticatable + Messageable>(
     Ok(NoContent)
 }
 
-/// `GET /conversations/{conversation}/presence`: the online status of each
-/// member, the user included.
+#[laravel::query]
+struct PresenceQuery {
+    #[default = 100]
+    #[validate(min_value(1), max_value(500))]
+    limit: u64,
+}
+
+/// `GET /conversations/{conversation}/presence?limit=`: the online status of
+/// members, the user included, online people first, then by most recently
+/// seen.
 async fn members_presence<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
+    Query(query): Query<PresenceQuery>,
 ) -> laravel::Result<Json<Vec<PresenceStatus>>> {
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
 
-    let members: Vec<_> = Participant::query()
-        .filter(Participant::conversation_id.eq(conversation.id))
-        .get()
-        .await?
-        .into_iter()
-        .map(|member| member.who())
-        .collect();
-
     // The user is a member too, so they may see everyone here.
-    let mut statuses = presence::statuses(members).await?;
-    let mut list: Vec<PresenceStatus> = statuses.drain().map(|(_, status)| status).collect();
-    list.sort_by(|a, b| a.participant.cmp(&b.participant));
+    let list = presence::members_presence(vec![conversation.id], None, query.limit).await?;
 
     Ok(Json(list))
 }
 
-/// `GET /presence`: everyone the user shares a conversation with, online
-/// people first, then by most recently seen.
+/// `GET /presence?limit=`: the people the user shares a conversation with,
+/// online people first, then by most recently seen.
 async fn contacts_presence<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
+    Query(query): Query<PresenceQuery>,
 ) -> laravel::Result<Json<Vec<PresenceStatus>>> {
-    Ok(Json(presence::contacts_presence(&user).await?))
+    Ok(Json(presence::contacts_presence(&user, query.limit).await?))
 }
 
 /// `POST /presence`: a heartbeat. Keeps the user online for another

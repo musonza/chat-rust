@@ -53,7 +53,7 @@ Copy the text now if moderators need it later: if the sender unsends the message
 // src/http/handlers/moderation.rs
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
-use musonza_chat::{FlaggedMessage, Message};
+use musonza_chat::{FlaggedMessage, FlaggedPage, Message};
 use serde_json::{Value, json};
 
 use crate::models::User;
@@ -62,7 +62,7 @@ use crate::models::User;
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Vec<Value>>> {
     ensure_moderator(&user)?;
 
-    let queue: Vec<FlaggedMessage> = Message::most_flagged(2, 50).await?;
+    let queue: Vec<FlaggedMessage> = Message::most_flagged(2, FlaggedPage::first(50)).await?;
     let mut rows = Vec::with_capacity(queue.len());
     for flagged in queue {
         let reasons: Vec<Option<String>> =
@@ -84,6 +84,8 @@ fn ensure_moderator(user: &User) -> laravel::Result<()> {
     }
 }
 ```
+
+For the next page, pass `FlaggedPage::before(cursor, 50)`, where `cursor` is the last message's `flagged.cursor()`. A cursor turns into text and back (`to_string`, `parse`), so it can travel in a query string.
 
 Mount it behind your login, outside the package's routes: `route.get("/moderation", moderation::index);`.
 

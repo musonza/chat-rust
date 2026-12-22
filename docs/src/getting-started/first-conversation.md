@@ -54,7 +54,7 @@ for entry in inbox(&bob, InboxOptions::default()).await? {
 }
 ```
 
-The inbox lists Bob's conversations with pinned ones first, then by most recent activity, with unread and unread-mention counts, in one grouped query.
+The inbox lists Bob's conversations with pinned ones first, then by most recent activity, with unread and unread-mention counts, counted up to 100 in each.
 
 ## React, reply, edit
 

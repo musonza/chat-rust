@@ -195,7 +195,7 @@ async fn contacts_come_online_first(app: Application) -> laravel::Result<()> {
     app.travel(5.seconds());
     heartbeat(&user(2)).await?;
 
-    let order: Vec<String> = contacts_presence(&user(1))
+    let order: Vec<String> = contacts_presence(&user(1), 100)
         .await?
         .into_iter()
         .map(|status| status.participant.id.into_string())
@@ -262,9 +262,9 @@ async fn the_routes(app: Application) -> laravel::Result<()> {
         .await
         .assert_ok()
         .assert_json_count(2)
-        .assert_json_path("0.participant.id", "1")
-        .assert_json_path("0.online", false)
-        .assert_json_path("1.online", true);
+        .assert_json_path("0.participant.id", "2")
+        .assert_json_path("0.online", true)
+        .assert_json_path("1.online", false);
 
     app.get(format!("{base}/presence"))
         .acting_as(&MALLORY)

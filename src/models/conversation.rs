@@ -12,7 +12,8 @@ use crate::events::{
 };
 use crate::models::{Attachment, Mention, Message, Participant, ReplyPreview};
 use crate::{
-    ChatConfig, ChatError, MemberRemoval, Messageable, OutgoingMessage, ParticipantRef, Role,
+    ChatConfig, ChatError, ConversationCursor, MemberRemoval, Messageable, OutgoingMessage,
+    ParticipantRef, Role,
 };
 
 /// A conversation: a direct one between exactly two participants, or a
@@ -72,6 +73,63 @@ impl MessagePage {
     pub fn before(message_id: i64, limit: u64) -> Self {
         Self {
             before: Some(message_id),
+            limit,
+        }
+    }
+}
+
+/// Which public conversations to list: the most recently active `limit`, or
+/// the `limit` after a place in the list.
+#[derive(Clone, Copy, Debug)]
+pub struct ConversationPage {
+    /// List the conversations after this place: the
+    /// [`cursor`](Conversation::cursor) of the last one of the page before.
+    /// `None` starts at the top.
+    pub before: Option<ConversationCursor>,
+    /// How many conversations to list.
+    pub limit: u64,
+}
+
+impl ConversationPage {
+    /// The `limit` most recently active conversations.
+    pub fn latest(limit: u64) -> Self {
+        Self {
+            before: None,
+            limit,
+        }
+    }
+
+    /// The `limit` conversations after `cursor`.
+    pub fn before(cursor: ConversationCursor, limit: u64) -> Self {
+        Self {
+            before: Some(cursor),
+            limit,
+        }
+    }
+}
+
+/// Which members to list: the `limit` who joined first, or the next `limit`
+/// after one of them.
+#[derive(Clone, Copy, Debug)]
+pub struct ParticipantPage {
+    /// List the members who joined after the one with this
+    /// [`Participant::id`]. `None` starts with the first.
+    pub after: Option<i64>,
+    /// How many members to list.
+    pub limit: u64,
+}
+
+impl ParticipantPage {
+    /// The first `limit` members.
+    pub fn first(limit: u64) -> Self {
+        Self { after: None, limit }
+    }
+
+    /// The `limit` members after the one whose [`Participant::id`] is
+    /// `participant_id`.
+    pub fn after(participant_id: i64, limit: u64) -> Self {
+        Self {
+            after: Some(participant_id),
             limit,
         }
     }
@@ -143,12 +201,48 @@ impl Conversation {
         Conversation::first_where(Conversation::direct_key.eq(key)).await
     }
 
-    /// Everyone in the conversation, in the order they joined.
+    /// The place in the list of public conversations just after this one,
+    /// for [`ConversationPage::before`].
+    pub fn cursor(&self) -> ConversationCursor {
+        ConversationCursor {
+            pinned: false,
+            last_message_at: self.last_message_at,
+            id: self.id,
+        }
+    }
+
+    /// Everyone in the conversation, in the order they joined. In a group
+    /// that can grow large, use
+    /// [`participants_page`](Self::participants_page).
     pub async fn participants(&self) -> laravel::Result<Vec<Participant>> {
         Participant::query()
             .filter(Participant::conversation_id.eq(self.id))
             .order_by(Participant::id)
             .get()
+            .await
+    }
+
+    /// The members in the order they joined, a page at a time.
+    pub async fn participants_page(
+        &self,
+        page: ParticipantPage,
+    ) -> laravel::Result<Vec<Participant>> {
+        Participant::query()
+            .filter(
+                Participant::conversation_id.eq(self.id)
+                    & Participant::id.gt(page.after.unwrap_or(0)),
+            )
+            .order_by(Participant::id)
+            .limit(page.limit)
+            .get()
+            .await
+    }
+
+    /// How many members the conversation has.
+    pub async fn participant_count(&self) -> laravel::Result<u64> {
+        Participant::query()
+            .filter(Participant::conversation_id.eq(self.id))
+            .count()
             .await
     }
 

@@ -14,7 +14,7 @@ use crate::events::{
 use crate::models::{
     Attachment, Mention, MessageDeletion, MessageFlag, MessagePin, Participant, Reaction,
 };
-use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
+use crate::{ChatConfig, ChatError, FlaggedCursor, Messageable, ParticipantRef};
 
 /// A message in a conversation. Load messages through [`Conversation`]
 /// methods such as [`Conversation::messages_for`], which leave out what the
@@ -78,6 +78,49 @@ pub struct FlaggedMessage {
     pub message: Message,
     /// How many participants flagged it.
     pub flag_count: i64,
+    #[serde(skip)]
+    last_flag_id: i64,
+}
+
+impl FlaggedMessage {
+    /// The place in the moderation queue just after this message, for
+    /// [`FlaggedPage::before`].
+    pub fn cursor(&self) -> FlaggedCursor {
+        FlaggedCursor {
+            flag_count: self.flag_count,
+            last_flag_id: self.last_flag_id,
+        }
+    }
+}
+
+/// Which part of the moderation queue to load: the first `limit` messages,
+/// or the `limit` after a place in the queue.
+#[derive(Clone, Copy, Debug)]
+pub struct FlaggedPage {
+    /// Load the messages after this place: the
+    /// [`cursor`](FlaggedMessage::cursor) of the last one of the page
+    /// before. `None` starts at the top.
+    pub before: Option<FlaggedCursor>,
+    /// How many messages to load.
+    pub limit: u64,
+}
+
+impl FlaggedPage {
+    /// The `limit` most flagged messages.
+    pub fn first(limit: u64) -> Self {
+        Self {
+            before: None,
+            limit,
+        }
+    }
+
+    /// The `limit` messages after `cursor`.
+    pub fn before(cursor: FlaggedCursor, limit: u64) -> Self {
+        Self {
+            before: Some(cursor),
+            limit,
+        }
+    }
 }
 
 /// A short look at the message a reply answers, for showing above the reply.
@@ -132,6 +175,7 @@ struct ReactionRow {
 struct FlagCountRow {
     message_id: i64,
     flags: i64,
+    last_flag_id: i64,
 }
 
 /// One reaction on a message: how many people left it, and whether the
@@ -851,12 +895,27 @@ impl Message {
     /// most flagged first, then most recently flagged. Messages already
     /// [removed](Self::remove) are left out. Not exposed as a route, since
     /// who may moderate is up to the application.
-    pub async fn most_flagged(min_flags: i64, limit: i64) -> laravel::Result<Vec<FlaggedMessage>> {
+    ///
+    /// Someone flagging a message moves it up, so a message can be missing
+    /// from later pages, or come twice; start from the top again now and then.
+    pub async fn most_flagged(
+        min_flags: i64,
+        page: FlaggedPage,
+    ) -> laravel::Result<Vec<FlaggedMessage>> {
+        let limit = i64::try_from(page.limit).unwrap_or(i64::MAX);
+        let before = page.before.unwrap_or(FlaggedCursor {
+            flag_count: i64::MAX,
+            last_flag_id: i64::MAX,
+        });
+        let (flags, flag_id) = (before.flag_count, before.last_flag_id);
+
         let rows = db::query!(
-            "SELECT id AS message_id, flag_count AS flags
+            "SELECT id AS message_id, flag_count AS flags, last_flag_id
              FROM chat_messages
              WHERE flag_count > 0 AND removed_at IS NULL
                AND flag_count >= {min_flags}
+               AND flag_count <= {flags}
+               AND (flag_count < {flags} OR last_flag_id < {flag_id})
              ORDER BY flag_count DESC, last_flag_id DESC
              LIMIT {limit}"
         )
@@ -886,6 +945,7 @@ impl Message {
                 Some(FlaggedMessage {
                     message,
                     flag_count: row.flags,
+                    last_flag_id: row.last_flag_id,
                 })
             })
             .collect())

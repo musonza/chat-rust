@@ -26,7 +26,7 @@ export default function GroupSettings({ base, conversation, me, people, onChange
     const [adding, setAdding] = useState<string[]>([]);
     const [error, setError] = useState<string | null>(null);
     const meKey = `${me.kind}:${me.id}`;
-    const admin = conversation.participants.find((p) => participantKey(p) === meKey)?.role === 'admin';
+    const admin = conversation.participant.role === 'admin';
     const memberKeys = new Set(conversation.participants.map(participantKey));
     const addable = people.filter((p) => !memberKeys.has(`${p.kind}:${p.id}`));
 
@@ -105,7 +105,7 @@ export default function GroupSettings({ base, conversation, me, people, onChange
                 </section>
 
                 <section>
-                    <h4 className="mb-2 font-medium text-slate-700">Members ({conversation.participants.length})</h4>
+                    <h4 className="mb-2 font-medium text-slate-700">Members ({conversation.participant_count})</h4>
                     <ul className="space-y-1">
                         {conversation.participants.map((p) => {
                             const isMe = participantKey(p) === meKey;

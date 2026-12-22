@@ -100,7 +100,10 @@ pub async fn catch_up(turn: &BotTurn) -> laravel::Result<Found> {
 /// The conversation's pinned messages.
 pub async fn pins(turn: &BotTurn) -> laravel::Result<Found> {
     let asker: ParticipantRef = turn.message.sender();
-    let pinned = turn.conversation.pinned_messages(&asker).await?;
+    let pinned = turn
+        .conversation
+        .pinned_messages(&asker, MessagePage::latest(25))
+        .await?;
 
     Found::of(pinned).await
 }

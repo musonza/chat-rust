@@ -86,7 +86,8 @@ One report per person, with an optional reason, never on your own messages:
 ```rust
 message.flag(&bob, Some("spam")).await?;
 message.unflag(&bob).await?;
-let queue = Message::most_flagged(2, 50).await?; // flagged by 2+ people, most flagged first
+let queue = Message::most_flagged(2, FlaggedPage::first(50)).await?; // flagged by 2+ people, most flagged first
+// next page: FlaggedPage::before(last.cursor(), 50)
 ```
 
 ## Removing as a moderator

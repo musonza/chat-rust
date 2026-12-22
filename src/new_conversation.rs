@@ -2,7 +2,9 @@ use laravel::db;
 use laravel::model::create;
 
 use crate::events::{ConversationStarted, ParticipantsJoined};
-use crate::{ChatConfig, ChatError, Conversation, Messageable, ParticipantRef, Role};
+use crate::{
+    ChatConfig, ChatError, Conversation, ConversationPage, Messageable, ParticipantRef, Role,
+};
 
 /// Starts a conversation:
 ///
@@ -203,13 +205,18 @@ impl Conversation {
         }
     }
 
-    /// Public conversations, newest activity first.
-    pub async fn public(limit: u64) -> laravel::Result<Vec<Conversation>> {
+    /// Public conversations, newest activity first, a page at a time.
+    pub async fn public(page: ConversationPage) -> laravel::Result<Vec<Conversation>> {
+        let mut listed = Conversation::private.eq(false);
+        if let Some(cursor) = page.before {
+            listed &= cursor.rest()?;
+        }
+
         Conversation::query()
-            .filter(Conversation::private.eq(false))
+            .filter(listed)
             .order_by(Conversation::last_message_at.desc())
             .order_by(Conversation::id.desc())
-            .limit(limit)
+            .limit(page.limit)
             .get()
             .await
     }

@@ -40,7 +40,7 @@ struct Mute {
 }
 
 #[laravel::query]
-struct MentionsQuery {
+struct PageQuery {
     before: Option<i64>,
     #[default = 25]
     #[validate(min_value(1), max_value(100))]
@@ -98,15 +98,21 @@ async fn unpin_conversation<U: Authenticatable + Messageable>(
     Ok(Json(conversation.unpin_for(&me).await?))
 }
 
-/// `GET /conversations/{conversation}/pins`: the pinned messages, most
-/// recently pinned first.
+/// `GET /conversations/{conversation}/pins?before=&limit=`: the pinned
+/// messages, most recently pinned first. Pass the last id as `before` for
+/// the next page.
 async fn pinned_messages<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
+    Query(query): Query<PageQuery>,
 ) -> laravel::Result<Json<Vec<MessageView>>> {
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
-    let messages = conversation.pinned_messages(&me).await?;
+    let page = MessagePage {
+        before: query.before,
+        limit: query.limit,
+    };
+    let messages = conversation.pinned_messages(&me, page).await?;
 
     Ok(Json(message_views(messages, &me).await?))
 }
@@ -144,7 +150,7 @@ async fn unpin_message<U: Authenticatable + Messageable>(
 /// their conversations. Page back with `before`, a message id.
 async fn mentions<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
-    Query(query): Query<MentionsQuery>,
+    Query(query): Query<PageQuery>,
 ) -> laravel::Result<Json<Vec<MessageView>>> {
     let me = user.participant_ref();
     let page = MessagePage {

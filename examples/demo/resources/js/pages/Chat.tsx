@@ -27,10 +27,14 @@ interface Props {
     bot: Ref & { name: string };
 }
 
+/** How many conversations the inbox loads at a time. */
+const PAGE = 50;
+
 type Tab = 'chats' | 'mentions';
 
 export default function Chat({ me, people, bot }: Props) {
     const [inbox, setInbox] = useState<InboxEntry[]>([]);
+    const [hasMore, setHasMore] = useState(false);
     const [openId, setOpenId] = useState<number | null>(null);
     const [focus, setFocus] = useState<{
         messageId: number;
@@ -46,8 +50,9 @@ export default function Chat({ me, people, bot }: Props) {
     openRef.current = openId;
 
     const loadInbox = useCallback(async () => {
-        const entries = await api<InboxEntry[]>('GET', chat('/conversations?limit=50'));
+        const entries = await api<InboxEntry[]>('GET', chat(`/conversations?limit=${PAGE}`));
         setInbox(entries);
+        setHasMore(entries.length === PAGE);
         // Unread notification emails link here with ?conversation=.
         const linked = Number(new URLSearchParams(window.location.search).get('conversation'));
         setOpenId(
@@ -58,6 +63,21 @@ export default function Chat({ me, people, bot }: Props) {
                 null,
         );
     }, []);
+
+    const loadMore = async () => {
+        const last = inbox[inbox.length - 1];
+        if (!last) return;
+        const page = await api<InboxEntry[]>(
+            'GET',
+            chat(`/conversations?limit=${PAGE}&before=${encodeURIComponent(last.cursor)}`),
+        );
+        // One that has moved since the page before may come again.
+        setInbox((entries) => {
+            const listed = new Set(entries.map((entry) => entry.conversation.id));
+            return [...entries, ...page.filter((entry) => !listed.has(entry.conversation.id))];
+        });
+        setHasMore(page.length === PAGE);
+    };
 
     const loadMentions = useCallback(async () => {
         setMentions(await api<Message[]>('GET', chat('/mentions?limit=50')));
@@ -336,7 +356,7 @@ export default function Chat({ me, people, bot }: Props) {
                                                                 ? (lastSeen(presence[participantKey(other)], now) ??
                                                                   'Direct message')
                                                                 : 'Bot'
-                                                            : `${entry.participants.length} members${onlineCount > 0 ? ` · ${onlineCount} online` : ''}`}
+                                                            : `${entry.participant_count} members${onlineCount > 0 ? ` · ${onlineCount} online` : ''}`}
                                                     </span>
                                                 )}
                                             </span>
@@ -361,6 +381,17 @@ export default function Chat({ me, people, bot }: Props) {
                                     </li>
                                 );
                             })}
+                            {hasMore && (
+                                <li>
+                                    <button
+                                        type="button"
+                                        onClick={() => void loadMore()}
+                                        className="w-full px-4 py-3 text-sm font-medium text-indigo-600 hover:bg-slate-50"
+                                    >
+                                        Show more
+                                    </button>
+                                </li>
+                            )}
                         </ul>
                     )}
                 </aside>

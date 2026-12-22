@@ -34,17 +34,25 @@ export interface Conversation {
     direct_key: string | null;
     last_message_id: number | null;
     last_message_at: string | null;
+    /** My own membership: role, mute and pin. */
+    participant: Participant;
+    /** The first 10 members; `withMembers` loads the rest. */
     participants: Participant[];
+    participant_count: number;
     unread_count: number;
 }
 
 export interface InboxEntry {
-    conversation: Omit<Conversation, 'participants' | 'unread_count'>;
+    conversation: Omit<Conversation, 'participant' | 'participants' | 'participant_count' | 'unread_count'>;
     /** My own membership: read position, mute and pin. */
     participant: Participant;
     unread_count: number;
     unread_mention_count: number;
+    /** The first 10 members. */
     participants: Participant[];
+    participant_count: number;
+    /** Pass the last entry's as `before` for the next page. */
+    cursor: string;
 }
 
 export interface Reaction {
@@ -175,6 +183,16 @@ export function fileSize(bytes: number) {
 export function isMuted(participant: Participant | undefined) {
     if (!participant?.muted_at) return false;
     return !participant.muted_until || new Date(participant.muted_until) > new Date();
+}
+
+/** The conversation with up to 500 members, for the mention picker and read receipts. */
+export async function withMembers(conversation: Conversation): Promise<Conversation> {
+    if (conversation.participants.length >= conversation.participant_count) return conversation;
+    const participants = await api<Participant[]>(
+        'GET',
+        chat(`/conversations/${conversation.id}/participants?limit=500`),
+    );
+    return { ...conversation, participants };
 }
 
 /** A one-line description of a message, for previews and search results. */

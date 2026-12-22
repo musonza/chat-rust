@@ -8,7 +8,8 @@
 //! their latest one, or until they [`go_offline`].
 //!
 //! Coming online and going offline broadcast [`PresenceChanged`] on the
-//! channel of every conversation the person is in. People only learn the
+//! channel of every conversation the person is in, through the queue for
+//! someone in more than 100. People only learn the
 //! presence of those they share a conversation with: [`presence_of`] and
 //! [`contacts_presence`] leave everyone else out.
 
@@ -16,6 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use laravel::db::{self, Condition};
 use laravel::model::{FoundOrCreated, create, update};
+use laravel::queue::{Queueable, job};
 use laravel::time::{SignedDuration, Timestamp};
 use serde::Serialize;
 
@@ -131,15 +133,41 @@ pub async fn go_offline(who: &impl Messageable) -> laravel::Result<()> {
     announce(&row, false).await
 }
 
+/// Someone in more conversations than this has their presence published by a
+/// queued job. Reverb takes 100 channels per request, so this many are one
+/// round trip.
+const PUBLISH_NOW: usize = 100;
+
 /// Broadcasts a change of presence on every conversation `row`'s person is
-/// in. A failed publish is reported rather than returned: presence is a
-/// hint, never worth failing the request that changed it.
+/// in: straight away for most people, through the queue for someone in very
+/// many, so their heartbeat doesn't wait for it.
 async fn announce(row: &Presence, online: bool) -> laravel::Result<()> {
+    if !crate::events::broadcasting_enabled() {
+        return publish(row, online, Vec::new()).await;
+    }
+
     let conversation_ids = Participant::query()
         .filter(Participant::of(&row.who()))
         .pluck(Participant::conversation_id)
         .await?;
 
+    if conversation_ids.len() > PUBLISH_NOW {
+        let participant = row.who();
+        return laravel::queue::dispatch(PublishPresence {
+            participant,
+            online,
+        })
+        .await
+        .map(drop);
+    }
+
+    publish(row, online, conversation_ids).await
+}
+
+/// Broadcasts on the given conversations. A failed publish is reported
+/// rather than returned: presence is a hint, never worth failing the request
+/// that changed it.
+async fn publish(row: &Presence, online: bool, conversation_ids: Vec<i64>) -> laravel::Result<()> {
     let event = PresenceChanged {
         participant: row.who(),
         online,
@@ -155,6 +183,38 @@ async fn announce(row: &Presence, online: bool) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Publishes the presence of someone in very many conversations.
+#[derive(Debug, Queueable)]
+pub(crate) struct PublishPresence {
+    participant: ParticipantRef,
+    online: bool,
+}
+
+#[job(name = "musonza_chat.publish_presence", tries = 1)]
+impl PublishPresence {
+    async fn handle(self) -> laravel::Result<()> {
+        let Some(row) = Presence::query()
+            .filter(Presence::of(&self.participant))
+            .first()
+            .await?
+        else {
+            return Ok(());
+        };
+
+        // They came or went again while this waited; a later job says so.
+        if row.is_online() != self.online {
+            return Ok(());
+        }
+
+        let conversation_ids = Participant::query()
+            .filter(Participant::of(&self.participant))
+            .pluck(Participant::conversation_id)
+            .await?;
+
+        publish(&row, self.online, conversation_ids).await
+    }
+}
+
 /// The presence of each of `people` that `viewer` shares a conversation
 /// with, keyed by who they are. Anyone else is left out, so a viewer can't
 /// learn when strangers are online. `viewer` may ask about themselves.
@@ -165,7 +225,7 @@ pub async fn presence_of(
     let viewer = viewer.participant_ref();
     let asked: BTreeSet<ParticipantRef> = people.into_iter().collect();
     // Only the people asked about, however many contacts the viewer has.
-    let contacts = contacts_among(&viewer, Some(Participant::of_any(&asked))).await?;
+    let contacts = contacts_among(&viewer, Participant::of_any(&asked)).await?;
 
     let visible = asked
         .into_iter()
@@ -174,19 +234,95 @@ pub async fn presence_of(
     statuses(visible).await
 }
 
-/// The presence of everyone `viewer` shares a conversation with, online
-/// people first, then by most recently seen.
-pub async fn contacts_presence(viewer: &impl Messageable) -> laravel::Result<Vec<PresenceStatus>> {
+/// The presence of up to `limit` of the people `viewer` shares a
+/// conversation with: online people first, then by most recently seen, then
+/// those who were never seen.
+pub async fn contacts_presence(
+    viewer: &impl Messageable,
+    limit: u64,
+) -> laravel::Result<Vec<PresenceStatus>> {
     let viewer = viewer.participant_ref();
-    let contacts = contacts_among(&viewer, None).await?;
-    let mut list: Vec<PresenceStatus> = statuses(contacts).await?.into_values().collect();
+    let conversation_ids = Participant::query()
+        .filter(Participant::of(&viewer))
+        .pluck(Participant::conversation_id)
+        .await?;
 
-    list.sort_by(|a, b| {
-        b.online
-            .cmp(&a.online)
-            .then(b.last_seen_at.cmp(&a.last_seen_at))
-            .then(a.participant.cmp(&b.participant))
-    });
+    members_presence(conversation_ids, Some(&viewer), limit).await
+}
+
+#[derive(Debug, db::FromRow)]
+struct SeenRow {
+    messageable_type: String,
+    messageable_id: String,
+    last_seen_at: Timestamp,
+    online_until: Timestamp,
+}
+
+/// The presence of up to `limit` members of these conversations, without
+/// `leave_out`, in the order of [`contacts_presence`].
+pub(crate) async fn members_presence(
+    conversation_ids: Vec<i64>,
+    leave_out: Option<&ParticipantRef>,
+    limit: u64,
+) -> laravel::Result<Vec<PresenceStatus>> {
+    if conversation_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let now = laravel::now().timestamp();
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    // No participant has an empty kind and id.
+    let (kind, id) = leave_out.map_or(("", ""), |who| (who.kind.as_str(), who.id.as_str()));
+
+    let seen = db::query!(
+        "SELECT s.messageable_type, s.messageable_id, s.last_seen_at, s.online_until
+         FROM chat_presences s
+         WHERE EXISTS (
+             SELECT 1 FROM chat_participants p
+             WHERE p.messageable_type = s.messageable_type
+               AND p.messageable_id = s.messageable_id
+               AND p.conversation_id IN ({...conversation_ids}))
+           AND NOT (s.messageable_type = {kind} AND s.messageable_id = {id})
+         ORDER BY CASE WHEN s.online_until > {now} THEN 0 ELSE 1 END,
+                  s.last_seen_at DESC, s.messageable_type, s.messageable_id
+         LIMIT {limit}"
+    )
+    .select_as::<SeenRow>()
+    .await?;
+
+    let mut list: Vec<PresenceStatus> = seen
+        .into_iter()
+        .map(|row| PresenceStatus {
+            participant: ParticipantRef::new(row.messageable_type, row.messageable_id),
+            online: row.online_until > now,
+            last_seen_at: Some(row.last_seen_at),
+            online_until: Some(row.online_until),
+        })
+        .collect();
+
+    let room = limit - list.len() as i64;
+    if room > 0 {
+        let never_seen = db::query!(
+            "SELECT DISTINCT p.messageable_type, p.messageable_id
+             FROM chat_participants p
+             WHERE p.conversation_id IN ({...conversation_ids})
+               AND NOT (p.messageable_type = {kind} AND p.messageable_id = {id})
+               AND NOT EXISTS (
+                 SELECT 1 FROM chat_presences s
+                 WHERE s.messageable_type = p.messageable_type
+                   AND s.messageable_id = p.messageable_id)
+             ORDER BY p.messageable_type, p.messageable_id
+             LIMIT {room}"
+        )
+        .select_as::<WhoRow>()
+        .await?;
+        list.extend(never_seen.into_iter().map(|row| {
+            PresenceStatus::never_seen(ParticipantRef::new(
+                row.messageable_type,
+                row.messageable_id,
+            ))
+        }));
+    }
 
     Ok(list)
 }
@@ -198,10 +334,10 @@ struct WhoRow {
 }
 
 /// Those who match `people` and share a conversation with `viewer`, without
-/// `viewer`, in one query. `None` means everyone.
+/// `viewer`, in one query.
 async fn contacts_among(
     viewer: &ParticipantRef,
-    people: Option<Condition>,
+    people: Condition,
 ) -> laravel::Result<BTreeSet<ParticipantRef>> {
     let shared = db::table("chat_participants")
         .select(["conversation_id"])
@@ -209,15 +345,11 @@ async fn contacts_among(
             db::col("messageable_type").eq(viewer.kind.as_str())
                 & db::col("messageable_id").eq(viewer.id.as_str()),
         );
-    let mut condition = db::col("conversation_id").is_in(shared);
-    if let Some(people) = people {
-        condition &= people;
-    }
 
     let rows: Vec<WhoRow> = db::table("chat_participants")
         .select(["messageable_type", "messageable_id"])
         .distinct()
-        .filter(condition)
+        .filter(db::col("conversation_id").is_in(shared) & people)
         .get()
         .await?;
 
@@ -229,7 +361,7 @@ async fn contacts_among(
 }
 
 /// The status of each of `people`, one query per participant kind.
-pub(crate) async fn statuses(
+async fn statuses(
     people: impl IntoIterator<Item = ParticipantRef>,
 ) -> laravel::Result<HashMap<ParticipantRef, PresenceStatus>> {
     let mut by_kind: HashMap<String, Vec<String>> = HashMap::new();

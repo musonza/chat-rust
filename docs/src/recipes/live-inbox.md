@@ -14,11 +14,13 @@ Nothing to write: the [mounted routes](../getting-started/api-and-live-updates.m
   "participant": { "last_read_message_id": 118, "muted_at": null, "pinned_at": null },
   "unread_count": 2,
   "unread_mention_count": 1,
-  "participants": [{ "messageable_type": "user", "messageable_id": "1", "details": { "name": "Alice" } }]
+  "participants": [{ "messageable_type": "user", "messageable_id": "1", "details": { "name": "Alice" } }],
+  "participant_count": 3,
+  "cursor": "0.1766361600000000.7"
 }
 ```
 
-`?archived=true` lists archived conversations instead, and `?limit=` caps the list. If you render the first paint on the server (with Inertia, say), call `musonza_chat::inbox(&user, InboxOptions::default())` in your handler and pass the entries as a prop.
+`?archived=true` lists archived conversations instead, and `?limit=` sets how many to list (25 by default, at most 100). For the next page, pass the last entry's `cursor` as `?before=`. `participants` holds the first 10 members, and `participant_count` says how many there are. If you render the first paint on the server (with Inertia, say), call `musonza_chat::inbox(&user, InboxOptions::default())` in your handler and pass the entries as a prop.
 
 ## The client
 

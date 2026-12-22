@@ -1,9 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use laravel::db;
+use laravel::db::{self, Condition};
 use serde::Serialize;
 
-use crate::{Conversation, Messageable, Participant};
+use crate::{Conversation, ConversationCursor, Messageable, Participant};
 
 /// Which conversations [`inbox`] lists.
 #[derive(Clone, Copy, Debug)]
@@ -12,6 +12,10 @@ pub struct InboxOptions {
     pub archived: bool,
     /// How many conversations to list. Defaults to 25.
     pub limit: u64,
+    /// List the conversations after this place, for the next page: the
+    /// [`cursor`](InboxEntry::cursor) of the last entry of the page before.
+    /// `None` starts at the top.
+    pub before: Option<ConversationCursor>,
 }
 
 impl Default for InboxOptions {
@@ -19,6 +23,7 @@ impl Default for InboxOptions {
         Self {
             archived: false,
             limit: 25,
+            before: None,
         }
     }
 }
@@ -36,6 +41,17 @@ pub struct InboxEntry {
     /// How many of the unread messages mention them, up to
     /// [`MAX_UNREAD_COUNT`].
     pub unread_mention_count: i64,
+}
+
+impl InboxEntry {
+    /// The place in the inbox just after this entry, for
+    /// [`InboxOptions::before`].
+    pub fn cursor(&self) -> ConversationCursor {
+        ConversationCursor {
+            pinned: self.participant.is_pinned(),
+            ..self.conversation.cursor()
+        }
+    }
 }
 
 /// Where counting unread messages stops, in each conversation. A count of
@@ -59,36 +75,36 @@ pub async fn inbox(
     who: &impl Messageable,
     options: InboxOptions,
 ) -> laravel::Result<Vec<InboxEntry>> {
-    let archived = if options.archived {
-        Participant::archived_at.is_not_null()
-    } else {
-        Participant::archived_at.is_null()
-    };
-
-    let memberships = Participant::query()
-        .filter(Participant::of(who) & archived)
-        .get()
-        .await?;
-
-    if memberships.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // Pinned conversations come first, then the rest, each by latest activity.
-    let (pinned, unpinned): (Vec<&Participant>, Vec<&Participant>) =
-        memberships.iter().partition(|p| p.is_pinned());
+    let who = who.participant_ref();
     let mut conversations = Vec::new();
 
-    for group in [pinned, unpinned] {
+    // Pinned conversations come first, then the rest, each by latest activity.
+    for pinned in [true, false] {
         let room = options.limit.saturating_sub(conversations.len() as u64);
-        if group.is_empty() || room == 0 {
+        let after = options.before.filter(|cursor| cursor.pinned == pinned);
+        let done = options
+            .before
+            .is_some_and(|cursor| pinned && !cursor.pinned);
+        if room == 0 || done {
             continue;
         }
 
-        let ids: Vec<i64> = group.iter().map(|p| p.conversation_id).collect();
+        let mine = db::table("chat_participants")
+            .select(["conversation_id"])
+            .filter(
+                db::col("messageable_type").eq(who.kind.as_str())
+                    & db::col("messageable_id").eq(who.id.as_str())
+                    & is_set("archived_at", options.archived)
+                    & is_set("pinned_at", pinned),
+            );
+        let mut listed = Conversation::id.is_in(mine);
+        if let Some(cursor) = after {
+            listed &= cursor.rest()?;
+        }
+
         conversations.extend(
             Conversation::query()
-                .filter(Conversation::id.is_in(ids))
+                .filter(listed)
                 .order_by(Conversation::last_message_at.desc())
                 .order_by(Conversation::id.desc())
                 .limit(room)
@@ -97,13 +113,17 @@ pub async fn inbox(
         );
     }
 
-    let listed: HashSet<i64> = conversations.iter().map(|c| c.id).collect();
-    let listed = memberships
-        .iter()
-        .filter(|p| listed.contains(&p.conversation_id))
-        .map(|p| p.id)
-        .collect();
-    let mut unread = unread_counts(who, listed).await?;
+    if conversations.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let ids: Vec<i64> = conversations.iter().map(|c| c.id).collect();
+    let memberships = Participant::query()
+        .filter(Participant::conversation_id.is_in(ids) & Participant::of(&who))
+        .get()
+        .await?;
+    let listed = memberships.iter().map(|p| p.id).collect();
+    let mut unread = unread_counts(&who, listed).await?;
     let mut memberships: HashMap<i64, Participant> = memberships
         .into_iter()
         .map(|p| (p.conversation_id, p))
@@ -124,6 +144,14 @@ pub async fn inbox(
             })
         })
         .collect())
+}
+
+fn is_set(column: &'static str, set: bool) -> Condition {
+    if set {
+        db::col(column).is_not_null()
+    } else {
+        db::col(column).is_null()
+    }
 }
 
 /// How many unread messages `who` has across all their conversations. Each

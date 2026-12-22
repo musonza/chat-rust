@@ -42,6 +42,23 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Changed
 
+- Lists that could grow without limit come in pages:
+  - The inbox: `InboxOptions::before` takes the last entry's `cursor()`, and
+    `GET /conversations` takes `before`, with a `cursor` on each entry.
+  - `Conversation::public` takes a `ConversationPage`, `Message::most_flagged`
+    a `FlaggedPage` and `Conversation::pinned_messages` a `MessagePage`.
+    `GET /conversations/{id}/pins` takes `before` and `limit`, and lists 25
+    by default.
+  - `presence::contacts_presence` takes a limit. `GET /presence` and
+    `GET /conversations/{id}/presence` take `limit`, 100 by default, and both
+    list online people first.
+- The inbox and the conversation routes show a conversation's first 10
+  members, with a `participant_count`. `GET /conversations/{id}/participants`
+  lists them all in pages (`Conversation::participants_page` and
+  `participant_count` in Rust). The conversation routes also have the user's
+  own membership, as `participant`.
+- Presence changes of someone in more than 100 conversations are published by
+  a queued job, so their heartbeat doesn't wait for it.
 - Unread and unread-mention counts stop at 100 in each conversation
   (`MAX_UNREAD_COUNT`): in the inbox, `unread_count`,
   `unread_mention_count`, `total_unread` and `UnreadMessages`, whose

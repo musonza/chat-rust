@@ -22,6 +22,7 @@
 
 use laravel::auth::{Authenticatable, Authenticated};
 use laravel::config::Section;
+use laravel::db;
 use laravel::http::{Created, Next, NoContent, Request, Response, UploadedFile};
 use laravel::prelude::*;
 use laravel::storage::FileResponse;
@@ -34,10 +35,11 @@ mod presence;
 
 use crate::models::attachment::INLINE_IMAGES;
 use crate::{
-    Attachment, ChatConfig, ChatError, Conversation, ConversationChanges, DetailsMap, InboxEntry,
-    InboxOptions, Message, MessagePage, MessageSearch, Messageable, NewAttachment, NewConversation,
-    OutgoingMessage, Participant, ParticipantId, ParticipantRef, ReactionSummary, ReplyPreview,
-    Role, inbox, participant_details, search_messages,
+    Attachment, ChatConfig, ChatError, Conversation, ConversationChanges, ConversationCursor,
+    DetailsMap, InboxEntry, InboxOptions, Message, MessagePage, MessageSearch, Messageable,
+    NewAttachment, NewConversation, OutgoingMessage, Participant, ParticipantId, ParticipantPage,
+    ParticipantRef, ReactionSummary, ReplyPreview, Role, inbox, participant_details,
+    search_messages,
 };
 
 /// Registers the chat routes for the user type `U`.
@@ -59,6 +61,7 @@ where
     route.get("/conversations/{conversation}", show::<U>);
     route.patch("/conversations/{conversation}", update_conversation::<U>);
 
+    route.get("/conversations/{conversation}/participants", members::<U>);
     route.post(
         "/conversations/{conversation}/participants",
         add_participants::<U>,
@@ -148,8 +151,19 @@ async fn check_socket_id(request: Request, next: Next) -> laravel::Result<Respon
 struct InboxQuery {
     #[default]
     archived: bool,
+    /// The `cursor` of an entry from an earlier page.
+    #[validate(max_length(100))]
+    before: Option<String>,
     #[default = 25]
     #[validate(min_value(1), max_value(100))]
+    limit: u64,
+}
+
+#[laravel::query]
+struct MembersQuery {
+    after: Option<i64>,
+    #[default = 100]
+    #[validate(min_value(1), max_value(500))]
     limit: u64,
 }
 
@@ -268,17 +282,31 @@ struct ParticipantView {
 struct ConversationView {
     #[serde(flatten)]
     conversation: Conversation,
+    /// The logged-in user's own membership.
+    participant: Participant,
+    /// The first members, at most [`MEMBERS_SHOWN`].
     participants: Vec<ParticipantView>,
+    /// How many members there are.
+    participant_count: u64,
     unread_count: u64,
 }
 
-/// An inbox row, with the conversation's participants and their details,
+/// How many members a conversation is shown with in the inbox and on the
+/// conversation routes. The rest are on the members route.
+const MEMBERS_SHOWN: usize = 10;
+
+/// An inbox row, with the conversation's first members and their details,
 /// so a client can show who a direct conversation is with.
 #[derive(Serialize)]
 struct InboxEntryView {
     #[serde(flatten)]
     entry: InboxEntry,
+    /// The first members, at most [`MEMBERS_SHOWN`].
     participants: Vec<ParticipantView>,
+    /// How many members there are.
+    participant_count: u64,
+    /// Pass the last entry's as `before` for the next page.
+    cursor: ConversationCursor,
 }
 
 #[derive(Serialize)]
@@ -434,20 +462,84 @@ fn with_details(participants: Vec<Participant>, details: &DetailsMap) -> Vec<Par
         .collect()
 }
 
+#[derive(Debug, db::FromRow)]
+struct MembersRow {
+    conversation_id: i64,
+    members: i64,
+    last_shown: Option<i64>,
+}
+
+/// The first [`MEMBERS_SHOWN`] members of each of these conversations, and
+/// how many there are in all, by conversation.
+async fn first_members(
+    conversation_ids: Vec<i64>,
+) -> laravel::Result<HashMap<i64, (Vec<Participant>, u64)>> {
+    if conversation_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let skip = MEMBERS_SHOWN as i64 - 1;
+    let rows = db::query!(
+        "SELECT c.id AS conversation_id,
+                (SELECT COUNT(*) FROM chat_participants p
+                  WHERE p.conversation_id = c.id) AS members,
+                (SELECT p.id FROM chat_participants p
+                  WHERE p.conversation_id = c.id
+                  ORDER BY p.conversation_id, p.id LIMIT 1 OFFSET {skip}) AS last_shown
+         FROM chat_conversations c
+         WHERE c.id IN ({...conversation_ids})"
+    )
+    .select_as::<MembersRow>()
+    .await?;
+
+    // Whole conversations where everyone is shown, and a part of the others.
+    let (large, small): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .partition(|row| row.members > MEMBERS_SHOWN as i64);
+    let small: Vec<i64> = small.iter().map(|row| row.conversation_id).collect();
+    let shown = large
+        .iter()
+        .fold(Participant::conversation_id.is_in(small), |shown, row| {
+            shown
+                | (Participant::conversation_id.eq(row.conversation_id)
+                    & Participant::id.le(row.last_shown.unwrap_or(0)))
+        });
+    let participants = Participant::query()
+        .filter(shown)
+        .order_by(Participant::id)
+        .get()
+        .await?;
+
+    let mut members: HashMap<i64, (Vec<Participant>, u64)> = rows
+        .iter()
+        .map(|row| (row.conversation_id, (Vec::new(), row.members as u64)))
+        .collect();
+    for participant in participants {
+        if let Some((shown, _)) = members.get_mut(&participant.conversation_id) {
+            shown.push(participant);
+        }
+    }
+
+    Ok(members)
+}
+
 async fn view(
     conversation: Conversation,
     me: &ParticipantRef,
 ) -> laravel::Result<ConversationView> {
-    let participants = conversation.participants().await?;
+    let participant = conversation.require_participation(me).await?;
+    let (participants, participant_count) = first_members(vec![conversation.id])
+        .await?
+        .remove(&conversation.id)
+        .unwrap_or_default();
     let details = member_details(&participants).await?;
-    let unread_count = match participants.iter().find(|p| p.who() == *me) {
-        Some(mine) => conversation.unread_count_as(mine).await?,
-        None => conversation.unread_count(me).await?,
-    };
+    let unread_count = conversation.unread_count_as(&participant).await?;
 
     Ok(ConversationView {
         conversation,
+        participant,
         participants: with_details(participants, &details),
+        participant_count,
         unread_count,
     })
 }
@@ -511,49 +603,45 @@ async fn message_views(
 
 // ---------------------------------------------------------------- handlers
 
-/// `GET /conversations`: the user's inbox.
+/// `GET /conversations?archived=&before=&limit=`: the user's inbox. Pass the
+/// last entry's `cursor` as `before` for the next page.
 async fn index<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Query(query): Query<InboxQuery>,
 ) -> laravel::Result<Json<Vec<InboxEntryView>>> {
+    let before = query
+        .before
+        .map(|cursor| cursor.parse::<ConversationCursor>())
+        .transpose()
+        .map_err(|error| laravel::abort_with(422, format!("`before` is {error}.")))?;
     let options = InboxOptions {
         archived: query.archived,
         limit: query.limit,
+        before,
     };
     let entries = inbox(&user, options).await?;
 
-    // Everyone in the listed conversations in one query, and one call to
+    // The members of all the listed conversations together, and one call to
     // the details hook for all of them.
     let ids: Vec<i64> = entries.iter().map(|e| e.conversation.id).collect();
-    let participants = if ids.is_empty() {
-        Vec::new()
-    } else {
-        Participant::query()
-            .filter(Participant::conversation_id.is_in(ids))
-            .order_by(Participant::id)
-            .get()
-            .await?
-    };
-    let details = member_details(&participants).await?;
-
-    let mut by_conversation: HashMap<i64, Vec<Participant>> = HashMap::new();
-    for participant in participants {
-        by_conversation
-            .entry(participant.conversation_id)
-            .or_default()
-            .push(participant);
-    }
+    let mut members = first_members(ids).await?;
+    let all: Vec<Participant> = members
+        .values()
+        .flat_map(|(shown, _)| shown.iter().cloned())
+        .collect();
+    let details = member_details(&all).await?;
 
     Ok(Json(
         entries
             .into_iter()
             .map(|entry| {
-                let participants = by_conversation
-                    .remove(&entry.conversation.id)
-                    .unwrap_or_default();
+                let (participants, participant_count) =
+                    members.remove(&entry.conversation.id).unwrap_or_default();
                 InboxEntryView {
+                    cursor: entry.cursor(),
                     entry,
                     participants: with_details(participants, &details),
+                    participant_count,
                 }
             })
             .collect(),
@@ -627,6 +715,27 @@ async fn update_conversation<U: Authenticatable + Messageable>(
     conversation.update_details_as(&me, changes).await?;
 
     Ok(Json(view(conversation, &me).await?))
+}
+
+/// `GET /conversations/{conversation}/participants?after=&limit=`: the
+/// members in the order they joined. Pass the last id as `after` for the
+/// next page.
+async fn members<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params(id): Params<i64>,
+    Query(query): Query<MembersQuery>,
+) -> laravel::Result<Json<Vec<ParticipantView>>> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    let page = ParticipantPage {
+        after: query.after,
+        limit: query.limit,
+    };
+    let participants = conversation.participants_page(page).await?;
+    let details = member_details(&participants).await?;
+
+    Ok(Json(with_details(participants, &details)))
 }
 
 /// `POST /conversations/{conversation}/participants`: with

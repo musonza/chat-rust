@@ -15,7 +15,7 @@ Mentions are stored as data, not parsed from the text: only the app knows its us
 
 ```rust
 message.pin(&bob).await?;                           // for everyone
-let pinned = team.pinned_messages(&carol).await?;   // most recently pinned first
+let pinned = team.pinned_messages(&carol, MessagePage::latest(25)).await?;   // most recently pinned first
 
 team.pin_for(&bob).await?;                          // to the top of Bob's inbox only
 ```

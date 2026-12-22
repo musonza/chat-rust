@@ -5,7 +5,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use laravel::container::Registrar;
+use laravel::container::{Container, Registrar};
 use laravel::db::{self, Condition};
 use laravel::time::Timestamp;
 
@@ -67,6 +67,15 @@ pub trait MessageSearchEngine: Send + Sync + 'static {
     /// the engine is down. [`OnSearchError::UseDatabase`] by default.
     fn on_error(&self) -> OnSearchError {
         OnSearchError::UseDatabase
+    }
+
+    /// Whether to use the engine at all, for one that is set up in some
+    /// environments only. While it returns `false`, the package searches the
+    /// database and hands the engine nothing. The application doesn't start
+    /// when it returns an error, such as for settings that can't work.
+    /// Enabled by default.
+    fn is_enabled(&self) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -157,6 +166,7 @@ pub(crate) trait AnyEngine: Send + Sync + 'static {
     fn index<'a>(&'a self, messages: &'a [MessageDocument]) -> BoxFuture<'a, ()>;
     fn remove<'a>(&'a self, ids: &'a [i64]) -> BoxFuture<'a, ()>;
     fn on_error(&self) -> OnSearchError;
+    fn is_enabled(&self) -> laravel::Result<bool>;
 }
 
 impl<E: MessageSearchEngine> AnyEngine for E {
@@ -175,17 +185,38 @@ impl<E: MessageSearchEngine> AnyEngine for E {
     fn on_error(&self) -> OnSearchError {
         MessageSearchEngine::on_error(self)
     }
+
+    fn is_enabled(&self) -> laravel::Result<bool> {
+        MessageSearchEngine::is_enabled(self)
+    }
 }
 
 /// The application's engine, if it registered one.
 #[derive(Default, Clone)]
 pub(crate) struct RegisteredEngine {
-    pub(super) engine: Option<Arc<dyn AnyEngine>>,
+    engine: Option<Arc<dyn AnyEngine>>,
 }
 
-/// The application's engine, if it registered one.
+impl RegisteredEngine {
+    /// The engine, unless there is none or it isn't enabled.
+    pub(crate) fn enabled(&self) -> laravel::Result<Option<Arc<dyn AnyEngine>>> {
+        match &self.engine {
+            Some(engine) if engine.is_enabled()? => Ok(Some(engine.clone())),
+            _ => Ok(None),
+        }
+    }
+}
+
+/// The application's engine, if it registered one and that is enabled.
 pub(super) async fn registered() -> laravel::Result<Option<Arc<dyn AnyEngine>>> {
-    Ok(laravel::resolve::<RegisteredEngine>().await?.engine.clone())
+    laravel::resolve::<RegisteredEngine>().await?.enabled()
+}
+
+/// Fails when the engine's settings can't work, for the application's boot.
+pub(crate) async fn check_engine(app: &Container) -> laravel::Result<()> {
+    app.resolve::<RegisteredEngine>().await?.enabled()?;
+
+    Ok(())
 }
 
 /// Adds `app.chat_search_engine(..)` to the registrar.

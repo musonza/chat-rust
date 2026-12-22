@@ -40,6 +40,10 @@ Each new `laravel-rust` minor version means a new minor version here.
   queued `IndexMessages` job keeps the engine up to date, `IndexAllMessages`
   fills or repairs it, and `CHAT_SEARCH_WITH_ENGINE=false` switches searches
   back to the database.
+- `LaravelSearch`, a ready-made engine behind the `laravel-search` feature,
+  searches messages with the app's `SEARCH_ENGINE`: Meilisearch, Typesense,
+  or one registered with `app.search().extend(..)`. Messages go there only
+  once the app registers it with `app.chat_search_engine(LaravelSearch)`.
 
 ### Fixed
 

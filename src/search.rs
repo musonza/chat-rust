@@ -16,6 +16,8 @@
 //! each result, and answers when the engine can't.
 
 mod engine;
+#[cfg(feature = "laravel-search")]
+mod framework;
 mod indexing;
 
 use laravel::db::{self, Condition, Driver};
@@ -23,11 +25,13 @@ use laravel::db::{self, Condition, Driver};
 use crate::models::{Conversation, Message, MessagePage, Participant};
 use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
 
-pub(crate) use engine::RegisteredEngine;
 pub use engine::{
     EngineQuery, MessageDocument, MessageSearchEngine, OnSearchError, RegistersMessageSearchEngine,
     SearchScope,
 };
+pub(crate) use engine::{RegisteredEngine, check_engine};
+#[cfg(feature = "laravel-search")]
+pub use framework::LaravelSearch;
 pub use indexing::{IndexAllMessages, IndexMessages};
 pub(crate) use indexing::{
     on_message_edited, on_message_removed, on_message_sent, on_message_unsent,

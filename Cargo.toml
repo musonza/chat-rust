@@ -20,9 +20,11 @@ postgres = ["laravel-rust/database-postgres"]
 mysql = ["laravel-rust/database-mysql"]
 # `From<Uuid>` for `ParticipantId`.
 uuid = ["dep:uuid"]
+# `LaravelSearch`, which searches messages with the app's `SEARCH_ENGINE`.
+laravel-search = ["laravel-rust/search"]
 
 [package.metadata.docs.rs]
-features = ["sqlite"]
+features = ["sqlite", "laravel-search"]
 
 [dependencies]
 laravel-rust = { version = "0.4", default-features = false, features = ["database"] }

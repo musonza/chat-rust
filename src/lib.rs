@@ -65,6 +65,8 @@ pub use participants::{
     RegistersParticipantKinds, Resolved,
 };
 pub use presence::PresenceStatus;
+#[cfg(feature = "laravel-search")]
+pub use search::LaravelSearch;
 pub use search::{
     EngineQuery, IndexAllMessages, IndexMessages, MessageDocument, MessageSearch,
     MessageSearchEngine, OnSearchError, RegistersMessageSearchEngine, SearchScope, search_messages,
@@ -107,12 +109,14 @@ impl ServiceProvider for ChatServiceProvider {
     }
 
     /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value, a
-    /// malformed `CHAT_SEARCH_LANGUAGE`, or with `CHAT_ENCRYPT_MESSAGES` on
-    /// and no usable `APP_KEY`.
+    /// malformed `CHAT_SEARCH_LANGUAGE`, a message search engine whose
+    /// settings can't work, or with `CHAT_ENCRYPT_MESSAGES` on and no usable
+    /// `APP_KEY`.
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
         let config = app.config().section::<ChatConfig>();
         config.removal()?;
         config.search_language()?;
+        search::check_engine(app).await?;
 
         if config.encrypt_messages {
             laravel::crypt::Encrypter::from_config(&app.config().app).map_err(|error| {

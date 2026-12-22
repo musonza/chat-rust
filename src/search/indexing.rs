@@ -193,7 +193,7 @@ impl IndexAllMessages {
 /// application has an engine. The change is already saved, so a failure is
 /// reported rather than returned, which would also skip other listeners.
 async fn changed(engine: &RegisteredEngine, message_id: i64) -> laravel::Result<()> {
-    if engine.engine.is_none() {
+    if engine.enabled()?.is_none() {
         return Ok(());
     }
 

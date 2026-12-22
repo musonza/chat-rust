@@ -6,6 +6,7 @@
 
 - Needs Rust 1.99 or newer (`laravel-rust` 0.4 requires it).
 - Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres. Tests use SQLite by default with `refresh_database`, each in its own transaction, and the `sync` queue, so queued work (such as bot replies) runs inline.
+- `LaravelSearch` and its tests need `--features laravel-search`. `TEST_MEILISEARCH_HOST` and `TEST_TYPESENSE_HOST` (with `TYPESENSE_API_KEY`) point them at real servers, as CI does; without them those two tests pass without checking anything.
 - CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite and Postgres. Run fmt and clippy before pushing.
 - `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
 - `cargo publish` needs `--features sqlite` so its verify build has a driver. CI runs `cargo publish --dry-run --features sqlite`.
@@ -19,7 +20,7 @@
 
 - `src/models/`: `Conversation`, `Participant` (also mute and conversation pins), `Message`, `Reaction`, `MessageDeletion`, `MessageFlag`, `Attachment`, `MessagePin` (message pins), `Mention` (mentions and the mentions feed).
 - `src/attachments.rs`: `NewAttachment`, limits, and writing files to the storage disk.
-- `src/search.rs`: message search; full-text on PostgreSQL/MySQL, a word-match fallback on SQLite. `src/search/engine.rs` holds the `MessageSearchEngine` trait apps implement to search with an engine of their own, and `src/search/indexing.rs` the jobs that keep it up to date.
+- `src/search.rs`: message search; full-text on PostgreSQL/MySQL, a word-match fallback on SQLite. `src/search/engine.rs` holds the `MessageSearchEngine` trait apps implement to search with an engine of their own, and `src/search/indexing.rs` the jobs that keep it up to date. `src/search/framework.rs` (feature `laravel-search`) is the ready-made `LaravelSearch` engine on the framework's search layer.
 - `src/http.rs`: routes that act as the logged-in user; non-members get 404. `src/http/pins_and_mutes.rs` holds the mute, pin and mentions routes. `openapi.yaml` documents them all.
 - `src/notifications.rs`: the `UnreadNotifier` hook, `UnreadMessages` (a ready-made notification) and the delayed `NotifyUnread` job. `notified_through_message_id` on participants makes one notification per burst.
 - `src/presence.rs`: online status and last seen from heartbeats (`chat_presences`, the `Presence` model); `PresenceChanged` goes to every conversation channel of the person. Typing is `Conversation::typing` (`ParticipantTyping`). Both publish at once (`#[event(broadcast(immediately))]`) and report a failed publish instead of returning it. `src/http/presence.rs` holds their routes.
@@ -48,6 +49,7 @@
 - `NotifyUnread` runs once for the whole group, then queues itself with `membership_ids` for each batch. Load what members share once per batch, not per member.
 - The PostgreSQL search expression in `src/search.rs` and the index built by the latest search-index migration must match, or search stops using the index.
 - A `MessageSearchEngine` only suggests ids. Load them through the visibility conditions in `search_messages`, never straight from the engine's answer. `IndexMessages` holds ids, not text, and reads each message again after writing it; keep both. Code that changes whether or how a message can be found must queue it.
+- Never mark `Message` as `searchable`: the framework would send every message to the app's `SEARCH_ENGINE`, including for apps that set it for other models. `LaravelSearch` uses a read-only model of its own.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.
 - Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.
 - Anything that shows a message to someone who joined later (previews, downloads) must respect `cleared_through_message_id`; see `Conversation::can_see`.

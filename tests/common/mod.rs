@@ -10,13 +10,14 @@ use musonza_chat::{ChatServiceProvider, Messageable, ParticipantRef};
 
 pub fn configure() -> ApplicationBuilder {
     // Set TEST_DATABASE_URL to run the tests on another database, such as
-    // postgres://postgres:postgres@127.0.0.1/chat_test. SQLite is the default.
-    let url = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| {
-        format!(
-            "sqlite://{}/chat.sqlite?mode=rwc",
-            env!("CARGO_TARGET_TMPDIR")
-        )
-    });
+    // postgres://postgres:postgres@127.0.0.1/chat_test.
+    //
+    // The default is an in-memory SQLite database, one per test. With a file,
+    // `refresh_database` lends each test a copy an earlier test has finished
+    // with, but the earlier test's connection closes in the background. If it
+    // still holds the write lock, the next test fails to boot with "database
+    // is locked".
+    let url = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".into());
 
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))

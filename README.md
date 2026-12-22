@@ -599,7 +599,7 @@ A `MessagesRead` receipt goes out when someone's read position moves (`POST /rea
 cargo test
 ```
 
-Tests run against SQLite with `refresh_database`, each in its own transaction. To run them on Postgres instead, point `TEST_DATABASE_URL` at a database the tests may create copies of:
+Each test runs against its own in-memory SQLite database. To run them on Postgres instead, point `TEST_DATABASE_URL` at a database the tests may create copies of:
 
 ```shell
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1/chat_test cargo test

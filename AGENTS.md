@@ -5,7 +5,7 @@
 ## Build and test
 
 - Needs Rust 1.99 or newer (`laravel-rust` 0.4 requires it).
-- Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres. Tests use SQLite by default with `refresh_database`, each in its own transaction, and the `sync` queue, so queued work (such as bot replies) runs inline.
+- Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres. Tests use SQLite by default with `refresh_database`, each in its own in-memory database (a shared file makes them fail now and then with "database is locked"), and the `sync` queue, so queued work (such as bot replies) runs inline.
 - `LaravelSearch` and its tests need `--features laravel-search`. `TEST_MEILISEARCH_HOST` and `TEST_TYPESENSE_HOST` (with `TYPESENSE_API_KEY`) point them at real servers, as CI does; without them those two tests pass without checking anything.
 - CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite and Postgres. Run fmt and clippy before pushing.
 - `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.

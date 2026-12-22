@@ -61,7 +61,7 @@ let page = dm.messages_for(&bob, MessagePage::latest(25)).await?;        // newe
 if let Some(oldest) = page.last() {
     let older = dm.messages_for(&bob, MessagePage::before(oldest.id, 25)).await?;
 }
-let unread = dm.unread_count(&bob).await?;
+let unread = dm.unread_count(&bob).await?;                              // stops at 100: show "99+"
 dm.mark_read(&bob).await?;
 
 // Members, history, archive
@@ -177,7 +177,9 @@ impl Notification<User> for UnreadMessages {
 
 After each message a queued job waits `CHAT_NOTIFY_AFTER_MINUTES` (default 10) and then notifies every member who still hasn't read it. One notification covers everything they haven't read, so a burst of messages leads to one email, and the next comes only when newer messages arrive. Nobody hears about their own messages, registered bots are never notified, and members who muted the conversation (`conversation.mute(&who, until)`, or `PUT /conversations/{id}/mute` with optional `minutes`) only hear about messages that mention them.
 
-`UnreadMessages` carries the recipient, the conversation, `unread_count`, `mentioned`, up to five of the newest unread messages with plain-text bodies, the senders' [details](#participant-details) and a link, so you can build your own wording or templates instead. Its `subject()` reads like "3 new messages in Trip" or "Ada mentioned you in Trip".
+`UnreadMessages` carries the recipient, the conversation, `unread_count`, `mentioned`, up to five of the newest unread messages with plain-text bodies, the senders' [details](#participant-details) and a link, so you can build your own wording or templates instead. Its `subject()` reads like "3 new messages in Trip" or "Ada mentioned you in Trip". `unread_count` stops at 100, and the subject then says "99+ new messages".
+
+When more than 100 people in a group need telling, the job queues one job per 100 of them, so a large group doesn't hit the queue worker's timeout.
 
 | Variable | Default | Does |
 | --- | --- | --- |

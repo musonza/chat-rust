@@ -42,6 +42,14 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Changed
 
+- Unread and unread-mention counts stop at 100 in each conversation
+  (`MAX_UNREAD_COUNT`): in the inbox, `unread_count`,
+  `unread_mention_count`, `total_unread` and `UnreadMessages`, whose
+  subject then says "99+ new messages". The inbox counts only the
+  conversations it lists.
+- `NotifyUnread` loads what a group's members have in common once, and
+  splits a group with more than 100 people to notify into several jobs. It
+  has a new field, `membership_ids`; build one with `NotifyUnread::new`.
 - Faster queries, with no change to any response:
   - Search on PostgreSQL finds rare words through the index, instead of
     reading every message to look for them.

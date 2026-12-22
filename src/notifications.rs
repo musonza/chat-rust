@@ -40,12 +40,13 @@
 //! read and gets nothing. The delay needs a real queue (`database`, Redis
 //! or SQS); the `sync` queue ignores delays and notifies at once.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use laravel::container::{Inject, Registrar};
-use laravel::db::values;
+use laravel::db::{self, values};
 use laravel::event::Event;
 use laravel::mail::Mailable;
 use laravel::notification::{Slack, ToChannel, ToMail, ToSms};
@@ -54,11 +55,11 @@ use laravel::time::SignedDuration;
 
 use crate::bots::Bots;
 use crate::events::MessageSent;
-use crate::models::{Conversation, Mention, Message, Participant};
-use crate::{ChatConfig, DetailsMap, ParticipantRef, participant_details};
+use crate::models::{Conversation, Message, Participant};
+use crate::{ChatConfig, DetailsMap, MAX_UNREAD_COUNT, ParticipantRef, participant_details};
 
 /// How many of the unread messages [`UnreadMessages::messages`] holds at most.
-const PREVIEW_LIMIT: u64 = 5;
+const PREVIEW_LIMIT: usize = 5;
 
 /// What one person hasn't read in one conversation, handed to the
 /// application's [`UnreadNotifier`].
@@ -75,7 +76,8 @@ pub struct UnreadMessages {
     pub recipient: ParticipantRef,
     /// The conversation the unread messages are in.
     pub conversation: Conversation,
-    /// How many messages they haven't read.
+    /// How many messages they haven't read, up to
+    /// [`MAX_UNREAD_COUNT`].
     pub unread_count: u64,
     /// Whether any message new since their last notification mentions them.
     pub mentioned: bool,
@@ -142,6 +144,9 @@ impl UnreadMessages {
 
         match self.unread_count {
             1 => format!("1 new message in {place}"),
+            count if count >= MAX_UNREAD_COUNT => {
+                format!("{}+ new messages in {place}", MAX_UNREAD_COUNT - 1)
+            }
             count => format!("{count} new messages in {place}"),
         }
     }
@@ -302,24 +307,45 @@ pub(crate) async fn on_message_sent(
         .notify_after_minutes;
     let delay = SignedDuration::from_mins(i64::try_from(minutes).unwrap_or(i64::MAX / 60));
 
-    laravel::queue::dispatch(NotifyUnread {
-        conversation_id: event.conversation_id,
-        message_id: event.message_id,
-    })
-    .delay(delay)
-    .await?;
+    laravel::queue::dispatch(NotifyUnread::new(event.conversation_id, event.message_id))
+        .delay(delay)
+        .await?;
 
     Ok(())
 }
 
+/// How many members one job notifies. A large group is split into several
+/// jobs, since queue workers stop a job after 60 seconds by default.
+const BATCH: usize = 100;
+
+/// How many of a conversation's newest messages a job loads once and shares
+/// between members, instead of asking for each member's unread messages.
+const WINDOW: u64 = 200;
+
 /// The queued job that, once a message has waited, notifies each member who
-/// still hasn't read it.
+/// still hasn't read it. In a group with more than 100 people to notify, it
+/// queues one job per 100 of them instead.
 #[derive(Debug, Queueable)]
 pub struct NotifyUnread {
     /// The conversation the message was sent in.
     pub conversation_id: i64,
     /// The message to check: members who have read past it are skipped.
     pub message_id: i64,
+    /// Check only the memberships with these ids. Empty, the default, checks
+    /// every member.
+    #[serde(default)]
+    pub membership_ids: Vec<i64>,
+}
+
+impl NotifyUnread {
+    /// Checks every member of the conversation about `message_id`.
+    pub fn new(conversation_id: i64, message_id: i64) -> Self {
+        Self {
+            conversation_id,
+            message_id,
+            membership_ids: Vec::new(),
+        }
+    }
 }
 
 #[job(name = "musonza_chat.notify_unread", tries = 3, backoff = [30.seconds(), 2.minutes()])]
@@ -342,15 +368,32 @@ impl NotifyUnread {
             return Ok(());
         }
 
+        let mut due = due(&message);
+        if !self.membership_ids.is_empty() {
+            due = due.filter(Participant::id.is_in(self.membership_ids.clone()));
+        }
+
+        if self.membership_ids.is_empty() {
+            let ids = due.pluck(Participant::id).await?;
+            if ids.len() > BATCH {
+                for chunk in ids.chunks(BATCH) {
+                    laravel::queue::dispatch(NotifyUnread {
+                        membership_ids: chunk.to_vec(),
+                        ..NotifyUnread::new(self.conversation_id, self.message_id)
+                    })
+                    .await?;
+                }
+                return Ok(());
+            }
+        }
+
+        let mut members = due.get().await?;
+        members.retain(|member| !bots.is_bot(&member.who()));
+        let batch = Batch::load(&conversation, &members).await?;
         let mut failure = None;
 
-        for participant in conversation.participants().await? {
-            let who = participant.who();
-            if who == message.sender() || bots.is_bot(&who) {
-                continue;
-            }
-
-            match notify_one(&*notifier, &conversation, &participant, message.id).await {
+        for participant in &members {
+            match notify_one(&*notifier, &conversation, participant, &batch, message.id).await {
                 Ok(()) => {}
                 // Keep the first error to fail the job with; report the rest.
                 Err(error) if failure.is_none() => failure = Some(error),
@@ -364,63 +407,211 @@ impl NotifyUnread {
     }
 }
 
-/// Notifies one member about what they haven't read, if `trigger` is still
-/// unread and new since their last notification.
+/// The members to notify about `message`: those who haven't read it or been
+/// notified about it, and haven't muted the conversation, unless something
+/// they haven't seen mentions them.
+fn due(message: &Message) -> db::Builder<Participant> {
+    let id = message.id;
+    let now = laravel::now().timestamp();
+    let mentioned = db::table("chat_mentions as x").filter(
+        db::col("x.messageable_type").eq(db::col("chat_participants.messageable_type"))
+            & db::col("x.messageable_id").eq(db::col("chat_participants.messageable_id"))
+            & db::col("x.conversation_id").eq(db::col("chat_participants.conversation_id"))
+            & db::raw!("x.message_id > coalesce(chat_participants.last_read_message_id, 0)")
+            & db::raw!("x.message_id > coalesce(chat_participants.cleared_through_message_id, 0)")
+            & db::raw!("x.message_id > coalesce(chat_participants.notified_through_message_id, 0)"),
+    );
+
+    Participant::query()
+        .filter(
+            Participant::conversation_id.eq(message.conversation_id)
+                & !Participant::of(&message.sender())
+                & (Participant::last_read_message_id.is_null()
+                    | Participant::last_read_message_id.lt(id))
+                & (Participant::cleared_through_message_id.is_null()
+                    | Participant::cleared_through_message_id.lt(id))
+                & (Participant::notified_through_message_id.is_null()
+                    | Participant::notified_through_message_id.lt(id))
+                & (Participant::muted_at.is_null()
+                    | Participant::muted_until.le(now)
+                    | db::exists(mentioned)),
+        )
+        .order_by(Participant::id)
+}
+
+#[derive(Debug, db::FromRow)]
+struct SentRow {
+    id: i64,
+    sender_type: String,
+    sender_id: String,
+}
+
+#[derive(Debug, db::FromRow)]
+struct DeletedRow {
+    message_id: i64,
+    messageable_type: String,
+    messageable_id: String,
+}
+
+#[derive(Debug, db::FromRow)]
+struct MentionedRow {
+    messageable_type: String,
+    messageable_id: String,
+    latest: i64,
+}
+
+/// What the members of one batch need, loaded once for all of them.
+struct Batch {
+    /// Each member's unread messages by membership id, newest first, up to
+    /// [`MAX_UNREAD_COUNT`].
+    unread: HashMap<i64, Vec<i64>>,
+    /// The newest message that mentions each member, if any does.
+    mentioned: HashMap<ParticipantRef, i64>,
+    /// The messages to quote, with plain text bodies.
+    previews: HashMap<i64, Message>,
+    /// Who sent those messages.
+    details: DetailsMap,
+}
+
+impl Batch {
+    async fn load(conversation: &Conversation, members: &[Participant]) -> laravel::Result<Self> {
+        let mut batch = Batch {
+            unread: HashMap::new(),
+            mentioned: HashMap::new(),
+            previews: HashMap::new(),
+            details: DetailsMap::new(),
+        };
+        if members.is_empty() {
+            return Ok(batch);
+        }
+
+        let recent: Vec<SentRow> = db::table("chat_messages")
+            .select(["id", "sender_type", "sender_id"])
+            .filter(db::col("conversation_id").eq(conversation.id) & db::col("unsent_at").is_null())
+            .order_by(db::col("id").desc())
+            .limit(WINDOW)
+            .get()
+            .await?;
+        let recent: Vec<(i64, ParticipantRef)> = recent
+            .into_iter()
+            .map(|row| (row.id, ParticipantRef::new(row.sender_type, row.sender_id)))
+            .collect();
+        // The window holds every message after this one.
+        let complete_after = match recent.last() {
+            Some((oldest, _)) if recent.len() as u64 == WINDOW => *oldest,
+            _ => 0,
+        };
+
+        let people: Vec<ParticipantRef> = members.iter().map(Participant::who).collect();
+        let deleted: Vec<DeletedRow> = db::table("chat_message_deletions")
+            .select(["message_id", "messageable_type", "messageable_id"])
+            .filter(
+                db::col("message_id").is_in(recent.iter().map(|(id, _)| *id).collect::<Vec<_>>())
+                    & Participant::of_any(&people),
+            )
+            .get()
+            .await?;
+        let deleted: HashSet<(ParticipantRef, i64)> = deleted
+            .into_iter()
+            .map(|row| {
+                let who = ParticipantRef::new(row.messageable_type, row.messageable_id);
+                (who, row.message_id)
+            })
+            .collect();
+
+        for (member, who) in members.iter().zip(&people) {
+            let after = member.seen_through();
+            let mut unread: Vec<i64> = recent
+                .iter()
+                .take_while(|(id, _)| *id > after)
+                .filter(|(id, sender)| sender != who && !deleted.contains(&(who.clone(), *id)))
+                .map(|(id, _)| *id)
+                .take(MAX_UNREAD_COUNT as usize)
+                .collect();
+            if (unread.len() as u64) < MAX_UNREAD_COUNT && after < complete_after {
+                // They wrote or deleted most of the window themselves.
+                unread = conversation.unread_ids(member).await?;
+            }
+            batch.unread.insert(member.id, unread);
+        }
+
+        let mentioned: Vec<MentionedRow> = db::table("chat_mentions")
+            .select((
+                "messageable_type",
+                "messageable_id",
+                db::raw!("max(message_id)").alias("latest"),
+            ))
+            .filter(db::col("conversation_id").eq(conversation.id) & Participant::of_any(&people))
+            .group_by(["messageable_type", "messageable_id"])
+            .get()
+            .await?;
+        batch.mentioned = mentioned
+            .into_iter()
+            .map(|row| {
+                let who = ParticipantRef::new(row.messageable_type, row.messageable_id);
+                (who, row.latest)
+            })
+            .collect();
+
+        let quoted: BTreeSet<i64> = batch
+            .unread
+            .values()
+            .flat_map(|ids| ids.iter().take(PREVIEW_LIMIT))
+            .copied()
+            .collect();
+        let mut previews = Message::query()
+            .filter(Message::id.is_in(quoted.into_iter().collect::<Vec<_>>()))
+            .get()
+            .await?;
+        Message::decrypt_all(&mut previews)?;
+        if !laravel::config().section::<ChatConfig>().notify_previews {
+            for message in &mut previews {
+                message.body.clear();
+                message.data = None;
+            }
+        }
+        batch.details = participant_details(previews.iter().map(Message::sender)).await?;
+        batch.previews = previews.into_iter().map(|m| (m.id, m)).collect();
+
+        Ok(batch)
+    }
+}
+
+/// Notifies one member about what they haven't read, if any of it is new
+/// since their last notification.
 async fn notify_one(
     notifier: &dyn AnyNotifier,
     conversation: &Conversation,
     participant: &Participant,
+    batch: &Batch,
     trigger: i64,
 ) -> laravel::Result<()> {
-    let read_through = participant
-        .last_read_message_id
-        .unwrap_or(0)
-        .max(participant.cleared_through_message_id.unwrap_or(0));
     let notified_through = participant.notified_through_message_id.unwrap_or(0);
-
-    if read_through >= trigger || notified_through >= trigger {
-        return Ok(());
-    }
-
-    let me = participant.who();
-    let unread = Message::conversation_id.eq(conversation.id)
-        & Message::id.gt(read_through)
-        & Message::unsent_at.is_null()
-        & !(Message::sender_type.eq(me.kind.as_str()) & Message::sender_id.eq(me.id.as_str()))
-        & Message::id.is_not_in(Message::deleted_ids_for(&me));
-
-    let mut messages = Message::query()
-        .filter(unread.clone())
-        .order_by(Message::id.desc())
-        .limit(PREVIEW_LIMIT)
-        .get()
-        .await?;
-
-    let Some(newest) = messages.first().map(|m| m.id) else {
+    let unread = batch
+        .unread
+        .get(&participant.id)
+        .map_or(&[][..], Vec::as_slice);
+    let Some(newest) = unread.first().copied() else {
         return Ok(());
     };
     if newest <= notified_through {
         return Ok(());
     }
 
-    let since = read_through.max(notified_through);
-    let mentioned = Mention::query()
-        .filter(
-            Mention::of(&me)
-                & Mention::conversation_id.eq(conversation.id)
-                & Mention::message_id.gt(since),
-        )
-        .exists()
-        .await?;
-
+    let me = participant.who();
+    let since = participant.seen_through().max(notified_through);
+    let mentioned = batch.mentioned.get(&me).is_some_and(|id| *id > since);
     if participant.is_muted() && !mentioned {
         return Ok(());
     }
 
-    // Claim the notification, so two jobs that run at once don't both send it.
+    // Claim the notification, so two jobs that run at once don't both send
+    // it, and skip whoever read the message since the batch was loaded.
     let claimed = Participant::query()
         .filter(
             Participant::id.eq(participant.id)
+                & (Participant::last_read_message_id.is_null()
+                    | Participant::last_read_message_id.lt(trigger))
                 & (Participant::notified_through_message_id.is_null()
                     | Participant::notified_through_message_id.lt(trigger)),
         )
@@ -430,19 +621,20 @@ async fn notify_one(
         return Ok(());
     }
 
-    let unread_count = Message::query().filter(unread).count().await? as u64;
-
-    let config = laravel::config().section::<ChatConfig>().clone();
-    Message::decrypt_all(&mut messages)?;
+    let mut messages: Vec<Message> = unread
+        .iter()
+        .take(PREVIEW_LIMIT)
+        .filter_map(|id| batch.previews.get(id).cloned())
+        .collect();
     messages.reverse();
-    if !config.notify_previews {
-        for message in &mut messages {
-            message.body.clear();
-            message.data = None;
-        }
-    }
-
-    let details = participant_details(messages.iter().map(Message::sender)).await?;
+    let senders: HashSet<ParticipantRef> = messages.iter().map(Message::sender).collect();
+    let details = batch
+        .details
+        .iter()
+        .filter(|(who, _)| senders.contains(who))
+        .map(|(who, details)| (who.clone(), details.clone()))
+        .collect();
+    let config = laravel::config().section::<ChatConfig>().clone();
     let url = Some(config.conversation_url.trim())
         .filter(|url| !url.is_empty())
         .map(|url| url.replace("{conversation}", &conversation.id.to_string()));
@@ -451,7 +643,7 @@ async fn notify_one(
         .notify(UnreadMessages {
             recipient: me,
             conversation: conversation.clone(),
-            unread_count,
+            unread_count: unread.len() as u64,
             mentioned,
             messages,
             details,

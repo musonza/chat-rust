@@ -40,6 +40,8 @@ dm.mark_read(&bob).await?;          // broadcasts MessagesRead to the conversati
 let badge = total_unread(&bob).await?;   // across every conversation
 ```
 
+Counts stop at 100 in each conversation (`MAX_UNREAD_COUNT`), so a long backlog doesn't slow the inbox down. Show 100 as "99+".
+
 ## Reactions
 
 One of each reaction per person per message:

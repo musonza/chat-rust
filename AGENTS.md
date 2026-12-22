@@ -42,6 +42,8 @@
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.
 - Drop NUL characters from text that is stored or searched (`crate::text::without_nul`); PostgreSQL refuses them.
+- Unread counts stop at `MAX_UNREAD_COUNT` everywhere. `unread_counts` in `src/inbox.rs` explains why its query is written the way it is; time any change to it on Postgres with long backlogs.
+- `NotifyUnread` runs once for the whole group, then queues itself with `membership_ids` for each batch. Load what members share once per batch, not per member.
 - The PostgreSQL search expression in `src/search.rs` and the index built by the latest search-index migration must match, or search stops using the index.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.
 - Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.

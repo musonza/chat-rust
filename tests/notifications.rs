@@ -2,6 +2,7 @@ mod common;
 
 use common::{User, user};
 use laravel::mail::Address;
+use laravel::model::row;
 use laravel::notification::{
     self, Mail, Notification, ReceivesMail, ReceivesSlack, ReceivesSms, Slack, Sms,
 };
@@ -11,8 +12,8 @@ use laravel::testing::prelude::*;
 use laravel::time::{SignedDuration, ToSpan};
 use musonza_chat::notifications::NotifyUnread;
 use musonza_chat::{
-    Bot, BotTurn, DetailsMap, NewConversation, OutgoingMessage, ParticipantDetails, ParticipantRef,
-    RegistersBots, RegistersUnreadNotifier, UnreadMessages, details_fn,
+    Bot, BotTurn, DetailsMap, Message, NewConversation, OutgoingMessage, ParticipantDetails,
+    ParticipantRef, RegistersBots, RegistersUnreadNotifier, UnreadMessages, details_fn,
 };
 use serde_json::json;
 
@@ -136,12 +137,9 @@ async fn a_burst_of_messages_leads_to_one_notification(_app: Application) -> lar
 
     let notifications = notification::fake();
     for message in [&first, &second] {
-        NotifyUnread {
-            conversation_id: conversation.id,
-            message_id: message.id,
-        }
-        .dispatch()
-        .await?;
+        NotifyUnread::new(conversation.id, message.id)
+            .dispatch()
+            .await?;
     }
 
     notifications.assert_sent_times::<UnreadMessages>(1);
@@ -169,12 +167,9 @@ async fn a_burst_of_messages_leads_to_one_notification(_app: Application) -> lar
     let jobs = queue::fake();
     let third = conversation.send(&user(1), "Packing list?").await?;
     drop(jobs);
-    NotifyUnread {
-        conversation_id: conversation.id,
-        message_id: third.id,
-    }
-    .dispatch()
-    .await?;
+    NotifyUnread::new(conversation.id, third.id)
+        .dispatch()
+        .await?;
     notifications.assert_sent_times::<UnreadMessages>(3);
 
     Ok(())
@@ -271,6 +266,79 @@ async fn previews_can_be_left_out(_app: Application) -> laravel::Result<()> {
     let text = sent[0].mail().unwrap().text().unwrap().to_owned();
     assert!(!text.contains("4321"));
     assert!(text.contains(&url));
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn large_groups_are_split_into_several_jobs(_app: Application) -> laravel::Result<()> {
+    let mut group = NewConversation::group((1..=250).map(user)).start().await?;
+    group.mute(&user(250), None).await?;
+
+    let jobs = queue::fake();
+    let message = group.send(&user(1), "All hands at noon").await?;
+    drop(jobs);
+
+    // 248 people to tell: not the sender, nor the one who muted the group.
+    let notifications = notification::fake();
+    NotifyUnread::new(group.id, message.id).dispatch().await?;
+    notifications.assert_sent_times::<UnreadMessages>(248);
+    notifications.assert_not_sent_to::<UnreadMessages>(&to(1));
+    notifications.assert_not_sent_to::<UnreadMessages>(&to(250));
+
+    // Running it again finds nobody left to tell.
+    NotifyUnread::new(group.id, message.id).dispatch().await?;
+    notifications.assert_sent_times::<UnreadMessages>(248);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_long_backlog_is_counted_up_to_the_limit(_app: Application) -> laravel::Result<()> {
+    let mut group = NewConversation::group([user(1), user(2), user(3)])
+        .name("Trip")
+        .start()
+        .await?;
+    let write = |id: i64, count: i64| {
+        Message::insert((0..count).map(move |n| {
+            row!(Message {
+                conversation_id: group.id,
+                sender_type: "user",
+                sender_id: id.to_string(),
+                body: format!("{id}: {n}"),
+            })
+        }))
+    };
+    // User 2 wrote all of the newest messages, more than the job loads for
+    // everyone, so what they haven't read is further back.
+    write(1, 3).await?;
+    write(2, 230).await?;
+
+    let jobs = queue::fake();
+    let trigger = group.send(&user(3), "Anyone there?").await?;
+    drop(jobs);
+    trigger.delete_for(&user(2)).await?;
+
+    let notifications = notification::fake();
+    NotifyUnread::new(group.id, trigger.id).dispatch().await?;
+    notifications.assert_sent_times::<UnreadMessages>(2);
+    let sent = notifications.sent::<UnreadMessages>();
+    let unread = |id: i64| {
+        sent.iter()
+            .map(|sent| sent.notification())
+            .find(|unread| unread.recipient == user(id))
+            .unwrap()
+    };
+
+    assert_eq!(unread(1).unread_count, 100);
+    assert_eq!(unread(1).subject(), "99+ new messages in Trip");
+    assert_eq!(unread(1).messages.len(), 5);
+    assert_eq!(unread(1).messages[4].body, "Anyone there?");
+    assert_eq!(unread(2).unread_count, 3);
+    assert_eq!(
+        unread(2).preview_lines(),
+        ["User 1: 1: 0", "User 1: 1: 1", "User 1: 1: 2"]
+    );
 
     Ok(())
 }

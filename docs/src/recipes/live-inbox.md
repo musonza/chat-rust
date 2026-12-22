@@ -105,5 +105,6 @@ export function useInbox(me: Ref, openId: number | null) {
 
 - Subscribing to every conversation in the inbox is fine for tens of conversations. For hundreds, subscribe to the ones on screen and reload the list when the window regains focus.
 - The server counts unread from each member's read position, so a reload is always correct; the client-side counting is only there to avoid one.
-- For a badge outside the chat screen (in your app's navigation, say), `musonza_chat::total_unread(&user)` gives the total in one query.
+- Counts from the server stop at 100 in each conversation. Show them as "99+", as in `count > 99 ? '99+' : count`.
+- For a badge outside the chat screen (in your app's navigation, say), `musonza_chat::total_unread(&user)` gives the total.
 - The demo's [`Chat.tsx`](https://github.com/musonza/chat-rust/blob/main/examples/demo/resources/js/pages/Chat.tsx) does all this, plus the mentions feed and search.

@@ -354,7 +354,7 @@ export default function Chat({ me, people, bot }: Props) {
                                                         muted ? 'bg-slate-400' : 'bg-indigo-600'
                                                     }`}
                                                 >
-                                                    {entry.unread_count}
+                                                    {entry.unread_count > 99 ? '99+' : entry.unread_count}
                                                 </span>
                                             )}
                                         </button>

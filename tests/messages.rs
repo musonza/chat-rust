@@ -2,10 +2,12 @@ mod common;
 
 use common::user;
 use laravel::event;
+use laravel::model::row;
 use laravel::testing::prelude::*;
 use musonza_chat::events::MessageSent;
 use musonza_chat::{
-    ChatError, InboxOptions, MessagePage, NewConversation, OutgoingMessage, inbox, total_unread,
+    ChatError, InboxOptions, MAX_UNREAD_COUNT, Message, MessagePage, NewConversation,
+    OutgoingMessage, inbox, total_unread,
 };
 use serde_json::json;
 
@@ -220,6 +222,46 @@ async fn the_inbox_lists_recent_conversations_with_unread_counts(
 
     archived.unarchive(&user(1)).await?;
     assert_eq!(inbox(&user(1), InboxOptions::default()).await?.len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn unread_counts_stop_at_one_hundred(_app: Application) -> laravel::Result<()> {
+    let busy = NewConversation::group([user(1), user(2)]).start().await?;
+    let mut quiet = NewConversation::group([user(1), user(2)]).start().await?;
+    let fill = |count: i64| {
+        Message::insert((0..count).map(move |n| {
+            row!(Message {
+                conversation_id: busy.id,
+                sender_type: "user",
+                sender_id: "1",
+                body: format!("{n}"),
+            })
+        }))
+    };
+
+    fill(99).await?;
+    quiet
+        .send(&user(1), OutgoingMessage::text("Hi").mention(&user(2)))
+        .await?;
+    assert_eq!(busy.unread_count(&user(2)).await?, 99);
+    assert_eq!(total_unread(&user(2)).await?, 100);
+
+    fill(1).await?;
+    assert_eq!(busy.unread_count(&user(2)).await?, 100);
+    fill(20).await?;
+    assert_eq!(busy.unread_count(&user(2)).await?, MAX_UNREAD_COUNT);
+    assert_eq!(busy.unread_count(&user(1)).await?, 0);
+    assert_eq!(total_unread(&user(2)).await?, 101);
+
+    let entries = inbox(&user(2), InboxOptions::default()).await?;
+    let count = |id: i64| {
+        let entry = entries.iter().find(|e| e.conversation.id == id).unwrap();
+        (entry.unread_count, entry.unread_mention_count)
+    };
+    assert_eq!(count(busy.id), (100, 0));
+    assert_eq!(count(quiet.id), (1, 1));
 
     Ok(())
 }

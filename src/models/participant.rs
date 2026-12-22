@@ -93,7 +93,8 @@ impl Participant {
     }
 
     /// Rows that belong to any of `people`, in any conversation. With no
-    /// people it matches nothing.
+    /// people it matches nothing. The columns aren't tied to this table, so
+    /// it fits any query over one table that stores participants.
     pub(crate) fn of_any<'a>(people: impl IntoIterator<Item = &'a ParticipantRef>) -> Condition {
         let mut by_kind: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for who in people {
@@ -101,7 +102,8 @@ impl Participant {
         }
 
         laravel::db::any(by_kind.into_iter().map(|(kind, ids)| {
-            Participant::messageable_type.eq(kind) & Participant::messageable_id.is_in(ids)
+            laravel::db::col("messageable_type").eq(kind)
+                & laravel::db::col("messageable_id").is_in(ids)
         }))
     }
 
@@ -121,6 +123,14 @@ impl Participant {
             .iter()
             .map(Participant::who)
             .collect())
+    }
+
+    /// The newest message the participant has read or cleared; 0 for none.
+    /// Later messages from others are unread.
+    pub(crate) fn seen_through(&self) -> i64 {
+        self.last_read_message_id
+            .unwrap_or(0)
+            .max(self.cleared_through_message_id.unwrap_or(0))
     }
 
     /// Moves the read position forward to `message_id`. A position already

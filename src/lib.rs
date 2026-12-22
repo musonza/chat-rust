@@ -42,7 +42,7 @@ pub use details::{
     participant_details,
 };
 pub use errors::ChatError;
-pub use inbox::{InboxEntry, InboxOptions, inbox, total_unread};
+pub use inbox::{InboxEntry, InboxOptions, MAX_UNREAD_COUNT, inbox, total_unread};
 pub use models::{
     Attachment, Conversation, FlaggedMessage, Mention, Message, MessageDeletion, MessageFlag,
     MessagePin, Participant, Presence, Reaction, ReactionSummary, ReplyPreview, mentions_of,

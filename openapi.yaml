@@ -1105,8 +1105,10 @@ components:
               type: array
               items: { $ref: '#/components/schemas/ParticipantView' }
             unread_count:
+              description: How many messages from others the user hasn't read. Counting stops at 100, which means 100 or more.
               type: integer
               minimum: 0
+              maximum: 100
 
     InboxEntry:
       type: object
@@ -1117,12 +1119,15 @@ components:
           description: The logged-in user's own membership.
           allOf: [{ $ref: '#/components/schemas/Participant' }]
         unread_count:
+          description: How many messages from others the user hasn't read. Counting stops at 100, which means 100 or more.
           type: integer
           minimum: 0
+          maximum: 100
         unread_mention_count:
-          description: How many of the unread messages mention the user.
+          description: How many of the unread messages mention the user, also up to 100.
           type: integer
           minimum: 0
+          maximum: 100
         participants:
           description: Everyone in the conversation, so a client can show who a direct conversation is with.
           type: array

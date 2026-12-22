@@ -113,27 +113,25 @@ impl Message {
 
 impl Conversation {
     /// How many messages that mention `who` they have not read yet, leaving
-    /// out any they deleted for themselves and any that were unsent.
+    /// out any they deleted for themselves and any that were unsent. Counting
+    /// stops at [`MAX_UNREAD_COUNT`](crate::MAX_UNREAD_COUNT).
     pub async fn unread_mention_count(&self, who: &impl Messageable) -> laravel::Result<u64> {
         let participant = self.require_participation(who).await?;
         let me = participant.who();
-        let after = participant
-            .last_read_message_id
-            .unwrap_or(0)
-            .max(participant.cleared_through_message_id.unwrap_or(0));
 
-        let count = Message::query()
+        let ids = Message::query()
             .filter(
                 Message::conversation_id.eq(self.id)
-                    & Message::id.gt(after)
+                    & Message::id.gt(participant.seen_through())
                     & Message::unsent_at.is_null()
                     & Message::id.is_in(mentioned_ids(&me, self.id))
                     & Message::id.is_not_in(Message::deleted_ids_for(&me)),
             )
-            .count()
+            .limit(crate::MAX_UNREAD_COUNT)
+            .pluck(Message::id)
             .await?;
 
-        Ok(count as u64)
+        Ok(ids.len() as u64)
     }
 }
 

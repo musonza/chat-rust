@@ -752,7 +752,9 @@ impl Conversation {
     }
 
     /// How many messages from others `who` has not read yet, leaving out
-    /// any they deleted for themselves and any that were unsent.
+    /// any they deleted for themselves and any that were unsent. Counting
+    /// stops at [`MAX_UNREAD_COUNT`](crate::MAX_UNREAD_COUNT), which means
+    /// "that many or more".
     pub async fn unread_count(&self, who: &impl Messageable) -> laravel::Result<u64> {
         let participant = self.require_participation(who).await?;
 
@@ -761,26 +763,27 @@ impl Conversation {
 
     /// [`unread_count`](Self::unread_count) with the membership already loaded.
     pub(crate) async fn unread_count_as(&self, participant: &Participant) -> laravel::Result<u64> {
+        Ok(self.unread_ids(participant).await?.len() as u64)
+    }
+
+    /// The newest messages from others the participant hasn't read, newest
+    /// first, at most [`MAX_UNREAD_COUNT`](crate::MAX_UNREAD_COUNT) of them.
+    pub(crate) async fn unread_ids(&self, participant: &Participant) -> laravel::Result<Vec<i64>> {
         let me = participant.who();
 
-        let after = participant
-            .last_read_message_id
-            .unwrap_or(0)
-            .max(participant.cleared_through_message_id.unwrap_or(0));
-
-        let count = Message::query()
+        Message::query()
             .filter(
                 Message::conversation_id.eq(self.id)
-                    & Message::id.gt(after)
+                    & Message::id.gt(participant.seen_through())
                     & Message::unsent_at.is_null()
                     & !(Message::sender_type.eq(me.kind.as_str())
                         & Message::sender_id.eq(me.id.as_str()))
                     & Message::id.is_not_in(Message::deleted_ids_for(&me)),
             )
-            .count()
-            .await?;
-
-        Ok(count as u64)
+            .order_by(Message::id.desc())
+            .limit(crate::MAX_UNREAD_COUNT)
+            .pluck(Message::id)
+            .await
     }
 
     /// Marks everything in the conversation as read for `who`, and sends a

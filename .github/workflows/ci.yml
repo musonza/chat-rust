@@ -81,7 +81,9 @@ jobs:
           MYSQL_DATABASE: chat_test
         ports:
           - 3306:3306
+        # In memory: each test creates a database, which is slow on disk.
         options: >-
+          --tmpfs /var/lib/mysql
           --health-cmd "mysqladmin ping --host=127.0.0.1 --password=secret"
           --health-interval 5s
           --health-timeout 5s

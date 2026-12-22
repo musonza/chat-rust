@@ -6,26 +6,32 @@ use laravel::time::Timestamp;
 use crate::broadcasting::dispatch;
 use crate::events::{MessagePinned, MessageUnpinned};
 use crate::models::{Conversation, Message};
+use crate::tables::with_table_name;
 use crate::{ChatError, MessagePage, Messageable, ParticipantRef};
 
-/// A message pinned in its conversation, for everyone in it.
-#[model(table = "chat_message_pins")]
-pub struct MessagePin {
-    /// The row's id.
-    pub id: i64,
-    /// The conversation the message is pinned in.
-    pub conversation_id: i64,
-    /// The pinned message.
-    pub message_id: i64,
-    /// The type of the participant who pinned it.
-    pub pinned_by_type: String,
-    /// The id of the participant who pinned it.
-    pub pinned_by_id: String,
-    /// When it was pinned.
-    pub created_at: Timestamp,
-    /// When the row was last changed.
-    pub updated_at: Timestamp,
+macro_rules! message_pin {
+    ($table:tt) => {
+        /// A message pinned in its conversation, for everyone in it.
+        #[model(table = $table)]
+        pub struct MessagePin {
+            /// The row's id.
+            pub id: i64,
+            /// The conversation the message is pinned in.
+            pub conversation_id: i64,
+            /// The pinned message.
+            pub message_id: i64,
+            /// The type of the participant who pinned it.
+            pub pinned_by_type: String,
+            /// The id of the participant who pinned it.
+            pub pinned_by_id: String,
+            /// When it was pinned.
+            pub created_at: Timestamp,
+            /// When the row was last changed.
+            pub updated_at: Timestamp,
+        }
+    };
 }
+with_table_name!("message_pins", message_pin);
 
 impl MessagePin {
     /// Who pinned the message.

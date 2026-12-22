@@ -29,6 +29,7 @@ mod participant_ref;
 pub mod participants;
 pub mod presence;
 mod search;
+mod tables;
 mod text;
 
 use laravel::config::{Config, Env};
@@ -71,6 +72,7 @@ pub use search::{
     EngineQuery, IndexAllMessages, IndexMessages, MessageDocument, MessageSearch,
     MessageSearchEngine, OnSearchError, RegistersMessageSearchEngine, SearchScope, search_messages,
 };
+pub use tables::TABLE_PREFIX;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -109,12 +111,14 @@ impl ServiceProvider for ChatServiceProvider {
     }
 
     /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value, a
+    /// `CHAT_TABLE_PREFIX` other than the one the app was built with, a
     /// malformed `CHAT_SEARCH_LANGUAGE`, a message search engine whose
     /// settings can't work, or with `CHAT_ENCRYPT_MESSAGES` on and no usable
     /// `APP_KEY`.
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
         let config = app.config().section::<ChatConfig>();
         config.removal()?;
+        config.check_table_prefix()?;
         config.search_language()?;
         search::check_engine(app).await?;
 

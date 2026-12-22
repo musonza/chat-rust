@@ -5,26 +5,32 @@ use laravel::model::{model, row};
 use laravel::time::Timestamp;
 
 use crate::models::{Conversation, Message, MessagePage, Participant};
+use crate::tables::{Sql, prefixed, with_table_name};
 use crate::{Messageable, ParticipantRef};
 
-/// One participant mentioned in one message.
-#[model(table = "chat_mentions")]
-pub struct Mention {
-    /// The row's id.
-    pub id: i64,
-    /// The conversation the message is in.
-    pub conversation_id: i64,
-    /// The message that mentions someone.
-    pub message_id: i64,
-    /// The mentioned participant's type, as in [`ParticipantRef::kind`].
-    pub messageable_type: String,
-    /// The mentioned participant's id.
-    pub messageable_id: String,
-    /// When the message was sent.
-    pub created_at: Timestamp,
-    /// When the row was last changed.
-    pub updated_at: Timestamp,
+macro_rules! mention {
+    ($table:tt) => {
+        /// One participant mentioned in one message.
+        #[model(table = $table)]
+        pub struct Mention {
+            /// The row's id.
+            pub id: i64,
+            /// The conversation the message is in.
+            pub conversation_id: i64,
+            /// The message that mentions someone.
+            pub message_id: i64,
+            /// The mentioned participant's type, as in [`ParticipantRef::kind`].
+            pub messageable_type: String,
+            /// The mentioned participant's id.
+            pub messageable_id: String,
+            /// When the message was sent.
+            pub created_at: Timestamp,
+            /// When the row was last changed.
+            pub updated_at: Timestamp,
+        }
+    };
 }
+with_table_name!("mentions", mention);
 
 impl Mention {
     /// Who is mentioned.
@@ -137,7 +143,7 @@ impl Conversation {
 
 /// The ids of messages in a conversation that mention `who`.
 fn mentioned_ids(who: &ParticipantRef, conversation_id: i64) -> laravel::db::Builder {
-    laravel::db::table("chat_mentions")
+    laravel::db::table(prefixed!("mentions"))
         .select(["message_id"])
         .filter(
             laravel::db::col("messageable_type").eq(who.kind.as_str())
@@ -164,7 +170,7 @@ pub async fn mentions_of(
     let before = page.before.unwrap_or(i64::MAX);
     let limit = i64::try_from(page.limit).unwrap_or(i64::MAX);
 
-    let rows = laravel::db::query!(
+    let rows = Sql::new(
         "SELECT m.id AS id
          FROM chat_mentions x
          JOIN chat_messages m ON m.id = x.message_id
@@ -181,8 +187,13 @@ pub async fn mentions_of(
              WHERE d.messageable_type = {kind} AND d.messageable_id = {id}
            )
          ORDER BY m.id DESC
-         LIMIT {limit}"
+         LIMIT {limit}",
     )
+    .bind("kind", kind)
+    .bind("id", id)
+    .bind("before", before)
+    .bind("limit", limit)
+    .query()?
     .select_as::<IdRow>()
     .await?;
 

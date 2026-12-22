@@ -1,42 +1,48 @@
+use laravel::model::model;
 use std::collections::HashMap;
 
-use laravel::model::model;
 use laravel::storage::{self, Disk};
 use laravel::time::{Timestamp, ToSpan};
 
 use crate::ChatConfig;
+use crate::tables::with_table_name;
 
-/// A file sent with a message, kept on a storage disk. Clients get it
-/// through a signed, expiring link from [`url`](Self::url), or through the
-/// members-only download route.
-#[model(table = "chat_attachments")]
-pub struct Attachment {
-    /// The attachment's id.
-    pub id: i64,
-    /// The message the file was sent with.
-    pub message_id: i64,
-    /// The storage disk the file is on. Not sent to clients.
-    #[serde(skip)]
-    pub disk: String,
-    /// The file's path on [`disk`](Self::disk). Not sent to clients.
-    #[serde(skip)]
-    pub path: String,
-    /// The file name from the sender's device. Show it, but never use it as
-    /// a path.
-    pub name: String,
-    /// The type found by reading the file, or else the one the sender's
-    /// device claimed.
-    pub mime_type: Option<String>,
-    /// The size in bytes.
-    pub size: i64,
-    /// Whether the file's contents are a JPEG, PNG, GIF or WebP image.
-    #[default]
-    pub is_image: bool,
-    /// When the file was sent.
-    pub created_at: Timestamp,
-    /// When the row last changed.
-    pub updated_at: Timestamp,
+macro_rules! attachment {
+    ($table:tt) => {
+        /// A file sent with a message, kept on a storage disk. Clients get it
+        /// through a signed, expiring link from [`url`](Self::url), or through the
+        /// members-only download route.
+        #[model(table = $table)]
+        pub struct Attachment {
+            /// The attachment's id.
+            pub id: i64,
+            /// The message the file was sent with.
+            pub message_id: i64,
+            /// The storage disk the file is on. Not sent to clients.
+            #[serde(skip)]
+            pub disk: String,
+            /// The file's path on [`disk`](Self::disk). Not sent to clients.
+            #[serde(skip)]
+            pub path: String,
+            /// The file name from the sender's device. Show it, but never use it as
+            /// a path.
+            pub name: String,
+            /// The type found by reading the file, or else the one the sender's
+            /// device claimed.
+            pub mime_type: Option<String>,
+            /// The size in bytes.
+            pub size: i64,
+            /// Whether the file's contents are a JPEG, PNG, GIF or WebP image.
+            #[default]
+            pub is_image: bool,
+            /// When the file was sent.
+            pub created_at: Timestamp,
+            /// When the row last changed.
+            pub updated_at: Timestamp,
+        }
+    };
 }
+with_table_name!("attachments", attachment);
 
 /// The image formats shown inline, found by reading the file. SVG isn't
 /// one, since an SVG can carry scripts.

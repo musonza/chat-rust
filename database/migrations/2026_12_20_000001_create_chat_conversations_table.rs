@@ -1,8 +1,10 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .create("chat_conversations", |table| {
+        .create(prefixed!("conversations"), |table| {
             table.id();
             table.string("name").nullable();
             table.boolean("private").default(true);

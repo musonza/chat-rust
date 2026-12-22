@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use laravel::db::{self, Condition};
 use serde::Serialize;
 
+use crate::tables::{Sql, prefixed};
 use crate::{Conversation, ConversationCursor, Messageable, Participant};
 
 /// Which conversations [`inbox`] lists.
@@ -89,7 +90,7 @@ pub async fn inbox(
             continue;
         }
 
-        let mine = db::table("chat_participants")
+        let mine = db::table(prefixed!("participants"))
             .select(["conversation_id"])
             .filter(
                 db::col("messageable_type").eq(who.kind.as_str())
@@ -195,7 +196,7 @@ async fn unread_counts(
     let who = who.participant_ref();
     let (kind, id) = (who.kind.as_str(), who.id.as_str());
 
-    let rows = db::query!(
+    let rows = Sql::new(
         "SELECT p.conversation_id AS conversation_id,
                 COALESCE(
                   (SELECT 100 FROM chat_messages m
@@ -246,8 +247,13 @@ async fn unread_counts(
                         WHERE d.messageable_type = {kind} AND d.messageable_id = {id}))
                 ) AS mentions
          FROM chat_participants p
-         WHERE p.id IN ({...memberships})"
+         WHERE p.id IN ({...memberships})",
     )
+    .bind("kind", kind)
+    .bind("id", id)
+    .bind("last", last)
+    .bind_list("memberships", memberships)
+    .query()?
     .select_as::<UnreadRow>()
     .await?;
 

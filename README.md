@@ -28,7 +28,21 @@ Application::configure()
     })
 ```
 
-Then `laravel migrate` creates `chat_conversations`, `chat_participants`, `chat_messages`, `chat_reactions`, `chat_message_deletions` and `chat_message_flags`.
+Then `laravel migrate` creates `chat_conversations`, `chat_participants`, `chat_messages`, `chat_reactions`, `chat_message_deletions`, `chat_message_flags` and a few more. If your app already has tables with such names, choose [another prefix](#table-names) first.
+
+### Table names
+
+The package's tables start with `chat_`. To use another prefix, set `CHAT_TABLE_PREFIX` before you first run `laravel migrate`:
+
+```toml
+# .cargo/config.toml
+[env]
+CHAT_TABLE_PREFIX = "support_chat_"
+```
+
+Table names are compiled into the app, so set this where Cargo sees it, not in `.env`. If the running app has a different value from the one it was built with, it refuses to start. The prefix can have up to 24 lowercase letters, digits and `_`, and can't start with a digit. To change it later, rename the tables and indexes yourself in a migration. SQL in your own code can use `musonza_chat::TABLE_PREFIX`.
+
+### Participants
 
 Make your user model a participant:
 

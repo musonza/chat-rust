@@ -15,6 +15,12 @@ Each new `laravel-rust` minor version means a new minor version here.
   or send the user's own id to `POST /conversations` with `direct: true`.
   There is one per participant, with one member, and it never counts as
   unread. It used to fail with `ChatError::InvalidDirectParticipants`.
+- `CHAT_TABLE_PREFIX` changes what the package's table and index names start
+  with, for apps that already have tables named `chat_...`. It is read when
+  the app is built, so set it where Cargo sees it (`[env]` in
+  `.cargo/config.toml`), before the first migration. The app refuses to start
+  when the value at run time is a different one. `TABLE_PREFIX` has the prefix
+  in use.
 - Participants can have any id: `ParticipantRef::id` is now a
   `ParticipantId`, stored as text, so integer keys, UUIDs and string ids
   (a CRM contact, a Slack member, a phone number) all work, and a

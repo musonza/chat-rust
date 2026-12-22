@@ -4,56 +4,62 @@ use laravel::db::{Condition, values};
 use laravel::model::{model, update};
 use laravel::time::Timestamp;
 
+use crate::tables::with_table_name;
 use crate::{Messageable, ParticipantRef, Role};
 
-/// One member's place in one conversation, with their own read position,
-/// cleared history and archive state.
-#[model(table = "chat_participants")]
-pub struct Participant {
-    /// Primary key.
-    pub id: i64,
-    /// The conversation this membership is in.
-    pub conversation_id: i64,
-    /// The model type of the member, as in [`ParticipantRef::kind`].
-    pub messageable_type: String,
-    /// The participant's key, as in [`ParticipantRef::id`].
-    pub messageable_id: String,
-    /// `member` or `admin`; see [`Role`] and [`Participant::is_admin`].
-    #[default]
-    pub role: String,
-    /// The newest message this member has read, or `None` if they have read
-    /// nothing. Every message after it counts as unread.
-    pub last_read_message_id: Option<i64>,
-    /// Set when the member clears their history: they no longer see this
-    /// message or any before it.
-    pub cleared_through_message_id: Option<i64>,
-    /// When the member archived the conversation. It stays archived until they unarchive it.
-    pub archived_at: Option<Timestamp>,
-    /// Free-form per-member JSON, such as notification preferences.
-    pub settings: Option<serde_json::Value>,
-    /// A snapshot of who the participant is, such as `{ "name": "Ada" }`,
-    /// from the resolver for their kind when they joined, or since the
-    /// last [`refresh_meta`](crate::participants::refresh_meta). `None` with
-    /// `CHAT_PARTICIPANT_META` off or no details.
-    pub meta: Option<serde_json::Value>,
-    /// When [`meta`](Self::meta) was last filled in, by joining,
-    /// [`refresh_meta`](crate::participants::refresh_meta) or the
-    /// [`RefreshParticipantMeta`](crate::participants::RefreshParticipantMeta) job.
-    pub meta_refreshed_at: Option<Timestamp>,
-    /// When the participant muted the conversation; see [`is_muted`](Self::is_muted).
-    pub muted_at: Option<Timestamp>,
-    /// When the mute ends. `None` with [`muted_at`](Self::muted_at) set
-    /// means until they unmute.
-    pub muted_until: Option<Timestamp>,
-    /// When the participant pinned the conversation to the top of their inbox.
-    pub pinned_at: Option<Timestamp>,
-    /// The newest message an unread notification has told them about.
-    pub notified_through_message_id: Option<i64>,
-    /// When the member joined.
-    pub created_at: Timestamp,
-    /// When the row last changed.
-    pub updated_at: Timestamp,
+macro_rules! participant {
+    ($table:tt) => {
+        /// One member's place in one conversation, with their own read position,
+        /// cleared history and archive state.
+        #[model(table = $table)]
+        pub struct Participant {
+            /// Primary key.
+            pub id: i64,
+            /// The conversation this membership is in.
+            pub conversation_id: i64,
+            /// The model type of the member, as in [`ParticipantRef::kind`].
+            pub messageable_type: String,
+            /// The participant's key, as in [`ParticipantRef::id`].
+            pub messageable_id: String,
+            /// `member` or `admin`; see [`Role`] and [`Participant::is_admin`].
+            #[default]
+            pub role: String,
+            /// The newest message this member has read, or `None` if they have read
+            /// nothing. Every message after it counts as unread.
+            pub last_read_message_id: Option<i64>,
+            /// Set when the member clears their history: they no longer see this
+            /// message or any before it.
+            pub cleared_through_message_id: Option<i64>,
+            /// When the member archived the conversation. It stays archived until they unarchive it.
+            pub archived_at: Option<Timestamp>,
+            /// Free-form per-member JSON, such as notification preferences.
+            pub settings: Option<serde_json::Value>,
+            /// A snapshot of who the participant is, such as `{ "name": "Ada" }`,
+            /// from the resolver for their kind when they joined, or since the
+            /// last [`refresh_meta`](crate::participants::refresh_meta). `None` with
+            /// `CHAT_PARTICIPANT_META` off or no details.
+            pub meta: Option<serde_json::Value>,
+            /// When [`meta`](Self::meta) was last filled in, by joining,
+            /// [`refresh_meta`](crate::participants::refresh_meta) or the
+            /// [`RefreshParticipantMeta`](crate::participants::RefreshParticipantMeta) job.
+            pub meta_refreshed_at: Option<Timestamp>,
+            /// When the participant muted the conversation; see [`is_muted`](Self::is_muted).
+            pub muted_at: Option<Timestamp>,
+            /// When the mute ends. `None` with [`muted_at`](Self::muted_at) set
+            /// means until they unmute.
+            pub muted_until: Option<Timestamp>,
+            /// When the participant pinned the conversation to the top of their inbox.
+            pub pinned_at: Option<Timestamp>,
+            /// The newest message an unread notification has told them about.
+            pub notified_through_message_id: Option<i64>,
+            /// When the member joined.
+            pub created_at: Timestamp,
+            /// When the row last changed.
+            pub updated_at: Timestamp,
+        }
+    };
 }
+with_table_name!("participants", participant);
 
 impl Participant {
     /// Who this member is.

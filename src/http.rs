@@ -34,6 +34,7 @@ mod pins_and_mutes;
 mod presence;
 
 use crate::models::attachment::INLINE_IMAGES;
+use crate::tables::Sql;
 use crate::{
     Attachment, ChatConfig, ChatError, Conversation, ConversationChanges, ConversationCursor,
     DetailsMap, InboxEntry, InboxOptions, Message, MessagePage, MessageSearch, Messageable,
@@ -480,7 +481,7 @@ async fn first_members(
     }
 
     let skip = MEMBERS_SHOWN as i64 - 1;
-    let rows = db::query!(
+    let rows = Sql::new(
         "SELECT c.id AS conversation_id,
                 (SELECT COUNT(*) FROM chat_participants p
                   WHERE p.conversation_id = c.id) AS members,
@@ -488,8 +489,11 @@ async fn first_members(
                   WHERE p.conversation_id = c.id
                   ORDER BY p.conversation_id, p.id LIMIT 1 OFFSET {skip}) AS last_shown
          FROM chat_conversations c
-         WHERE c.id IN ({...conversation_ids})"
+         WHERE c.id IN ({...conversation_ids})",
     )
+    .bind("skip", skip)
+    .bind_list("conversation_ids", conversation_ids)
+    .query()?
     .select_as::<MembersRow>()
     .await?;
 

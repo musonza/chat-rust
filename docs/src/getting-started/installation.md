@@ -33,13 +33,31 @@ pub fn configure() -> ApplicationBuilder {
 
 The provider adds the package's migrations to your app, reads its settings from the environment (see [Configuration](../reference/configuration.md)), and checks them when the app boots: an unknown `CHAT_MEMBER_REMOVAL` value, or `CHAT_ENCRYPT_MESSAGES=true` without a usable `APP_KEY`, stops the app from starting.
 
+## Choose a table prefix (optional)
+
+The package's tables start with `chat_`, such as `chat_messages`. If your app already has tables with those names, or you prefer another prefix, set `CHAT_TABLE_PREFIX` before you first run the migrations:
+
+```toml
+# .cargo/config.toml
+[env]
+CHAT_TABLE_PREFIX = "support_chat_"
+```
+
+The tables are then `support_chat_messages` and so on, and their indexes follow. The framework needs table names when the app compiles, so:
+
+- Set the prefix where Cargo sees it: in `.cargo/config.toml` as above, or in the environment of the command that builds the app. Putting it only in `.env` isn't enough, and the app then refuses to start, with a message that says so.
+- Use the same prefix for every build of the app. If you build in Docker, copy `.cargo/config.toml` into the image before the build.
+- Changing it later doesn't rename anything. Rename the tables and indexes in a migration of your own, together with the new prefix.
+
+The prefix can have up to 24 lowercase letters, digits and `_`, and can't start with a digit. In SQL of your own, use `musonza_chat::TABLE_PREFIX`. These docs use the default names.
+
 ## Run the migrations
 
 ```shell
 laravel migrate
 ```
 
-This creates `chat_conversations`, `chat_participants`, `chat_messages`, `chat_reactions`, `chat_message_deletions`, `chat_message_flags`, `chat_attachments`, `chat_message_pins` and `chat_mentions`.
+This creates `chat_conversations`, `chat_participants`, `chat_messages`, `chat_reactions`, `chat_message_deletions`, `chat_message_flags`, `chat_attachments`, `chat_message_pins`, `chat_mentions` and `chat_presences`.
 
 ## Make your users participants
 

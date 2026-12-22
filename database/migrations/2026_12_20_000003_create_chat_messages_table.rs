@@ -1,12 +1,14 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .create("chat_messages", |table| {
+        .create(prefixed!("messages"), |table| {
             table.id();
             table
                 .foreign_id("conversation_id")
-                .references("chat_conversations")
+                .references(prefixed!("conversations"))
                 .cascade_on_delete();
             // The sender is stored directly, so a message keeps its author
             // after the author leaves the conversation.
@@ -17,7 +19,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.json("data").nullable();
             table.timestamps();
 
-            table.index(["conversation_id", "id"]).name("chat_messages_timeline_index");
+            table.index(["conversation_id", "id"]).name(prefixed!("messages_timeline_index"));
         })
         .await
 }

@@ -72,7 +72,7 @@ Then set the engine's variables:
 | Meilisearch | `SEARCH_ENGINE=meilisearch`, `MEILISEARCH_HOST`, `MEILISEARCH_KEY` |
 | Typesense | `SEARCH_ENGINE=typesense`, `TYPESENSE_HOST`, `TYPESENSE_PORT`, `TYPESENSE_PROTOCOL`, `TYPESENSE_API_KEY` |
 
-Run the framework's `search:index` command on every deploy. It creates the `chat_messages` index with the settings that search needs. Then [add the messages you already have](#adding-the-messages-you-already-have).
+Run the framework's `search:index` command on every deploy. It creates the `chat_messages` index (named after the table, so it follows [`CHAT_TABLE_PREFIX`](../reference/configuration.md#database)) with the settings that search needs. Then [add the messages you already have](#adding-the-messages-you-already-have).
 
 Setting `SEARCH_ENGINE` for your own models doesn't send any messages there. Only registering `LaravelSearch` does. While `SEARCH_ENGINE` is `database`, the default, the package's own database search answers, so local development needs no server.
 

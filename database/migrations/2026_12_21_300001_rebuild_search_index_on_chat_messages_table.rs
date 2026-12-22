@@ -1,6 +1,7 @@
 use laravel::db::{AssertSqlSafe, Driver, Transaction};
 
 use crate::ChatConfig;
+use crate::tables::prefixed;
 
 /// Rebuilds the PostgreSQL search index over the body with `<` and `>` read
 /// as spaces. PostgreSQL's text parser treats `<script>` and `<style>` in
@@ -16,11 +17,14 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // Checked to be letters, digits and underscores.
     let language = config.search_language()?.to_owned();
 
-    tx.query("drop index if exists chat_messages_body_fulltext")
+    let index = prefixed!("messages_body_fulltext");
+    let messages = prefixed!("messages");
+
+    tx.query(AssertSqlSafe(format!("drop index if exists {index}")))
         .statement()
         .await?;
     tx.query(AssertSqlSafe(format!(
-        "create index chat_messages_body_fulltext on chat_messages using gin \
+        "create index {index} on {messages} using gin \
          ((to_tsvector('{language}', coalesce(translate(\"body\", '<>', '  '), ''))))"
     )))
     .statement()

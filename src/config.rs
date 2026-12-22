@@ -5,6 +5,14 @@ use serde::{Deserialize, Serialize};
 /// The package's settings, read from the environment.
 #[derive(Clone, Debug, Section)]
 pub struct ChatConfig {
+    /// What the package's table names start with. The names are compiled
+    /// in, so this only works where Cargo sees it, such as `[env]` in
+    /// `.cargo/config.toml`; see [`TABLE_PREFIX`](crate::TABLE_PREFIX) for
+    /// the one in use. When the running app has it set as well, it must be
+    /// the same one. Empty, the default, means `chat_`.
+    #[env("CHAT_TABLE_PREFIX", default = "")]
+    pub table_prefix: String,
+
     /// Who may remove someone else from a group: `leave_only` (nobody;
     /// members can only leave), `admins`, or `any_member`. With `admins`,
     /// only admins may add people too, so a removed member can't be
@@ -110,6 +118,23 @@ impl ChatConfig {
     /// The parsed [`member_removal`](Self::member_removal) rule.
     pub fn removal(&self) -> laravel::Result<MemberRemoval> {
         MemberRemoval::parse(&self.member_removal)
+    }
+
+    /// Refuses a [`table_prefix`](Self::table_prefix) that isn't the one
+    /// the app was built with, which would otherwise be ignored silently.
+    pub(crate) fn check_table_prefix(&self) -> laravel::Result<()> {
+        let built = crate::TABLE_PREFIX;
+
+        match self.table_prefix.trim() {
+            "" => Ok(()),
+            set if set == built => Ok(()),
+            set => Err(laravel::abort_with(
+                500,
+                format!(
+                    "CHAT_TABLE_PREFIX is `{set}`, but the app was built with `{built}`. Table names are compiled in: set CHAT_TABLE_PREFIX where Cargo sees it, such as `[env]` in .cargo/config.toml, and build again."
+                ),
+            )),
+        }
     }
 
     /// The checked [`search_language`](Self::search_language): letters,

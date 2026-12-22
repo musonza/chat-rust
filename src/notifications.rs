@@ -56,6 +56,7 @@ use laravel::time::SignedDuration;
 use crate::bots::Bots;
 use crate::events::MessageSent;
 use crate::models::{Conversation, Message, Participant};
+use crate::tables::{Sql, prefixed};
 use crate::{ChatConfig, DetailsMap, MAX_UNREAD_COUNT, ParticipantRef, participant_details};
 
 /// How many of the unread messages [`UnreadMessages::messages`] holds at most.
@@ -413,13 +414,25 @@ impl NotifyUnread {
 fn due(message: &Message) -> db::Builder<Participant> {
     let id = message.id;
     let now = laravel::now().timestamp();
-    let mentioned = db::table("chat_mentions as x").filter(
-        db::col("x.messageable_type").eq(db::col("chat_participants.messageable_type"))
-            & db::col("x.messageable_id").eq(db::col("chat_participants.messageable_id"))
-            & db::col("x.conversation_id").eq(db::col("chat_participants.conversation_id"))
-            & db::raw!("x.message_id > coalesce(chat_participants.last_read_message_id, 0)")
-            & db::raw!("x.message_id > coalesce(chat_participants.cleared_through_message_id, 0)")
-            & db::raw!("x.message_id > coalesce(chat_participants.notified_through_message_id, 0)"),
+    let mentioned = db::table(prefixed!("mentions as x")).filter(
+        db::col("x.messageable_type").eq(db::col(prefixed!("participants.messageable_type")))
+            & db::col("x.messageable_id").eq(db::col(prefixed!("participants.messageable_id")))
+            & db::col("x.conversation_id").eq(db::col(prefixed!("participants.conversation_id")))
+            & db::raw!(concat!(
+                "x.message_id > coalesce(",
+                prefixed!("participants.last_read_message_id"),
+                ", 0)"
+            ))
+            & db::raw!(concat!(
+                "x.message_id > coalesce(",
+                prefixed!("participants.cleared_through_message_id"),
+                ", 0)"
+            ))
+            & db::raw!(concat!(
+                "x.message_id > coalesce(",
+                prefixed!("participants.notified_through_message_id"),
+                ", 0)"
+            )),
     );
 
     Participant::query()
@@ -487,12 +500,15 @@ impl Batch {
 
         // A bound limit, for the reason given in `Conversation::messages_as`.
         let window = WINDOW as i64;
-        let recent = db::query!(
+        let recent = Sql::new(
             "SELECT id, sender_type, sender_id FROM chat_messages
-             WHERE conversation_id = {conversation.id} AND unsent_at IS NULL
+             WHERE conversation_id = {conversation} AND unsent_at IS NULL
              ORDER BY id DESC
-             LIMIT {window}"
+             LIMIT {window}",
         )
+        .bind("conversation", conversation.id)
+        .bind("window", window)
+        .query()?
         .select_as::<SentRow>()
         .await?;
         let recent: Vec<(i64, ParticipantRef)> = recent
@@ -506,7 +522,7 @@ impl Batch {
         };
 
         let people: Vec<ParticipantRef> = members.iter().map(Participant::who).collect();
-        let deleted: Vec<DeletedRow> = db::table("chat_message_deletions")
+        let deleted: Vec<DeletedRow> = db::table(prefixed!("message_deletions"))
             .select(["message_id", "messageable_type", "messageable_id"])
             .filter(
                 db::col("message_id").is_in(recent.iter().map(|(id, _)| *id).collect::<Vec<_>>())
@@ -538,7 +554,7 @@ impl Batch {
             batch.unread.insert(member.id, unread);
         }
 
-        let mentioned: Vec<MentionedRow> = db::table("chat_mentions")
+        let mentioned: Vec<MentionedRow> = db::table(prefixed!("mentions"))
             .select((
                 "messageable_type",
                 "messageable_id",

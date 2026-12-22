@@ -1,16 +1,18 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .create("chat_mentions", |table| {
+        .create(prefixed!("mentions"), |table| {
             table.id();
             table
                 .foreign_id("conversation_id")
-                .references("chat_conversations")
+                .references(prefixed!("conversations"))
                 .cascade_on_delete();
             table
                 .foreign_id("message_id")
-                .references("chat_messages")
+                .references(prefixed!("messages"))
                 .cascade_on_delete();
             // Who the message mentions.
             table.string("messageable_type").length(100);
@@ -20,11 +22,11 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             // One row per person per message. Also serves lookups by message.
             table
                 .unique(["message_id", "messageable_type", "messageable_id"])
-                .name("chat_mentions_once_unique");
+                .name(prefixed!("mentions_once_unique"));
             // A participant's mentions, newest first, per conversation.
             table
                 .index(["messageable_type", "messageable_id", "conversation_id", "message_id"])
-                .name("chat_mentions_participant_index");
+                .name(prefixed!("mentions_participant_index"));
         })
         .await
 }

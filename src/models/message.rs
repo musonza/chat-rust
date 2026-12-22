@@ -14,61 +14,67 @@ use crate::events::{
 use crate::models::{
     Attachment, Mention, MessageDeletion, MessageFlag, MessagePin, Participant, Reaction,
 };
+use crate::tables::{Sql, prefixed, with_table_name};
 use crate::{ChatConfig, ChatError, FlaggedCursor, Messageable, ParticipantRef};
 
-/// A message in a conversation. Load messages through [`Conversation`]
-/// methods such as [`Conversation::messages_for`], which leave out what the
-/// reader deleted or cleared and decrypt bodies.
-///
-/// [`Conversation`]: crate::Conversation
-/// [`Conversation::messages_for`]: crate::Conversation::messages_for
-#[model(table = "chat_messages")]
-pub struct Message {
-    /// Primary key. Ids grow with time, so they double as the paging cursor
-    /// and the read watermark.
-    pub id: i64,
-    /// The conversation the message belongs to.
-    pub conversation_id: i64,
-    /// The sender's model type; see [`Message::sender`].
-    pub sender_type: String,
-    /// The sender's key; see [`Message::sender`].
-    pub sender_id: String,
-    /// The message type, such as `text` or `image`.
-    #[column("type")]
-    #[serde(rename = "type")]
-    #[default]
-    pub kind: String,
-    /// The message text. Messages from this crate's APIs always carry plain
-    /// text here, even when [`is_encrypted`](Self::is_encrypted) is set; a
-    /// message loaded with your own query needs [`decrypt`](Self::decrypt).
-    pub body: String,
-    /// Whether the database stores `body` encrypted (`CHAT_ENCRYPT_MESSAGES`).
-    #[default]
-    pub is_encrypted: bool,
-    /// Free-form JSON sent with the message, such as an image URL.
-    pub data: Option<serde_json::Value>,
-    /// The message this one replies to, if any. It stays set when that
-    /// message is unsent.
-    #[default]
-    pub reply_to_id: Option<i64>,
-    /// When the sender last edited the message, if ever.
-    #[default]
-    pub edited_at: Option<Timestamp>,
-    /// When the sender unsent the message for everyone. An unsent message
-    /// stays in the timeline with an empty `body` and no `data`, so clients
-    /// can show "message unsent" in its place.
-    #[default]
-    pub unsent_at: Option<Timestamp>,
-    /// When a moderator removed the message with [`remove`](Self::remove).
-    /// A removed message is also unsent, so it is emptied and left out the
-    /// same way; this tells clients to say "removed by a moderator" instead.
-    #[default]
-    pub removed_at: Option<Timestamp>,
-    /// When the message was sent.
-    pub created_at: Timestamp,
-    /// When the row last changed.
-    pub updated_at: Timestamp,
+macro_rules! message {
+    ($table:tt) => {
+        /// A message in a conversation. Load messages through [`Conversation`]
+        /// methods such as [`Conversation::messages_for`], which leave out what the
+        /// reader deleted or cleared and decrypt bodies.
+        ///
+        /// [`Conversation`]: crate::Conversation
+        /// [`Conversation::messages_for`]: crate::Conversation::messages_for
+        #[model(table = $table)]
+        pub struct Message {
+            /// Primary key. Ids grow with time, so they double as the paging cursor
+            /// and the read watermark.
+            pub id: i64,
+            /// The conversation the message belongs to.
+            pub conversation_id: i64,
+            /// The sender's model type; see [`Message::sender`].
+            pub sender_type: String,
+            /// The sender's key; see [`Message::sender`].
+            pub sender_id: String,
+            /// The message type, such as `text` or `image`.
+            #[column("type")]
+            #[serde(rename = "type")]
+            #[default]
+            pub kind: String,
+            /// The message text. Messages from this crate's APIs always carry plain
+            /// text here, even when [`is_encrypted`](Self::is_encrypted) is set; a
+            /// message loaded with your own query needs [`decrypt`](Self::decrypt).
+            pub body: String,
+            /// Whether the database stores `body` encrypted (`CHAT_ENCRYPT_MESSAGES`).
+            #[default]
+            pub is_encrypted: bool,
+            /// Free-form JSON sent with the message, such as an image URL.
+            pub data: Option<serde_json::Value>,
+            /// The message this one replies to, if any. It stays set when that
+            /// message is unsent.
+            #[default]
+            pub reply_to_id: Option<i64>,
+            /// When the sender last edited the message, if ever.
+            #[default]
+            pub edited_at: Option<Timestamp>,
+            /// When the sender unsent the message for everyone. An unsent message
+            /// stays in the timeline with an empty `body` and no `data`, so clients
+            /// can show "message unsent" in its place.
+            #[default]
+            pub unsent_at: Option<Timestamp>,
+            /// When a moderator removed the message with [`remove`](Self::remove).
+            /// A removed message is also unsent, so it is emptied and left out the
+            /// same way; this tells clients to say "removed by a moderator" instead.
+            #[default]
+            pub removed_at: Option<Timestamp>,
+            /// When the message was sent.
+            pub created_at: Timestamp,
+            /// When the row last changed.
+            pub updated_at: Timestamp,
+        }
+    };
 }
+with_table_name!("messages", message);
 
 /// A message with how many people flagged it, for a moderation queue.
 #[derive(Clone, Debug, Serialize)]
@@ -233,7 +239,7 @@ impl Message {
             return Ok(HashMap::new());
         }
 
-        let rows: Vec<ReplyCountRow> = db::table("chat_messages")
+        let rows: Vec<ReplyCountRow> = db::table(prefixed!("messages"))
             .select(("reply_to_id", db::col("*").count().alias("replies")))
             .filter(
                 db::col("reply_to_id").is_in(message_ids.to_vec()) & db::col("unsent_at").is_null(),
@@ -430,7 +436,7 @@ impl Message {
             "count(case when messageable_type = {kind} and messageable_id = {id} then 1 end)"
         );
         // Most used first, then the one that appeared first.
-        let rows: Vec<ReactionRow> = db::table("chat_reactions")
+        let rows: Vec<ReactionRow> = db::table(prefixed!("reactions"))
             .select((
                 "message_id",
                 "reaction",
@@ -712,7 +718,7 @@ impl Message {
 
     /// A subquery of the ids of the messages `who` deleted for themselves.
     pub(crate) fn deleted_ids_for(who: &ParticipantRef) -> db::Builder {
-        db::table("chat_message_deletions")
+        db::table(prefixed!("message_deletions"))
             .select(["message_id"])
             .filter(
                 db::col("messageable_type").eq(who.kind.as_str())
@@ -795,12 +801,14 @@ impl Message {
     /// message itself didn't change.
     async fn count_flags(&self) -> laravel::Result<()> {
         let id = self.id;
-        db::query!(
+        Sql::new(
             "UPDATE chat_messages SET
                flag_count = (SELECT COUNT(*) FROM chat_message_flags WHERE message_id = {id}),
                last_flag_id = (SELECT MAX(id) FROM chat_message_flags WHERE message_id = {id})
-             WHERE id = {id}"
+             WHERE id = {id}",
         )
+        .bind("id", id)
+        .query()?
         .update()
         .await?;
 
@@ -909,7 +917,7 @@ impl Message {
         });
         let (flags, flag_id) = (before.flag_count, before.last_flag_id);
 
-        let rows = db::query!(
+        let rows = Sql::new(
             "SELECT id AS message_id, flag_count AS flags, last_flag_id
              FROM chat_messages
              WHERE flag_count > 0 AND removed_at IS NULL
@@ -917,8 +925,13 @@ impl Message {
                AND flag_count <= {flags}
                AND (flag_count < {flags} OR last_flag_id < {flag_id})
              ORDER BY flag_count DESC, last_flag_id DESC
-             LIMIT {limit}"
+             LIMIT {limit}",
         )
+        .bind("min_flags", min_flags)
+        .bind("flags", flags)
+        .bind("flag_id", flag_id)
+        .bind("limit", limit)
+        .query()?
         .select_as::<FlagCountRow>()
         .await?;
 

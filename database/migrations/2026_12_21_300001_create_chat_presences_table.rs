@@ -1,8 +1,10 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .create("chat_presences", |table| {
+        .create(prefixed!("presences"), |table| {
             table.id();
             // Who: one row per participant, across all conversations.
             table.string("messageable_type").length(100);
@@ -16,7 +18,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 
             table
                 .unique(["messageable_type", "messageable_id"])
-                .name("chat_presences_participant_unique");
+                .name(prefixed!("presences_participant_unique"));
         })
         .await
 }

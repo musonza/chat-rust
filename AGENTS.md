@@ -11,6 +11,7 @@
 - `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
 - `cargo publish` needs `--features sqlite` so its verify build has a driver. CI runs `cargo publish --dry-run --features sqlite`.
 - `#![warn(missing_docs)]` is on, and CI turns warnings into errors: document every public item.
+- `CHAT_TABLE_PREFIX=support_ cargo test` runs the tests with other table names, as CI does. The prefix is compiled in, so this rebuilds the crate.
 - `openapi.yaml` describes the routes in `src/http.rs`. Change it with any route, input or response change; `tests/openapi.rs` fails when the two list different routes.
 - Public enums are `#[non_exhaustive]`; HTTP handlers and their request and view types stay private to `src/http.rs`.
 - Record user-visible changes in CHANGELOG.md under Unreleased.
@@ -27,6 +28,7 @@
 - `src/participants.rs`: per-kind `ParticipantResolver`s (`app.chat_participants()`), `check` (run before anyone joins), `cached`, `fail_open`, `accept_if`, `refresh_meta` for the `meta` snapshot on memberships, and the `RefreshParticipantMeta` job (`refresh_stale_meta`), which apps schedule themselves.
 - `src/details.rs`: `participant_details` (resolvers first) and the older `ParticipantDetails` hook, used for kinds without a resolver.
 - `src/bots.rs`: the `Bot` trait, the `Bots` registry, the `ReplyAsBot` job and `ReplyStream` (streamed replies, published with `broadcasting::publish_now`).
+- `build.rs` and `src/tables.rs`: table names. `build.rs` reads `CHAT_TABLE_PREFIX`; `src/tables.rs` has `prefixed!`, `with_table_name!` and `Sql`.
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.
 - `src/broadcasting.rs`: channel names (including the `chat.presence.{id}` presence channel), subscription authorization, `dispatch`, which leaves out the requesting browser tab, and `publish_now` for one-off broadcasts that skip the queue.
 - `database/migrations/`: one file per table or change, dated (`2026_12_20_00000N`, then later dates for later changes). Never edit a migration that has shipped in a release (none has yet; 0.1.0 is unreleased); add one.
@@ -36,6 +38,7 @@
 
 - Participants are `ParticipantRef { kind, id }` values, with `id` a `ParticipantId` (text); any app model implements `Messageable`, and participants needn't be rows in the app's database. Store ids with `.to_string()` / compare with `.as_str()`. Anything that adds people must go through `participants::check` first, outside the transaction.
 - Build participant channel names with `broadcasting::participant_channel` (it encodes kind and id), never by hand.
+- Never write a table or index name that starts with `chat_` in code. Use `prefixed!("messages")`, also in migrations, and `with_table_name!` for a `#[model]` (add a new table to `TABLES` in `build.rs`). Raw SQL on the package's tables goes through `Sql` in `src/tables.rs`, not `db::query!`: there the tables are written with their default names, and the prefix is swapped in.
 - Move `last_read_message_id` only through `Participant::advance_read`, which never moves it back. `Conversation::send` locks the conversation row before it inserts, so message ids commit in order; keep the lock first in that transaction.
 - `chat_messages.flag_count` and `last_flag_id` mirror `chat_message_flags`. Change flags only through `Message::flag` and `Message::unflag`.
 - Write several rows with `Participant::insert(..)` and the `row!` macro, not `create!` in a loop (`create_many` also runs one insert per row).
@@ -45,7 +48,7 @@
 - Drop NUL characters from text that is stored or searched (`crate::text::without_nul`); PostgreSQL refuses them.
 - Unread counts stop at `MAX_UNREAD_COUNT` everywhere. `unread_counts` in `src/inbox.rs` explains why its query is written the way it is; time any change to it on Postgres with long backlogs.
 - Every list that can grow has a limit and a way to the next page. Page by id where the order is the id, and by a cursor from `src/cursor.rs` where it isn't: rows move, so a cursor holds the sort values, not just an id.
-- Queries that take the newest rows of one conversation bind their limit (`LIMIT {limit}` in `db::query!`). The query builder writes it into the SQL, and PostgreSQL then reuses a plan that reads the whole conversation; see `Conversation::messages_as`. To check a query, set `plan_cache_mode = force_generic_plan`.
+- Queries that take the newest rows of one conversation bind their limit (`LIMIT {limit}` in `Sql`). The query builder writes it into the SQL, and PostgreSQL then reuses a plan that reads the whole conversation; see `Conversation::messages_as`. To check a query, set `plan_cache_mode = force_generic_plan`.
 - `NotifyUnread` runs once for the whole group, then queues itself with `membership_ids` for each batch. Load what members share once per batch, not per member.
 - The PostgreSQL search expression in `src/search.rs` and the index built by the latest search-index migration must match, or search stops using the index.
 - A `MessageSearchEngine` only suggests ids. Load them through the visibility conditions in `search_messages`, never straight from the engine's answer. `IndexMessages` holds ids, not text, and reads each message again after writing it; keep both. Code that changes whether or how a message can be found must queue it.

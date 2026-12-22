@@ -1,12 +1,14 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .create("chat_participants", |table| {
+        .create(prefixed!("participants"), |table| {
             table.id();
             table
                 .foreign_id("conversation_id")
-                .references("chat_conversations")
+                .references(prefixed!("conversations"))
                 .cascade_on_delete();
             table.string("messageable_type").length(100);
             table.string("messageable_id").length(191);
@@ -28,10 +30,10 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 
             table
                 .unique(["conversation_id", "messageable_type", "messageable_id"])
-                .name("chat_participants_member_unique");
+                .name(prefixed!("participants_member_unique"));
             table
                 .index(["messageable_type", "messageable_id", "archived_at"])
-                .name("chat_participants_inbox_index");
+                .name(prefixed!("participants_inbox_index"));
         })
         .await
 }

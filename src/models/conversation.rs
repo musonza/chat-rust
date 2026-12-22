@@ -11,35 +11,41 @@ use crate::events::{
     ParticipantsLeft, ParticipantsMentioned,
 };
 use crate::models::{Attachment, Mention, Message, Participant, ReplyPreview};
+use crate::tables::{Sql, with_table_name};
 use crate::{
     ChatConfig, ChatError, ConversationCursor, MemberRemoval, Messageable, OutgoingMessage,
     ParticipantRef, Role,
 };
 
-/// A conversation: a direct one between exactly two participants, or a
-/// group whose members can change. Members are [`Participant`] rows.
-#[model(table = "chat_conversations")]
-pub struct Conversation {
-    /// Primary key.
-    pub id: i64,
-    /// Display name, usually set on groups.
-    pub name: Option<String>,
-    /// `false` for public conversations, which [`Conversation::public`] lists.
-    #[default]
-    pub private: bool,
-    /// Set only on direct conversations; see [`Conversation::direct_key_for`].
-    pub direct_key: Option<String>,
-    /// Free-form JSON the application stores on the conversation.
-    pub data: Option<serde_json::Value>,
-    /// The newest message, for inbox previews.
-    pub last_message_id: Option<i64>,
-    /// When the newest message was sent. Inboxes sort by it.
-    pub last_message_at: Option<Timestamp>,
-    /// When the conversation was started.
-    pub created_at: Timestamp,
-    /// When the conversation last changed.
-    pub updated_at: Timestamp,
+macro_rules! conversation {
+    ($table:tt) => {
+        /// A conversation: a direct one between exactly two participants, or a
+        /// group whose members can change. Members are [`Participant`] rows.
+        #[model(table = $table)]
+        pub struct Conversation {
+            /// Primary key.
+            pub id: i64,
+            /// Display name, usually set on groups.
+            pub name: Option<String>,
+            /// `false` for public conversations, which [`Conversation::public`] lists.
+            #[default]
+            pub private: bool,
+            /// Set only on direct conversations; see [`Conversation::direct_key_for`].
+            pub direct_key: Option<String>,
+            /// Free-form JSON the application stores on the conversation.
+            pub data: Option<serde_json::Value>,
+            /// The newest message, for inbox previews.
+            pub last_message_id: Option<i64>,
+            /// When the newest message was sent. Inboxes sort by it.
+            pub last_message_at: Option<Timestamp>,
+            /// When the conversation was started.
+            pub created_at: Timestamp,
+            /// When the conversation last changed.
+            pub updated_at: Timestamp,
+        }
+    };
 }
+with_table_name!("conversations", conversation);
 
 #[derive(Debug, db::FromRow)]
 struct IdRow {
@@ -843,17 +849,24 @@ impl Conversation {
         // the prepared statement for a conversation of average size: read all
         // of it, sort, keep a page. In a very large one that takes most of a
         // second. With a limit it can't see, it walks the index instead.
-        let mut messages = db::query!(
+        let mut messages = Sql::new(
             "SELECT m.* FROM chat_messages m
-             WHERE m.conversation_id = {self.id}
+             WHERE m.conversation_id = {conversation}
                AND m.id > {cleared}
                AND m.id < {before}
                AND m.id NOT IN (
                  SELECT d.message_id FROM chat_message_deletions d
                  WHERE d.messageable_type = {kind} AND d.messageable_id = {id})
              ORDER BY m.id DESC
-             LIMIT {limit}"
+             LIMIT {limit}",
         )
+        .bind("conversation", self.id)
+        .bind("cleared", cleared)
+        .bind("before", before)
+        .bind("kind", kind)
+        .bind("id", id)
+        .bind("limit", limit)
+        .query()?
         .select_as::<Message>()
         .await?;
 
@@ -886,9 +899,9 @@ impl Conversation {
         let limit = crate::MAX_UNREAD_COUNT as i64;
 
         // See `messages_as` for why the limit is a bound value.
-        let rows = db::query!(
+        let rows = Sql::new(
             "SELECT m.id AS id FROM chat_messages m
-             WHERE m.conversation_id = {self.id}
+             WHERE m.conversation_id = {conversation}
                AND m.id > {seen}
                AND m.unsent_at IS NULL
                AND NOT (m.sender_type = {kind} AND m.sender_id = {id})
@@ -896,8 +909,14 @@ impl Conversation {
                  SELECT d.message_id FROM chat_message_deletions d
                  WHERE d.messageable_type = {kind} AND d.messageable_id = {id})
              ORDER BY m.id DESC
-             LIMIT {limit}"
+             LIMIT {limit}",
         )
+        .bind("conversation", self.id)
+        .bind("seen", seen)
+        .bind("kind", kind)
+        .bind("id", id)
+        .bind("limit", limit)
+        .query()?
         .select_as::<IdRow>()
         .await?;
 

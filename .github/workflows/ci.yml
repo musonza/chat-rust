@@ -39,12 +39,18 @@ jobs:
       - run: cargo clippy --all-targets --locked --features laravel-search -- -D warnings
 
   test:
-    name: test (${{ matrix.database }})
+    name: test (${{ matrix.database }}${{ matrix.prefix && ', other table prefix' }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         database: [sqlite, postgres]
+        prefix: [""]
+        # The prefix is compiled in, so testing another one takes a build of
+        # its own. Postgres also has the raw SQL that SQLite skips.
+        include:
+          - database: postgres
+            prefix: support_chat_
     services:
       postgres:
         image: postgres:17
@@ -66,6 +72,9 @@ jobs:
       - name: Use Postgres
         if: matrix.database == 'postgres'
         run: echo "TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/chat_test" >> "$GITHUB_ENV"
+      - name: Use another table prefix
+        if: matrix.prefix
+        run: echo "CHAT_TABLE_PREFIX=${{ matrix.prefix }}" >> "$GITHUB_ENV"
       - run: cargo test --locked --features laravel-search
 
   search:

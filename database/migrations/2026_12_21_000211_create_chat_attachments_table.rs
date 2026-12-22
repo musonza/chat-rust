@@ -1,12 +1,14 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .create("chat_attachments", |table| {
+        .create(prefixed!("attachments"), |table| {
             table.id();
             table
                 .foreign_id("message_id")
-                .references("chat_messages")
+                .references(prefixed!("messages"))
                 .cascade_on_delete();
             // The storage disk and the path on it. The file is deleted from
             // the disk when its message is unsent.
@@ -20,7 +22,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.boolean("is_image").default(false);
             table.timestamps();
 
-            table.index(["message_id"]).name("chat_attachments_message_id_index");
+            table.index(["message_id"]).name(prefixed!("attachments_message_id_index"));
         })
         .await
 }

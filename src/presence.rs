@@ -23,6 +23,7 @@ use serde::Serialize;
 
 use crate::events::PresenceChanged;
 use crate::models::{Participant, Presence};
+use crate::tables::{Sql, prefixed};
 use crate::{ChatConfig, Messageable, ParticipantRef};
 
 /// What others see of one person's presence.
@@ -274,7 +275,7 @@ pub(crate) async fn members_presence(
     // No participant has an empty kind and id.
     let (kind, id) = leave_out.map_or(("", ""), |who| (who.kind.as_str(), who.id.as_str()));
 
-    let seen = db::query!(
+    let seen = Sql::new(
         "SELECT s.messageable_type, s.messageable_id, s.last_seen_at, s.online_until
          FROM chat_presences s
          WHERE EXISTS (
@@ -285,8 +286,14 @@ pub(crate) async fn members_presence(
            AND NOT (s.messageable_type = {kind} AND s.messageable_id = {id})
          ORDER BY CASE WHEN s.online_until > {now} THEN 0 ELSE 1 END,
                   s.last_seen_at DESC, s.messageable_type, s.messageable_id
-         LIMIT {limit}"
+         LIMIT {limit}",
     )
+    .bind_list("conversation_ids", conversation_ids.iter().copied())
+    .bind("kind", kind)
+    .bind("id", id)
+    .bind("now", now)
+    .bind("limit", limit)
+    .query()?
     .select_as::<SeenRow>()
     .await?;
 
@@ -302,7 +309,7 @@ pub(crate) async fn members_presence(
 
     let room = limit - list.len() as i64;
     if room > 0 {
-        let never_seen = db::query!(
+        let never_seen = Sql::new(
             "SELECT DISTINCT p.messageable_type, p.messageable_id
              FROM chat_participants p
              WHERE p.conversation_id IN ({...conversation_ids})
@@ -312,8 +319,13 @@ pub(crate) async fn members_presence(
                  WHERE s.messageable_type = p.messageable_type
                    AND s.messageable_id = p.messageable_id)
              ORDER BY p.messageable_type, p.messageable_id
-             LIMIT {room}"
+             LIMIT {room}",
         )
+        .bind_list("conversation_ids", conversation_ids.iter().copied())
+        .bind("kind", kind)
+        .bind("id", id)
+        .bind("room", room)
+        .query()?
         .select_as::<WhoRow>()
         .await?;
         list.extend(never_seen.into_iter().map(|row| {
@@ -339,14 +351,14 @@ async fn contacts_among(
     viewer: &ParticipantRef,
     people: Condition,
 ) -> laravel::Result<BTreeSet<ParticipantRef>> {
-    let shared = db::table("chat_participants")
+    let shared = db::table(prefixed!("participants"))
         .select(["conversation_id"])
         .filter(
             db::col("messageable_type").eq(viewer.kind.as_str())
                 & db::col("messageable_id").eq(viewer.id.as_str()),
         );
 
-    let rows: Vec<WhoRow> = db::table("chat_participants")
+    let rows: Vec<WhoRow> = db::table(prefixed!("participants"))
         .select(["messageable_type", "messageable_id"])
         .distinct()
         .filter(db::col("conversation_id").is_in(shared) & people)

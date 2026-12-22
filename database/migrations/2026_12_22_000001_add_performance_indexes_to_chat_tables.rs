@@ -1,39 +1,41 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 /// Indexes for deleting messages and conversations, the public list and the
 /// snapshot refresh.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .alter("chat_message_deletions", |table| {
+        .alter(prefixed!("message_deletions"), |table| {
             // The unique index leads with the participant, so without this
             // one, deleting a message scans the table for its rows.
             table
                 .index(["message_id"])
-                .name("chat_message_deletions_message_id_index");
+                .name(prefixed!("message_deletions_message_id_index"));
         })
         .await?;
     tx.schema()
-        .alter("chat_mentions", |table| {
+        .alter(prefixed!("mentions"), |table| {
             // The same, for deleting a conversation.
             table
                 .index(["conversation_id"])
-                .name("chat_mentions_conversation_id_index");
+                .name(prefixed!("mentions_conversation_id_index"));
         })
         .await?;
     tx.schema()
-        .alter("chat_conversations", |table| {
+        .alter(prefixed!("conversations"), |table| {
             // Public conversations, newest activity first.
             table
                 .index(["private", "last_message_at", "id"])
-                .name("chat_conversations_public_index");
+                .name(prefixed!("conversations_public_index"));
         })
         .await?;
     tx.schema()
-        .alter("chat_participants", |table| {
+        .alter(prefixed!("participants"), |table| {
             // Finds stale snapshots without reading every membership.
             table
                 .index(["meta_refreshed_at"])
-                .name("chat_participants_meta_refreshed_at_index");
+                .name(prefixed!("participants_meta_refreshed_at_index"));
         })
         .await
 }

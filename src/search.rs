@@ -23,6 +23,7 @@ mod indexing;
 use laravel::db::{self, Condition, Driver};
 
 use crate::models::{Conversation, Message, MessagePage, Participant};
+use crate::tables::prefixed;
 use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
 
 pub use engine::{
@@ -265,7 +266,7 @@ async fn newest_first_postgres(
         // Ordering by an expression keeps the primary key from being walked
         // for the order, which leaves the ways that find the matches first.
         found
-            .order_by(db::raw!("chat_messages.id + 0").desc())
+            .order_by(db::raw!(prefixed!("messages.id + 0")).desc())
             .get()
             .await
     })
@@ -305,7 +306,7 @@ fn visible_in(participant: &Participant) -> Condition {
 async fn visible_everywhere(who: &impl Messageable) -> laravel::Result<Condition> {
     let me = who.participant_ref();
 
-    let never_cleared = db::table("chat_participants")
+    let never_cleared = db::table(prefixed!("participants"))
         .select(["conversation_id"])
         .filter(
             db::col("messageable_type").eq(me.kind.as_str())
@@ -326,7 +327,7 @@ async fn visible_everywhere(who: &impl Messageable) -> laravel::Result<Condition
 
 /// The condition that matches `terms` on the default connection's database.
 fn matching(terms: &str) -> laravel::Result<Condition> {
-    let column = db::col("chat_messages.body");
+    let column = db::col(prefixed!("messages.body"));
 
     Ok(match db::default_connection()?.driver() {
         Driver::Postgres => {
@@ -337,7 +338,11 @@ fn matching(terms: &str) -> laravel::Result<Condition> {
             // the words after `<script>` or `<style>`. The index the
             // migrations build uses this same expression.
             db::search(
-                [db::raw!("translate(chat_messages.body, '<>', '  ')")],
+                [db::raw!(concat!(
+                    "translate(",
+                    prefixed!("messages.body"),
+                    ", '<>', '  ')"
+                ))],
                 terms,
             )
             .language(language)

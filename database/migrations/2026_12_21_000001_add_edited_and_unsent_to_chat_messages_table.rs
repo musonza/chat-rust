@@ -1,8 +1,10 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .alter("chat_messages", |table| {
+        .alter(prefixed!("messages"), |table| {
             // When the sender last edited the message, if ever.
             table.timestamp("edited_at").nullable();
             // When the sender unsent it for everyone. The row stays, with its

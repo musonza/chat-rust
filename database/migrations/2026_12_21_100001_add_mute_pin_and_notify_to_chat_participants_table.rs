@@ -1,8 +1,10 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .alter("chat_participants", |table| {
+        .alter(prefixed!("participants"), |table| {
             // When the participant muted the conversation, and until when.
             // Muted with no end time means muted until they unmute.
             table.timestamp("muted_at").nullable();

@@ -1,5 +1,6 @@
 use laravel::db::{Driver, Transaction};
 use crate::ChatConfig;
+use crate::tables::prefixed;
 
 /// A full-text index on message bodies, for message search. PostgreSQL
 /// builds it with `CHAT_SEARCH_LANGUAGE` as it is when this runs. SQLite
@@ -13,10 +14,10 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let language = config.search_language()?.to_owned();
 
     tx.schema()
-        .alter("chat_messages", |table| {
+        .alter(prefixed!("messages"), |table| {
             table
                 .full_text("body")
-                .name("chat_messages_body_fulltext")
+                .name(prefixed!("messages_body_fulltext"))
                 .language(language.as_str());
         })
         .await

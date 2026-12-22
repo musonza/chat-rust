@@ -1,12 +1,14 @@
 use laravel::db::Transaction;
 
+use crate::tables::prefixed;
+
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .create("chat_message_flags", |table| {
+        .create(prefixed!("message_flags"), |table| {
             table.id();
             table
                 .foreign_id("message_id")
-                .references("chat_messages")
+                .references(prefixed!("messages"))
                 .cascade_on_delete();
             // Who reported the message.
             table.string("messageable_type").length(100);
@@ -17,7 +19,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             // One report per person per message. Also serves lookups by message.
             table
                 .unique(["message_id", "messageable_type", "messageable_id"])
-                .name("chat_message_flags_once_unique");
+                .name(prefixed!("message_flags_once_unique"));
         })
         .await
 }

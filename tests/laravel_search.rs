@@ -18,7 +18,7 @@ use laravel::testing::prelude::*;
 use musonza_chat::{
     Conversation, EngineQuery, IndexAllMessages, LaravelSearch, Message, MessageDocument,
     MessageSearch, MessageSearchEngine, NewConversation, OnSearchError, Participant,
-    RegistersMessageSearchEngine, search_messages,
+    RegistersMessageSearchEngine, TABLE_PREFIX, search_messages,
 };
 use serde_json::Value;
 
@@ -34,7 +34,7 @@ impl Fake {
 
 impl Engine for Fake {
     async fn upsert(&self, index: &Index, documents: &[Document]) -> laravel::Result<()> {
-        assert!(index.name.ends_with("chat_messages"));
+        assert!(index.name.ends_with(&format!("{TABLE_PREFIX}messages")));
         let mut entries = self.0.lock().unwrap();
         for document in documents {
             let key = document.key.as_i64().unwrap();
@@ -248,7 +248,7 @@ async fn existing_messages_are_added_by_the_job_or_the_command(
     assert_eq!(fake.keys(), [sent.id]);
 
     fake.0.lock().unwrap().clear();
-    app.command("search:import chat_messages")
+    app.command(&format!("search:import {TABLE_PREFIX}messages"))
         .await
         .assert_successful();
     assert_eq!(fake.keys(), [sent.id]);
@@ -325,12 +325,12 @@ fn typesense() -> Application {
 }
 
 async fn on_a_real_server(app: &Application) -> laravel::Result<()> {
-    app.command("search:index chat_messages")
+    app.command(&format!("search:index {TABLE_PREFIX}messages"))
         .await
         .assert_successful();
 
     let checked = in_a_real_index().await;
-    app.command("search:delete-index chat_messages")
+    app.command(&format!("search:delete-index {TABLE_PREFIX}messages"))
         .await
         .assert_successful();
 

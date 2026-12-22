@@ -55,6 +55,7 @@ use laravel::queue::{Queueable, job};
 
 use crate::details::DetailsMap;
 use crate::models::Participant;
+use crate::tables::prefixed;
 use crate::{Bots, ChatConfig, ChatError, ParticipantId, ParticipantRef};
 
 /// What a resolver found: each id that exists, with its details, such as
@@ -519,7 +520,7 @@ async fn refresh_page(page: &[Participant]) -> laravel::Result<u64> {
     // statement can give them all.
     let mut outdated: BTreeSet<ParticipantRef> = BTreeSet::new();
     for chunk in people.chunks(UPDATE_CHUNK) {
-        let memberships: Vec<MetaRow> = laravel::db::table("chat_participants")
+        let memberships: Vec<MetaRow> = laravel::db::table(prefixed!("participants"))
             .select(["messageable_type", "messageable_id", "meta"])
             .filter(Participant::of_any(chunk))
             .get()

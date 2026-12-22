@@ -77,7 +77,7 @@ use musonza_chat::RefreshParticipantMeta;
 })
 ```
 
-It pages through memberships whose snapshot is older than the given age, asks each kind's resolver about a page's participants in one call (through `cached` where you used it), and updates every membership of the people it finds. Participants a resolver no longer finds, and kinds whose resolver fails, keep their snapshot and are tried again next run. Nothing runs unless you schedule it; `musonza_chat::participants::refresh_stale_meta(age, batch_size)` does the same work inline. Set `CHAT_PARTICIPANT_META=false` to keep no snapshots and always ask the resolvers.
+It pages through memberships whose snapshot is older than the given age, asks each kind's resolver about a page's participants in one call (through `cached` where you used it), and updates every membership of the people it finds. Participants a resolver no longer finds, or has no details for, keep their snapshot and are asked about again once the age has passed; kinds whose resolver fails are tried again next run. A job that has worked for about 20 seconds queues another for the rest, so a large table doesn't hit the queue worker's timeout. Nothing runs unless you schedule it; `musonza_chat::participants::refresh_stale_meta(age, batch_size)` does the same work inline. Set `CHAT_PARTICIPANT_META=false` to keep no snapshots and always ask the resolvers.
 
 ## The details hook
 

@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use laravel::db::{self, Condition};
 use laravel::model::{FoundOrCreated, create, update};
 use laravel::time::{SignedDuration, Timestamp};
 use serde::Serialize;
@@ -136,11 +137,8 @@ pub async fn go_offline(who: &impl Messageable) -> laravel::Result<()> {
 async fn announce(row: &Presence, online: bool) -> laravel::Result<()> {
     let conversation_ids = Participant::query()
         .filter(Participant::of(&row.who()))
-        .get()
-        .await?
-        .into_iter()
-        .map(|membership| membership.conversation_id)
-        .collect();
+        .pluck(Participant::conversation_id)
+        .await?;
 
     let event = PresenceChanged {
         participant: row.who(),
@@ -166,7 +164,8 @@ pub async fn presence_of(
 ) -> laravel::Result<HashMap<ParticipantRef, PresenceStatus>> {
     let viewer = viewer.participant_ref();
     let asked: BTreeSet<ParticipantRef> = people.into_iter().collect();
-    let contacts = contacts_of(&viewer).await?;
+    // Only the people asked about, however many contacts the viewer has.
+    let contacts = contacts_among(&viewer, Some(Participant::of_any(&asked))).await?;
 
     let visible = asked
         .into_iter()
@@ -179,7 +178,7 @@ pub async fn presence_of(
 /// people first, then by most recently seen.
 pub async fn contacts_presence(viewer: &impl Messageable) -> laravel::Result<Vec<PresenceStatus>> {
     let viewer = viewer.participant_ref();
-    let contacts = contacts_of(&viewer).await?;
+    let contacts = contacts_among(&viewer, None).await?;
     let mut list: Vec<PresenceStatus> = statuses(contacts).await?.into_values().collect();
 
     list.sort_by(|a, b| {
@@ -192,32 +191,45 @@ pub async fn contacts_presence(viewer: &impl Messageable) -> laravel::Result<Vec
     Ok(list)
 }
 
-/// Everyone who shares a conversation with `viewer`, without `viewer`.
-async fn contacts_of(viewer: &ParticipantRef) -> laravel::Result<BTreeSet<ParticipantRef>> {
-    let conversation_ids: Vec<i64> = Participant::query()
-        .filter(Participant::of(viewer))
-        .get()
-        .await?
-        .into_iter()
-        .map(|membership| membership.conversation_id)
-        .collect();
+#[derive(Debug, db::FromRow)]
+struct WhoRow {
+    messageable_type: String,
+    messageable_id: String,
+}
 
-    if conversation_ids.is_empty() {
-        return Ok(BTreeSet::new());
+/// Those who match `people` and share a conversation with `viewer`, without
+/// `viewer`, in one query. `None` means everyone.
+async fn contacts_among(
+    viewer: &ParticipantRef,
+    people: Option<Condition>,
+) -> laravel::Result<BTreeSet<ParticipantRef>> {
+    let shared = db::table("chat_participants")
+        .select(["conversation_id"])
+        .filter(
+            db::col("messageable_type").eq(viewer.kind.as_str())
+                & db::col("messageable_id").eq(viewer.id.as_str()),
+        );
+    let mut condition = db::col("conversation_id").is_in(shared);
+    if let Some(people) = people {
+        condition &= people;
     }
 
-    Ok(Participant::query()
-        .filter(Participant::conversation_id.is_in(conversation_ids))
+    let rows: Vec<WhoRow> = db::table("chat_participants")
+        .select(["messageable_type", "messageable_id"])
+        .distinct()
+        .filter(condition)
         .get()
-        .await?
+        .await?;
+
+    Ok(rows
         .into_iter()
-        .map(|membership| membership.who())
+        .map(|row| ParticipantRef::new(row.messageable_type, row.messageable_id))
         .filter(|who| who != viewer)
         .collect())
 }
 
 /// The status of each of `people`, one query per participant kind.
-async fn statuses(
+pub(crate) async fn statuses(
     people: impl IntoIterator<Item = ParticipantRef>,
 ) -> laravel::Result<HashMap<ParticipantRef, PresenceStatus>> {
     let mut by_kind: HashMap<String, Vec<String>> = HashMap::new();

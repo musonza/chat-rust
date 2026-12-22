@@ -32,8 +32,32 @@ Each new `laravel-rust` minor version means a new minor version here.
 - `broadcasting::channel_segment`, which writes a kind or id in the
   characters channel names allow.
 
+### Fixed
+
+- People who send at the same moment no longer leave `last_message_id` on
+  the older message, which showed the wrong inbox preview and kept a
+  message unread. Sends to one conversation now take turns.
+- A slow request that marks a conversation read, or clears it, no longer
+  moves the position back past a newer one.
+
 ### Changed
 
+- Faster queries, with no change to any response:
+  - Search on PostgreSQL finds rare words through the index, instead of
+    reading every message to look for them.
+  - Message pages load only the senders' memberships and count reactions in
+    the database.
+  - Checking the presence of some people no longer loads all contacts.
+  - Members and mentions are checked and stored in bulk. The model event
+    `Created` no longer fires for `Participant` and `Mention`; listen for
+    `ParticipantsJoined` and `ParticipantsMentioned`.
+  - New indexes for deleting messages, the public list and the snapshot
+    refresh, and a flag count on messages for `Message::most_flagged`.
+    These come in new migrations, so run `migrate`.
+- `RefreshParticipantMeta` waits until a participant is due again after the
+  resolver answered without details, updates unchanged snapshots in bulk,
+  and queues another job when it has worked for about 20 seconds. It has a
+  new field, `after_id`.
 - Participant ids are strings in JSON (`messageable_id`, `sender_id`,
   `{ kind, id }`); the routes accept a string or a number.
 - `messageable_id`, `sender_id` and `pinned_by_id` columns are strings of

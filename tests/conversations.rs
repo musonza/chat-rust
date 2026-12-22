@@ -178,3 +178,31 @@ async fn public_conversations_are_listed(_app: Application) -> laravel::Result<(
 fn participant_refs_print_as_kind_and_id() {
     assert_eq!(user(42).to_string(), "user:42");
 }
+
+#[laravel::test(app = common::create)]
+async fn large_groups_start_change_and_shrink_in_bulk(_app: Application) -> laravel::Result<()> {
+    let conversation = NewConversation::group((1..=1_200).map(user))
+        .start()
+        .await?;
+    let who: Vec<_> = conversation
+        .participants()
+        .await?
+        .iter()
+        .map(|p| p.who())
+        .collect();
+    assert_eq!(who, (1..=1_200).map(user).collect::<Vec<_>>());
+
+    let events = event::fake();
+    let more: Vec<_> = (1_199..=1_202).map(user).collect();
+    conversation.add_participants(&more).await?;
+    events.assert_dispatched_where::<ParticipantsJoined>(|e| {
+        e.participants == [user(1_201), user(1_202)]
+    });
+
+    let leaving: Vec<_> = (3..=1_300).map(user).collect();
+    conversation.remove_participants(&leaving).await?;
+    assert_eq!(conversation.participants().await?.len(), 2);
+    events.assert_dispatched_where::<ParticipantsLeft>(|e| e.participants.len() == 1_200);
+
+    Ok(())
+}

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use laravel::db::Condition;
-use laravel::model::{create, model};
+use laravel::model::{model, row};
 use laravel::time::Timestamp;
 
 use crate::models::{Conversation, Message, MessagePage, Participant};
@@ -46,34 +46,25 @@ impl Mention {
         message: &Message,
         people: &[ParticipantRef],
     ) -> laravel::Result<Vec<ParticipantRef>> {
-        let sender = message.sender();
-        let mut mentioned: Vec<ParticipantRef> = Vec::new();
+        let mut candidates = Participant::members_among(message.conversation_id, people).await?;
+        candidates.remove(&message.sender());
 
-        for who in people {
-            if *who == sender || mentioned.contains(who) {
-                continue;
-            }
+        // In the order given; `remove` also skips repeats.
+        let mentioned: Vec<ParticipantRef> = people
+            .iter()
+            .filter(|who| candidates.remove(*who))
+            .cloned()
+            .collect();
 
-            let member = Participant::query()
-                .filter(
-                    Participant::conversation_id.eq(message.conversation_id) & Participant::of(who),
-                )
-                .exists()
-                .await?;
-            if !member {
-                continue;
-            }
-
-            create!(Mention {
+        Mention::insert(mentioned.iter().map(|who| {
+            row!(Mention {
                 conversation_id: message.conversation_id,
                 message_id: message.id,
                 messageable_type: who.kind.as_str(),
                 messageable_id: who.id.to_string(),
             })
-            .await?;
-
-            mentioned.push(who.clone());
-        }
+        }))
+        .await?;
 
         Ok(mentioned)
     }

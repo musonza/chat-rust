@@ -44,11 +44,11 @@
 //! their name with [`refresh_meta`], or keep them fresh in the background
 //! by scheduling the [`RefreshParticipantMeta`] job.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use laravel::container::Registrar;
 use laravel::queue::{Queueable, job};
@@ -354,12 +354,11 @@ pub async fn check(people: &[ParticipantRef]) -> laravel::Result<DetailsMap> {
 /// Details from the registered resolvers for the participants whose kind
 /// has one; the rest are left out. A resolver that fails is reported and
 /// gives no details, so a page still loads while it is down.
-pub(crate) async fn resolved_details(
-    people: &[ParticipantRef],
-) -> laravel::Result<(DetailsMap, Vec<ParticipantRef>)> {
+pub(crate) async fn resolved_details(people: &[ParticipantRef]) -> laravel::Result<Lookup> {
     let kinds = kinds().await?;
     let mut details = DetailsMap::new();
     let mut unresolved = Vec::new();
+    let mut failed_kinds = Vec::new();
 
     for (kind, ids) in by_kind(people) {
         let Some(resolver) = kinds.resolver(kind) else {
@@ -375,11 +374,28 @@ pub(crate) async fn resolved_details(
                     }
                 }
             }
-            Err(error) => laravel::report(error),
+            Err(error) => {
+                laravel::report(error);
+                failed_kinds.push(kind.to_owned());
+            }
         }
     }
 
-    Ok((details, unresolved))
+    Ok(Lookup {
+        details,
+        unresolved,
+        failed_kinds,
+    })
+}
+
+/// What [`resolved_details`] found.
+pub(crate) struct Lookup {
+    /// The details the resolvers gave.
+    pub(crate) details: DetailsMap,
+    /// Participants whose kind has no resolver.
+    pub(crate) unresolved: Vec<ParticipantRef>,
+    /// Kinds whose resolver failed, so nothing is known about their people.
+    pub(crate) failed_kinds: Vec<String>,
 }
 
 /// Whether participant snapshots are kept, from `CHAT_PARTICIPANT_META`.
@@ -425,23 +441,38 @@ async fn store_meta(details: DetailsMap) -> laravel::Result<u64> {
 /// page of `batch_size` memberships at a time: each page's participants go
 /// to their resolvers in one call per kind, and what comes back is stored
 /// on every membership of those participants. Returns how many memberships
-/// changed.
+/// were refreshed.
 ///
-/// Participants a resolver no longer finds, and kinds whose resolver fails,
-/// keep their snapshot and are tried again on the next run. Resolvers
+/// Participants a resolver no longer finds, or gives no details for, keep
+/// their snapshot and are asked about again once `older_than` has passed.
+/// Kinds whose resolver fails are tried again on the next run. Resolvers
 /// wrapped in [`cached`] answer from the cache where they can. Does nothing
 /// with `CHAT_PARTICIPANT_META` off.
 pub async fn refresh_stale_meta(older_than: Duration, batch_size: u64) -> laravel::Result<u64> {
+    let (refreshed, _) = refresh_pages(older_than, batch_size, 0, None).await?;
+
+    Ok(refreshed)
+}
+
+/// [`refresh_stale_meta`] from the membership after id `after`, until every
+/// page is done or `budget` has passed. Returns how many memberships were
+/// refreshed, and where to go on from when the budget ran out.
+async fn refresh_pages(
+    older_than: Duration,
+    batch_size: u64,
+    mut after: i64,
+    budget: Option<Duration>,
+) -> laravel::Result<(u64, Option<i64>)> {
     if !keeps_meta() {
-        return Ok(0);
+        return Ok((0, None));
     }
 
+    let started = Instant::now();
     let age = laravel::time::SignedDuration::try_from(older_than)
         .unwrap_or(laravel::time::SignedDuration::MAX);
     let cutoff = laravel::now().timestamp() - age;
     let batch_size = batch_size.max(1);
-    let mut after = 0_i64;
-    let mut changed = 0;
+    let mut refreshed = 0;
 
     loop {
         let page = Participant::query()
@@ -460,20 +491,101 @@ pub async fn refresh_stale_meta(older_than: Duration, batch_size: u64) -> larave
         };
         after = last.id;
 
-        let people: Vec<ParticipantRef> = page.iter().map(Participant::who).collect();
-        let details = crate::participant_details(people).await?;
-        changed += store_meta(details).await?;
+        refreshed += refresh_page(&page).await?;
 
         if (page.len() as u64) < batch_size {
             break;
         }
+        if budget.is_some_and(|budget| started.elapsed() >= budget) {
+            return Ok((refreshed, Some(after)));
+        }
     }
 
-    Ok(changed)
+    Ok((refreshed, None))
 }
 
+/// Asks about everyone in one page of memberships and stores the answers.
+/// Returns how many memberships were refreshed.
+async fn refresh_page(page: &[Participant]) -> laravel::Result<u64> {
+    let people: Vec<ParticipantRef> = page
+        .iter()
+        .map(Participant::who)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let (mut details, failed_kinds) = crate::details::look_up(&people).await?;
+
+    // Most snapshots are still right. Those only need a new date, which one
+    // statement can give them all.
+    let mut outdated: BTreeSet<ParticipantRef> = BTreeSet::new();
+    for chunk in people.chunks(UPDATE_CHUNK) {
+        let memberships: Vec<MetaRow> = laravel::db::table("chat_participants")
+            .select(["messageable_type", "messageable_id", "meta"])
+            .filter(Participant::of_any(chunk))
+            .get()
+            .await?;
+        for row in memberships {
+            let who = ParticipantRef::new(row.messageable_type, row.messageable_id);
+            if details
+                .get(&who)
+                .is_some_and(|now| row.meta.as_ref() != Some(now))
+            {
+                outdated.insert(who);
+            }
+        }
+    }
+
+    let changed: DetailsMap = outdated
+        .iter()
+        .filter_map(|who| details.remove_entry(who))
+        .collect();
+    let mut refreshed = store_meta(changed).await?;
+
+    let (unchanged, unanswered): (Vec<ParticipantRef>, Vec<ParticipantRef>) = people
+        .into_iter()
+        .filter(|who| !outdated.contains(who) && !failed_kinds.contains(&who.kind))
+        .partition(|who| details.contains_key(who));
+    refreshed += mark_asked(&unchanged).await?;
+    mark_asked(&unanswered).await?;
+
+    Ok(refreshed)
+}
+
+/// How many participants one statement names at most.
+const UPDATE_CHUNK: usize = 1_000;
+
+#[derive(Debug, laravel::db::FromRow)]
+struct MetaRow {
+    messageable_type: String,
+    messageable_id: String,
+    meta: Option<serde_json::Value>,
+}
+
+/// Records that `people` were asked about now, on all their memberships,
+/// leaving their snapshots as they are. Returns how many memberships.
+async fn mark_asked(people: &[ParticipantRef]) -> laravel::Result<u64> {
+    let now = laravel::now().timestamp();
+    let mut marked = 0;
+
+    for chunk in people.chunks(UPDATE_CHUNK) {
+        marked += Participant::query()
+            .filter(Participant::of_any(chunk))
+            .update()
+            .meta_refreshed_at(Some(now))
+            .await?;
+    }
+
+    Ok(marked)
+}
+
+/// How long one [`RefreshParticipantMeta`] job works before it leaves the
+/// rest to another. Queue workers stop a job after 60 seconds by default.
+const JOB_BUDGET: Duration = Duration::from_secs(20);
+
 /// A queued job that refreshes stale participant snapshots with
-/// [`refresh_stale_meta`]. Nothing runs it unless the app schedules it:
+/// [`refresh_stale_meta`]. After about 20 seconds it queues another job for
+/// the rest, so a large table doesn't run into the worker's timeout.
+/// Nothing runs it unless the app schedules it:
 ///
 /// ```ignore
 /// .with_schedule(|schedule, _| {
@@ -487,6 +599,10 @@ pub struct RefreshParticipantMeta {
     /// How many memberships are read, and sent to the resolvers, at a time.
     /// 500 by default.
     pub batch_size: u64,
+    /// Go on from the membership after this id. 0, the start, by default;
+    /// the job sets it when it queues the rest of its work.
+    #[serde(default)]
+    pub after_id: i64,
 }
 
 impl Default for RefreshParticipantMeta {
@@ -494,6 +610,7 @@ impl Default for RefreshParticipantMeta {
         Self {
             older_than_secs: 86_400,
             batch_size: 500,
+            after_id: 0,
         }
     }
 }
@@ -517,7 +634,14 @@ impl RefreshParticipantMeta {
 #[job(name = "musonza_chat.refresh_participant_meta", tries = 1)]
 impl RefreshParticipantMeta {
     async fn handle(self) -> laravel::Result<()> {
-        refresh_stale_meta(Duration::from_secs(self.older_than_secs), self.batch_size).await?;
+        let older_than = Duration::from_secs(self.older_than_secs);
+        let (_, rest) =
+            refresh_pages(older_than, self.batch_size, self.after_id, Some(JOB_BUDGET)).await?;
+
+        if let Some(after_id) = rest {
+            laravel::queue::dispatch(Self { after_id, ..self }).await?;
+        }
+
         Ok(())
     }
 }

@@ -69,3 +69,25 @@ async fn the_same_reaction_flag_or_delete_twice_counts_once(
 
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn a_late_read_or_clear_never_moves_back(_app: Application) -> laravel::Result<()> {
+    let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
+    conversation.send(&user(1), "One").await?;
+    // Loaded before the second message, like a slow request's copy.
+    let stale = conversation.clone();
+    conversation.send(&user(1), "Two").await?;
+
+    conversation.mark_read(&user(2)).await?;
+    stale.mark_read(&user(2)).await?;
+    assert_eq!(conversation.unread_count(&user(2)).await?, 0);
+
+    conversation.clear(&user(2)).await?;
+    stale.clear(&user(2)).await?;
+    let left = conversation
+        .messages_for(&user(2), Default::default())
+        .await?;
+    assert!(left.is_empty());
+
+    Ok(())
+}

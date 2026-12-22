@@ -2,9 +2,11 @@ mod common;
 
 use common::{HeaderGuard, User, user};
 use laravel::auth::Authenticate;
+use laravel::model::row;
 use laravel::testing::prelude::*;
 use musonza_chat::{
-    ChatError, MessagePage, MessageSearch, NewConversation, OutgoingMessage, search_messages,
+    ChatError, Message, MessagePage, MessageSearch, NewConversation, OutgoingMessage,
+    search_messages,
 };
 
 fn with_routes() -> laravel::foundation::ApplicationBuilder {
@@ -247,6 +249,48 @@ async fn searches_through_the_api(app: Application) -> laravel::Result<()> {
         .acting_as(&ALICE)
         .await
         .assert_client_error();
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn rare_words_are_found_behind_many_newer_messages(_app: Application) -> laravel::Result<()> {
+    let mut group = NewConversation::group([user(1), user(2)]).start().await?;
+    let first = group.send(&user(1), "zebra one").await?;
+    group.send(&user(1), "zebra two").await?;
+    // More messages than the search on PostgreSQL checks one by one before
+    // it turns to the index.
+    Message::insert((0..2_100).map(|n| {
+        row!(Message {
+            conversation_id: group.id,
+            sender_type: "user",
+            sender_id: "2",
+            body: format!("filler {n}"),
+        })
+    }))
+    .await?;
+    group.send(&user(2), "zebra three").await?;
+
+    // Newest first, whether the matches are recent, old, or both.
+    let hits = search_messages(&user(1), MessageSearch::new("zebra")).await?;
+    assert_eq!(bodies(&hits), ["zebra three", "zebra two", "zebra one"]);
+
+    let page = search_messages(&user(1), MessageSearch::new("zebra").limit(1)).await?;
+    assert_eq!(bodies(&page), ["zebra three"]);
+    let next = group
+        .search_messages(&user(1), "zebra", MessagePage::before(page[0].id, 1))
+        .await?;
+    assert_eq!(bodies(&next), ["zebra two"]);
+    let last = search_messages(
+        &user(1),
+        MessageSearch::new("zebra").before(next[0].id).limit(5),
+    )
+    .await?;
+    assert_eq!(last[0].id, first.id);
+    assert_eq!(last.len(), 1);
+
+    let common = search_messages(&user(1), MessageSearch::new("filler").limit(2)).await?;
+    assert_eq!(bodies(&common), ["filler 2099", "filler 2098"]);
 
     Ok(())
 }

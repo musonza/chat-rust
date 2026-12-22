@@ -103,16 +103,25 @@ where
         .into_iter()
         .collect();
 
+    Ok(look_up(&people).await?.0)
+}
+
+/// Details for `people`, who must be free of duplicates, and the kinds whose
+/// resolver failed.
+pub(crate) async fn look_up(
+    people: &[ParticipantRef],
+) -> laravel::Result<(DetailsMap, Vec<String>)> {
     if people.is_empty() {
-        return Ok(DetailsMap::new());
+        return Ok((DetailsMap::new(), Vec::new()));
     }
 
-    let (mut details, unresolved) = crate::participants::resolved_details(&people).await?;
+    let found = crate::participants::resolved_details(people).await?;
+    let mut details = found.details;
 
-    if !unresolved.is_empty() {
+    if !found.unresolved.is_empty() {
         let hook = laravel::resolve::<dyn ParticipantDetails>().await?;
-        details.extend(hook.details(&unresolved).await?);
+        details.extend(hook.details(&found.unresolved).await?);
     }
 
-    Ok(details)
+    Ok((details, found.failed_kinds))
 }

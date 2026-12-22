@@ -233,6 +233,18 @@ async fn the_moderation_queue_lists_the_most_flagged_first(
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].message.id, thrice.id);
 
+    // Withdrawn flags stop counting.
+    for who in [2, 3] {
+        thrice.unflag(&user(who)).await?;
+    }
+    once.unflag(&user(2)).await?;
+    let queue = Message::most_flagged(0, 10).await?;
+    let summary: Vec<_> = queue
+        .iter()
+        .map(|f| (f.message.body.as_str(), f.flag_count))
+        .collect();
+    assert_eq!(summary, [("Twice", 2), ("Thrice", 1)]);
+
     let mine = Message::flagged_by(&[once.id, thrice.id, twice.id], &user(4)).await?;
     assert_eq!(mine.len(), 1);
     assert!(mine.contains(&thrice.id));

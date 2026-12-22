@@ -1,4 +1,6 @@
-use laravel::db::Condition;
+use std::collections::{BTreeMap, HashSet};
+
+use laravel::db::{Condition, values};
 use laravel::model::{model, update};
 use laravel::time::Timestamp;
 
@@ -88,6 +90,53 @@ impl Participant {
         let who = who.participant_ref();
 
         Participant::messageable_type.eq(who.kind) & Participant::messageable_id.eq(who.id.as_str())
+    }
+
+    /// Rows that belong to any of `people`, in any conversation. With no
+    /// people it matches nothing.
+    pub(crate) fn of_any<'a>(people: impl IntoIterator<Item = &'a ParticipantRef>) -> Condition {
+        let mut by_kind: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for who in people {
+            by_kind.entry(&who.kind).or_default().push(who.id.as_str());
+        }
+
+        laravel::db::any(by_kind.into_iter().map(|(kind, ids)| {
+            Participant::messageable_type.eq(kind) & Participant::messageable_id.is_in(ids)
+        }))
+    }
+
+    /// Which of `people` are members of the conversation, in one query.
+    pub(crate) async fn members_among(
+        conversation_id: i64,
+        people: &[ParticipantRef],
+    ) -> laravel::Result<HashSet<ParticipantRef>> {
+        if people.is_empty() {
+            return Ok(HashSet::new());
+        }
+
+        Ok(Participant::query()
+            .filter(Participant::conversation_id.eq(conversation_id) & Participant::of_any(people))
+            .get()
+            .await?
+            .iter()
+            .map(Participant::who)
+            .collect())
+    }
+
+    /// Moves the read position forward to `message_id`. A position already
+    /// past it stays, since another request may have moved it since this
+    /// row was loaded. Returns whether it moved.
+    pub(crate) async fn advance_read(&self, message_id: i64) -> laravel::Result<bool> {
+        let moved = Participant::query()
+            .filter(
+                Participant::id.eq(self.id)
+                    & (Participant::last_read_message_id.is_null()
+                        | Participant::last_read_message_id.lt(message_id)),
+            )
+            .update_values(values! { last_read_message_id: message_id })
+            .await?;
+
+        Ok(moved > 0)
     }
 }
 

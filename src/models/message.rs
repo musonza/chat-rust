@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use laravel::db;
 use laravel::model::{create, model, update};
@@ -118,6 +118,14 @@ impl ReplyPreview {
 struct ReplyCountRow {
     reply_to_id: i64,
     replies: i64,
+}
+
+#[derive(Debug, db::FromRow)]
+struct ReactionRow {
+    message_id: i64,
+    reaction: String,
+    people: i64,
+    mine: i64,
 }
 
 #[derive(Debug, db::FromRow)]
@@ -373,45 +381,38 @@ impl Message {
         }
 
         let viewer = viewer.participant_ref();
-        let reactions = Reaction::query()
-            .filter(Reaction::message_id.is_in(message_ids.to_vec()))
-            .order_by(Reaction::id)
+        let (kind, id) = (viewer.kind.as_str(), viewer.id.as_str());
+        let mine = db::raw!(
+            "count(case when messageable_type = {kind} and messageable_id = {id} then 1 end)"
+        );
+        // Most used first, then the one that appeared first.
+        let rows: Vec<ReactionRow> = db::table("chat_reactions")
+            .select((
+                "message_id",
+                "reaction",
+                db::col("*").count().alias("people"),
+                mine.alias("mine"),
+            ))
+            .filter(db::col("message_id").is_in(message_ids.to_vec()))
+            .group_by(["message_id", "reaction"])
+            .order_by(db::raw!("count(*)").desc())
+            .order_by(db::raw!("min(id)").asc())
             .get()
             .await?;
 
-        // message id -> reaction -> (count, reacted, first seen order)
-        let mut grouped: HashMap<i64, BTreeMap<String, (u64, bool, usize)>> = HashMap::new();
-
-        for (order, reaction) in reactions.iter().enumerate() {
-            let entry = grouped
-                .entry(reaction.message_id)
+        let mut summaries: HashMap<i64, Vec<ReactionSummary>> = HashMap::new();
+        for row in rows {
+            summaries
+                .entry(row.message_id)
                 .or_default()
-                .entry(reaction.reaction.clone())
-                .or_insert((0, false, order));
-
-            entry.0 += 1;
-            entry.1 |= reaction.who() == viewer;
+                .push(ReactionSummary {
+                    reaction: row.reaction,
+                    count: row.people as u64,
+                    reacted: row.mine > 0,
+                });
         }
 
-        Ok(grouped
-            .into_iter()
-            .map(|(message_id, by_reaction)| {
-                let mut summaries: Vec<_> = by_reaction.into_iter().collect();
-                // Most used first, then the one that appeared first.
-                summaries.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.1.2.cmp(&b.1.2)));
-
-                let summaries = summaries
-                    .into_iter()
-                    .map(|(reaction, (count, reacted, _))| ReactionSummary {
-                        reaction,
-                        count,
-                        reacted,
-                    })
-                    .collect();
-
-                (message_id, summaries)
-            })
-            .collect())
+        Ok(summaries)
     }
 
     // ------------------------------------------------------------ edit and unsend
@@ -702,11 +703,16 @@ impl Message {
             return Ok(false);
         }
 
-        let created = create!(MessageFlag {
-            message_id: self.id,
-            messageable_type: who.kind.as_str(),
-            messageable_id: who.id.to_string(),
-            reason: reason.map(str::to_owned),
+        let created = db::transaction(async |_| {
+            self.lock_flags().await?;
+            create!(MessageFlag {
+                message_id: self.id,
+                messageable_type: who.kind.as_str(),
+                messageable_id: who.id.to_string(),
+                reason: reason.map(str::to_owned),
+            })
+            .await?;
+            self.count_flags().await
         })
         .await;
 
@@ -728,14 +734,51 @@ impl Message {
         Ok(true)
     }
 
+    /// Makes changes to this message's flags wait for each other, so the
+    /// count each one stores includes the one before.
+    async fn lock_flags(&self) -> laravel::Result<()> {
+        Message::query()
+            .filter(Message::id.eq(self.id))
+            .lock_for_update()
+            .first()
+            .await?;
+
+        Ok(())
+    }
+
+    /// Stores how many flags the message has and which is the newest, for
+    /// [`most_flagged`](Self::most_flagged). `updated_at` stays, since the
+    /// message itself didn't change.
+    async fn count_flags(&self) -> laravel::Result<()> {
+        let id = self.id;
+        db::query!(
+            "UPDATE chat_messages SET
+               flag_count = (SELECT COUNT(*) FROM chat_message_flags WHERE message_id = {id}),
+               last_flag_id = (SELECT MAX(id) FROM chat_message_flags WHERE message_id = {id})
+             WHERE id = {id}"
+        )
+        .update()
+        .await?;
+
+        Ok(())
+    }
+
     /// Withdraws `who`'s flag. Returns whether there was one.
     pub async fn unflag(&self, who: &impl Messageable) -> laravel::Result<bool> {
         let who = who.participant_ref();
 
-        let deleted = MessageFlag::query()
-            .filter(MessageFlag::message_id.eq(self.id) & MessageFlag::by(&who))
-            .delete()
-            .await?;
+        let deleted = db::transaction(async |_| {
+            self.lock_flags().await?;
+            let deleted = MessageFlag::query()
+                .filter(MessageFlag::message_id.eq(self.id) & MessageFlag::by(&who))
+                .delete()
+                .await?;
+            if deleted > 0 {
+                self.count_flags().await?;
+            }
+            Ok(deleted)
+        })
+        .await?;
 
         if deleted == 0 {
             return Ok(false);
@@ -810,13 +853,11 @@ impl Message {
     /// who may moderate is up to the application.
     pub async fn most_flagged(min_flags: i64, limit: i64) -> laravel::Result<Vec<FlaggedMessage>> {
         let rows = db::query!(
-            "SELECT f.message_id, COUNT(*) AS flags
-             FROM chat_message_flags f
-             JOIN chat_messages m ON m.id = f.message_id
-             WHERE m.removed_at IS NULL
-             GROUP BY f.message_id
-             HAVING COUNT(*) >= {min_flags}
-             ORDER BY COUNT(*) DESC, MAX(f.id) DESC
+            "SELECT id AS message_id, flag_count AS flags
+             FROM chat_messages
+             WHERE flag_count > 0 AND removed_at IS NULL
+               AND flag_count >= {min_flags}
+             ORDER BY flag_count DESC, last_flag_id DESC
              LIMIT {limit}"
         )
         .select_as::<FlagCountRow>()

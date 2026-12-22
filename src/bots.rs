@@ -452,13 +452,13 @@ pub(crate) async fn on_message_sent(
         return Ok(());
     }
 
-    let members = Participant::query()
-        .filter(Participant::conversation_id.eq(event.conversation_id))
-        .get()
-        .await?;
-    let present: Vec<_> = members
+    // Ask only about the bots, however many members there are.
+    let registered: Vec<ParticipantRef> = bots.bots.iter().map(|bot| bot.participant()).collect();
+    let members = Participant::members_among(event.conversation_id, &registered).await?;
+    let present: Vec<_> = bots
+        .bots
         .iter()
-        .filter_map(|member| bots.find(&member.who()))
+        .filter(|bot| members.contains(&bot.participant()))
         .collect();
 
     if present.is_empty() {

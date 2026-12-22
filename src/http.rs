@@ -320,13 +320,20 @@ struct ReactionResult {
 /// The conversation, if `me` is in it. Strangers get a 404 rather than a 403,
 /// so conversation ids can't be probed.
 async fn conversation_for(id: i64, me: &ParticipantRef) -> laravel::Result<Conversation> {
+    Ok(conversation_and_me(id, me).await?.0)
+}
+
+/// [`conversation_for`] with `me`'s membership, for routes that need it.
+async fn conversation_and_me(
+    id: i64,
+    me: &ParticipantRef,
+) -> laravel::Result<(Conversation, Participant)> {
     let conversation = Conversation::find_or_fail(id).await?;
 
-    if !conversation.has_participant(me).await? {
-        return Err(laravel::abort(404));
+    match conversation.participation(me).await? {
+        Some(participant) => Ok((conversation, participant)),
+        None => Err(laravel::abort(404)),
     }
-
-    Ok(conversation)
 }
 
 async fn message_in(conversation: &Conversation, id: i64) -> laravel::Result<Message> {
@@ -390,12 +397,15 @@ async fn sender_details(messages: &[Message]) -> laravel::Result<DetailsMap> {
     if !conversation_ids.is_empty() {
         let senders: HashSet<ParticipantRef> = messages.iter().map(Message::sender).collect();
         let members = Participant::query()
-            .filter(Participant::conversation_id.is_in(conversation_ids))
+            .filter(
+                Participant::conversation_id.is_in(conversation_ids)
+                    & Participant::of_any(&senders),
+            )
             .get()
             .await?;
         for member in members {
             let who = member.who();
-            if let (Some(meta), true) = (member.meta, senders.contains(&who)) {
+            if let Some(meta) = member.meta {
                 details.insert(who, meta);
             }
         }
@@ -430,7 +440,10 @@ async fn view(
 ) -> laravel::Result<ConversationView> {
     let participants = conversation.participants().await?;
     let details = member_details(&participants).await?;
-    let unread_count = conversation.unread_count(me).await?;
+    let unread_count = match participants.iter().find(|p| p.who() == *me) {
+        Some(mine) => conversation.unread_count_as(mine).await?,
+        None => conversation.unread_count(me).await?,
+    };
 
     Ok(ConversationView {
         conversation,
@@ -688,13 +701,13 @@ async fn messages<U: Authenticatable + Messageable>(
     Query(query): Query<MessagesQuery>,
 ) -> laravel::Result<Json<Vec<MessageView>>> {
     let me = user.participant_ref();
-    let conversation = conversation_for(id, &me).await?;
+    let (conversation, participant) = conversation_and_me(id, &me).await?;
 
     let page = MessagePage {
         before: query.before,
         limit: query.limit,
     };
-    let messages = conversation.messages_for(&me, page).await?;
+    let messages = conversation.messages_as(&participant, page).await?;
 
     Ok(Json(message_views(messages, &me).await?))
 }
@@ -819,7 +832,8 @@ async fn mark_read<U: Authenticatable + Messageable>(
     Params(id): Params<i64>,
 ) -> laravel::Result<NoContent> {
     let me = user.participant_ref();
-    conversation_for(id, &me).await?.mark_read(&me).await?;
+    let (conversation, participant) = conversation_and_me(id, &me).await?;
+    conversation.mark_read_as(&participant).await?;
 
     Ok(NoContent)
 }

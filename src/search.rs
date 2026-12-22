@@ -73,9 +73,9 @@ impl MessageSearch {
 /// [`ChatError::EmptySearch`].
 pub async fn search_messages(
     who: &impl Messageable,
-    search: MessageSearch,
+    mut search: MessageSearch,
 ) -> laravel::Result<Vec<Message>> {
-    let terms = crate::text::without_nul(search.terms);
+    let terms = crate::text::without_nul(std::mem::take(&mut search.terms));
     let terms = terms.trim();
 
     if terms.is_empty() {
@@ -107,18 +107,77 @@ pub async fn search_messages(
 
     condition &= matching(terms)?;
 
-    let mut messages = Message::query()
-        .filter(condition)
-        .order_by(Message::id.desc())
-        .limit(search.limit)
-        .get()
-        .await?;
+    let found = Message::query().filter(condition).limit(search.limit);
+    let mut messages = match db::default_connection()?.driver() {
+        Driver::Postgres => newest_first_postgres(found, &search).await?,
+        _ => found.order_by(Message::id.desc()).get().await?,
+    };
 
     // Encrypted messages are left out above, but decrypting keeps this
     // query in line with every other read path.
     Message::decrypt_all(&mut messages)?;
 
     Ok(messages)
+}
+
+/// How many of the newest messages PostgreSQL checks one by one before it
+/// turns to the full-text index.
+const RECENT_WINDOW: u64 = 2_000;
+
+/// Runs a search on PostgreSQL, newest first.
+///
+/// Left to itself, PostgreSQL walks back from the newest message until it
+/// has a page of matches. That is quick for common words, but for a rare one
+/// it reads the whole table. The full-text index is the reverse: quick for
+/// rare words, slow when it has to sort a million matches. So this walks
+/// back a fixed distance, which finds a page of any common word, and when
+/// that isn't enough lets the index find every match.
+async fn newest_first_postgres(
+    found: db::Builder<Message>,
+    search: &MessageSearch,
+) -> laravel::Result<Vec<Message>> {
+    db::transaction(async |tx| {
+        // Plan for the words given. A plan PostgreSQL reuses for any words
+        // can't tell rare ones from common ones.
+        tx.query("set local plan_cache_mode = force_custom_plan")
+            .statement()
+            .await?;
+
+        let mut scope = Message::query();
+        if let Some(conversation_id) = search.conversation_id {
+            scope = scope.filter(Message::conversation_id.eq(conversation_id));
+        }
+        if let Some(before) = search.before {
+            scope = scope.filter(Message::id.lt(before));
+        }
+        let oldest_recent = scope
+            .order_by(Message::id.desc())
+            .offset(RECENT_WINDOW)
+            .limit(1)
+            .pluck(Message::id)
+            .await?
+            .pop();
+
+        let recent = match oldest_recent {
+            Some(id) => found.clone().filter(Message::id.gt(id)),
+            None => found.clone(),
+        }
+        .order_by(Message::id.desc())
+        .get()
+        .await?;
+
+        if oldest_recent.is_none() || recent.len() as u64 >= search.limit {
+            return Ok(recent);
+        }
+
+        // Ordering by an expression keeps the primary key from being walked
+        // for the order, which leaves the ways that find the matches first.
+        found
+            .order_by(db::raw!("chat_messages.id + 0").desc())
+            .get()
+            .await
+    })
+    .await
 }
 
 impl Conversation {

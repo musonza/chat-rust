@@ -374,3 +374,76 @@ async fn no_refresh_without_snapshots(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+fn counting() -> Application {
+    common::configure()
+        .with_services(|app| {
+            app.chat_participants()
+                .kind("user", known_users)
+                .kind("phone", |ids: Vec<ParticipantId>| async move {
+                    ASKED.fetch_add(ids.len(), Ordering::SeqCst);
+                    Ok(ids
+                        .into_iter()
+                        .map(|id| (id, serde_json::Value::Null))
+                        .collect::<Resolved>())
+                })
+                .kind("sso", fail_open(down));
+        })
+        .create()
+}
+
+#[laravel::test(app = counting)]
+async fn people_without_details_wait_until_they_are_due(app: Application) -> laravel::Result<()> {
+    let day = Duration::from_secs(86_400);
+    let group = NewConversation::group([
+        user(1),
+        ParticipantRef::new("phone", "+15550100"),
+        ParticipantRef::new("sso", "ada"),
+    ])
+    .start()
+    .await?;
+    set_meta(&user(1), json!({ "name": "stale" })).await?;
+    app.travel(2.days());
+    ASKED.store(0, Ordering::SeqCst);
+
+    assert_eq!(refresh_stale_meta(day, 10).await?, 1);
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+
+    // Answered without details, so there is no need to ask again yet. The
+    // kind whose resolver is down stays due.
+    assert_eq!(refresh_stale_meta(day, 10).await?, 0);
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    let members = group.participants().await?;
+    assert_eq!(members[0].meta, Some(json!({ "name": "Alice" })));
+    assert!(members[1].meta.is_none());
+    assert!(members[1].meta_refreshed_at.is_some());
+    assert!(members[2].meta_refreshed_at.is_none());
+
+    app.travel(4.days());
+    refresh_stale_meta(day, 10).await?;
+    assert_eq!(ASKED.load(Ordering::SeqCst), 2);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn the_job_can_go_on_from_a_membership(app: Application) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+    set_meta(&user(1), json!({ "name": "stale" })).await?;
+    set_meta(&user(2), json!({ "name": "stale" })).await?;
+    app.travel(2.days());
+
+    laravel::queue::dispatch(RefreshParticipantMeta {
+        after_id: group.participants().await?[0].id,
+        ..Default::default()
+    })
+    .await?;
+
+    let members = group.participants().await?;
+    assert_eq!(members[0].meta, Some(json!({ "name": "stale" })));
+    assert_eq!(members[1].meta, Some(json!({ "name": "Bob" })));
+
+    Ok(())
+}

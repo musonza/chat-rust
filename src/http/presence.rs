@@ -64,7 +64,8 @@ async fn members_presence<U: Authenticatable + Messageable>(
         .map(|member| member.who())
         .collect();
 
-    let mut statuses = presence::presence_of(&me, members).await?;
+    // The user is a member too, so they may see everyone here.
+    let mut statuses = presence::statuses(members).await?;
     let mut list: Vec<PresenceStatus> = statuses.drain().map(|(_, status)| status).collect();
     list.sort_by(|a, b| a.participant.cmp(&b.participant));
 

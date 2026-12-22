@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use laravel::db;
-use laravel::model::{create, model, update};
+use laravel::db::values;
+use laravel::model::{create, model, row, update};
 use laravel::time::Timestamp;
 
 use crate::broadcasting::dispatch;
@@ -105,6 +106,10 @@ impl ConversationChanges {
         self
     }
 }
+
+/// How many rows one insert or delete statement covers at most, to stay
+/// under the databases' limits on bound values.
+const INSERT_CHUNK: usize = 1_000;
 
 impl Conversation {
     /// Whether this is a direct conversation between two participants.
@@ -229,7 +234,6 @@ impl Conversation {
     ) -> laravel::Result<Vec<ParticipantRef>> {
         let keep_meta = crate::participants::keeps_meta();
         let now = laravel::now().timestamp();
-        let mut added = Vec::new();
         let see_history = laravel::config()
             .section::<ChatConfig>()
             .new_members_see_history;
@@ -239,24 +243,27 @@ impl Conversation {
             self.last_message_id
         };
 
-        for who in people {
-            if added.contains(who) || self.has_participant(who).await? {
-                continue;
-            }
+        let mut seen = Participant::members_among(self.id, people).await?;
+        let added: Vec<ParticipantRef> = people
+            .iter()
+            .filter(|who| seen.insert((*who).clone()))
+            .cloned()
+            .collect();
 
-            let snapshot = keep_meta.then(|| found.get(who).cloned()).flatten();
-            create!(Participant {
-                conversation_id: self.id,
-                messageable_type: who.kind.as_str(),
-                messageable_id: who.id.to_string(),
-                last_read_message_id: self.last_message_id,
-                cleared_through_message_id: cleared_through,
-                meta: snapshot.clone(),
-                meta_refreshed_at: snapshot.as_ref().map(|_| now),
-            })
+        for chunk in added.chunks(INSERT_CHUNK) {
+            Participant::insert(chunk.iter().map(|who| {
+                let snapshot = keep_meta.then(|| found.get(who).cloned()).flatten();
+                row!(Participant {
+                    conversation_id: self.id,
+                    messageable_type: who.kind.as_str(),
+                    messageable_id: who.id.to_string(),
+                    last_read_message_id: self.last_message_id,
+                    cleared_through_message_id: cleared_through,
+                    meta_refreshed_at: snapshot.as_ref().map(|_| now),
+                    meta: snapshot,
+                })
+            }))
             .await?;
-
-            added.push(who.clone());
         }
 
         Ok(added)
@@ -269,17 +276,18 @@ impl Conversation {
             return Err(ChatError::DirectConversationIsFixed.into());
         }
 
-        let mut removed = Vec::new();
+        let mut members = Participant::members_among(self.id, people).await?;
+        let removed: Vec<ParticipantRef> = people
+            .iter()
+            .filter(|who| members.remove(*who))
+            .cloned()
+            .collect();
 
-        for who in people {
-            let deleted = Participant::query()
-                .filter(Participant::conversation_id.eq(self.id) & Participant::of(who))
+        for chunk in removed.chunks(INSERT_CHUNK) {
+            Participant::query()
+                .filter(Participant::conversation_id.eq(self.id) & Participant::of_any(chunk))
                 .delete()
                 .await?;
-
-            if deleted > 0 {
-                removed.push(who.clone());
-            }
         }
 
         if !removed.is_empty() {
@@ -468,7 +476,7 @@ impl Conversation {
         crate::attachments::check(&message.attachments)?;
 
         let sender = from.participant_ref();
-        let mut participant = self.require_participation(&sender).await?;
+        let participant = self.require_participation(&sender).await?;
 
         if let Some(parent_id) = message.reply_to_id {
             self.ensure_can_reply_to(&participant, parent_id).await?;
@@ -484,6 +492,17 @@ impl Conversation {
         let files = crate::attachments::store_all(self.id, &message.attachments).await?;
 
         let saved = db::transaction(async |_| {
+            // One send at a time per conversation, from before the message
+            // gets its id until it commits. Otherwise a message could commit
+            // after one with a higher id, which leaves `last_message_id` on
+            // the older one, and lets a reader's position pass a message
+            // they were never shown as unread.
+            Conversation::query()
+                .filter(Conversation::id.eq(self.id))
+                .lock_for_update()
+                .first()
+                .await?;
+
             let sent = create!(Message {
                 conversation_id: self.id,
                 sender_type: sender.kind.as_str(),
@@ -518,10 +537,7 @@ impl Conversation {
             })
             .await?;
 
-            update!(participant {
-                last_read_message_id: sent.id
-            })
-            .await?;
+            participant.advance_read(sent.id).await?;
 
             let mentioned = Mention::store(&sent, &message.mentions).await?;
 
@@ -706,6 +722,15 @@ impl Conversation {
     ) -> laravel::Result<Vec<Message>> {
         let participant = self.require_participation(who).await?;
 
+        self.messages_as(&participant, page).await
+    }
+
+    /// [`messages_for`](Self::messages_for) with the membership already loaded.
+    pub(crate) async fn messages_as(
+        &self,
+        participant: &Participant,
+        page: MessagePage,
+    ) -> laravel::Result<Vec<Message>> {
         let mut condition = Message::conversation_id.eq(self.id)
             & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0))
             & Message::id.is_not_in(Message::deleted_ids_for(&participant.who()));
@@ -730,6 +755,12 @@ impl Conversation {
     /// any they deleted for themselves and any that were unsent.
     pub async fn unread_count(&self, who: &impl Messageable) -> laravel::Result<u64> {
         let participant = self.require_participation(who).await?;
+
+        self.unread_count_as(&participant).await
+    }
+
+    /// [`unread_count`](Self::unread_count) with the membership already loaded.
+    pub(crate) async fn unread_count_as(&self, participant: &Participant) -> laravel::Result<u64> {
         let me = participant.who();
 
         let after = participant
@@ -755,18 +786,18 @@ impl Conversation {
     /// Marks everything in the conversation as read for `who`, and sends a
     /// [`MessagesRead`] receipt when their read position moved.
     pub async fn mark_read(&self, who: &impl Messageable) -> laravel::Result<()> {
-        let mut participant = self.require_participation(who).await?;
+        let participant = self.require_participation(who).await?;
 
+        self.mark_read_as(&participant).await
+    }
+
+    pub(crate) async fn mark_read_as(&self, participant: &Participant) -> laravel::Result<()> {
         if let Some(last) = self.last_message_id
             && participant
                 .last_read_message_id
                 .is_none_or(|read| read < last)
+            && participant.advance_read(last).await?
         {
-            update!(participant {
-                last_read_message_id: last
-            })
-            .await?;
-
             dispatch(MessagesRead {
                 conversation_id: self.id,
                 by: participant.who(),
@@ -781,14 +812,18 @@ impl Conversation {
     /// Hides the conversation's history so far from `who`, and marks it read.
     /// Other participants still see every message.
     pub async fn clear(&self, who: &impl Messageable) -> laravel::Result<()> {
-        let mut participant = self.require_participation(who).await?;
+        let participant = self.require_participation(who).await?;
 
         if let Some(last) = self.last_message_id {
-            update!(participant {
-                last_read_message_id: last,
-                cleared_through_message_id: last,
-            })
-            .await?;
+            participant.advance_read(last).await?;
+            Participant::query()
+                .filter(
+                    Participant::id.eq(participant.id)
+                        & (Participant::cleared_through_message_id.is_null()
+                            | Participant::cleared_through_message_id.lt(last)),
+                )
+                .update_values(values! { cleared_through_message_id: last })
+                .await?;
         }
 
         Ok(())

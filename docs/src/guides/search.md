@@ -21,7 +21,7 @@ How terms match depends on the database:
 | MySQL / MariaDB | The `FULLTEXT` index the migrations add, in natural language mode |
 | SQLite | No full-text index: messages that contain every word, ignoring ASCII case. It reads every message the person can see, so it suits small apps, development and tests |
 
-On PostgreSQL, a search looks through the newest 2,000 messages first, in one conversation or across all of them, and turns to the index when those hold less than a page of matches. So both common and rare words are quick to find.
+On PostgreSQL, a search looks through the newest 2,000 messages first, in one conversation or across all of them. When those hold less than a page of matches, a rare word is found through the index, and a common one (in 10,000 messages or more) by looking further back, up to 200,000 messages, before turning to the index. So both common and rare words are quick to find.
 
 The PostgreSQL index is built with the `CHAT_SEARCH_LANGUAGE` set when the migration runs. If you change it later, rebuild the index in a migration of your own, or search falls back to reading every row:
 

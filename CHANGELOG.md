@@ -70,6 +70,10 @@ Each new `laravel-rust` minor version means a new minor version here.
 - Faster queries, with no change to any response:
   - Search on PostgreSQL finds rare words through the index, instead of
     reading every message to look for them.
+  - Search on PostgreSQL looks further back for a common word that the newest
+    messages don't have, instead of sorting every match.
+  - Message pages, unread counts and `NotifyUnread` stay quick on PostgreSQL
+    in conversations with hundreds of thousands of messages.
   - Message pages load only the senders' memberships and count reactions in
     the database.
   - Checking the presence of some people no longer loads all contacts.

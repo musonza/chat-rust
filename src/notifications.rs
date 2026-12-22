@@ -485,13 +485,16 @@ impl Batch {
             return Ok(batch);
         }
 
-        let recent: Vec<SentRow> = db::table("chat_messages")
-            .select(["id", "sender_type", "sender_id"])
-            .filter(db::col("conversation_id").eq(conversation.id) & db::col("unsent_at").is_null())
-            .order_by(db::col("id").desc())
-            .limit(WINDOW)
-            .get()
-            .await?;
+        // A bound limit, for the reason given in `Conversation::messages_as`.
+        let window = WINDOW as i64;
+        let recent = db::query!(
+            "SELECT id, sender_type, sender_id FROM chat_messages
+             WHERE conversation_id = {conversation.id} AND unsent_at IS NULL
+             ORDER BY id DESC
+             LIMIT {window}"
+        )
+        .select_as::<SentRow>()
+        .await?;
         let recent: Vec<(i64, ParticipantRef)> = recent
             .into_iter()
             .map(|row| (row.id, ParticipantRef::new(row.sender_type, row.sender_id)))

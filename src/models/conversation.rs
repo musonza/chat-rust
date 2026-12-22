@@ -41,6 +41,11 @@ pub struct Conversation {
     pub updated_at: Timestamp,
 }
 
+#[derive(Debug, db::FromRow)]
+struct IdRow {
+    id: i64,
+}
+
 /// Which messages to load: the newest `limit`, or the `limit` before a message.
 #[derive(Clone, Copy, Debug)]
 pub struct MessagePage {
@@ -825,20 +830,30 @@ impl Conversation {
         participant: &Participant,
         page: MessagePage,
     ) -> laravel::Result<Vec<Message>> {
-        let mut condition = Message::conversation_id.eq(self.id)
-            & Message::id.gt(participant.cleared_through_message_id.unwrap_or(0))
-            & Message::id.is_not_in(Message::deleted_ids_for(&participant.who()));
+        let me = participant.who();
+        let (kind, id) = (me.kind.as_str(), me.id.as_str());
+        let cleared = participant.cleared_through_message_id.unwrap_or(0);
+        let before = page.before.unwrap_or(i64::MAX);
+        let limit = i64::try_from(page.limit).unwrap_or(i64::MAX);
 
-        if let Some(before) = page.before {
-            condition &= Message::id.lt(before);
-        }
-
-        let mut messages = Message::query()
-            .filter(condition)
-            .order_by(Message::id.desc())
-            .limit(page.limit)
-            .get()
-            .await?;
+        // The limit is a bound value on purpose, here and in `unread_ids`.
+        // The query builder writes it into the SQL, and PostgreSQL then plans
+        // the prepared statement for a conversation of average size: read all
+        // of it, sort, keep a page. In a very large one that takes most of a
+        // second. With a limit it can't see, it walks the index instead.
+        let mut messages = db::query!(
+            "SELECT m.* FROM chat_messages m
+             WHERE m.conversation_id = {self.id}
+               AND m.id > {cleared}
+               AND m.id < {before}
+               AND m.id NOT IN (
+                 SELECT d.message_id FROM chat_message_deletions d
+                 WHERE d.messageable_type = {kind} AND d.messageable_id = {id})
+             ORDER BY m.id DESC
+             LIMIT {limit}"
+        )
+        .select_as::<Message>()
+        .await?;
 
         Message::decrypt_all(&mut messages)?;
 
@@ -864,20 +879,27 @@ impl Conversation {
     /// first, at most [`MAX_UNREAD_COUNT`](crate::MAX_UNREAD_COUNT) of them.
     pub(crate) async fn unread_ids(&self, participant: &Participant) -> laravel::Result<Vec<i64>> {
         let me = participant.who();
+        let (kind, id) = (me.kind.as_str(), me.id.as_str());
+        let seen = participant.seen_through();
+        let limit = crate::MAX_UNREAD_COUNT as i64;
 
-        Message::query()
-            .filter(
-                Message::conversation_id.eq(self.id)
-                    & Message::id.gt(participant.seen_through())
-                    & Message::unsent_at.is_null()
-                    & !(Message::sender_type.eq(me.kind.as_str())
-                        & Message::sender_id.eq(me.id.as_str()))
-                    & Message::id.is_not_in(Message::deleted_ids_for(&me)),
-            )
-            .order_by(Message::id.desc())
-            .limit(crate::MAX_UNREAD_COUNT)
-            .pluck(Message::id)
-            .await
+        // See `messages_as` for why the limit is a bound value.
+        let rows = db::query!(
+            "SELECT m.id AS id FROM chat_messages m
+             WHERE m.conversation_id = {self.id}
+               AND m.id > {seen}
+               AND m.unsent_at IS NULL
+               AND NOT (m.sender_type = {kind} AND m.sender_id = {id})
+               AND m.id NOT IN (
+                 SELECT d.message_id FROM chat_message_deletions d
+                 WHERE d.messageable_type = {kind} AND d.messageable_id = {id})
+             ORDER BY m.id DESC
+             LIMIT {limit}"
+        )
+        .select_as::<IdRow>()
+        .await?;
+
+        Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
     /// Marks everything in the conversation as read for `who`, and sends a

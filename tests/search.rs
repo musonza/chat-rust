@@ -294,3 +294,41 @@ async fn rare_words_are_found_behind_many_newer_messages(_app: Application) -> l
 
     Ok(())
 }
+
+#[laravel::test(app = create)]
+async fn common_words_are_found_behind_many_newer_messages(
+    _app: Application,
+) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+    // Enough matches for the search on PostgreSQL to take the word as
+    // common, then more messages without it than its first two steps cover.
+    for (word, count) in [("harbour", 10_100), ("filler", 20_100)] {
+        for start in (0..count).step_by(1_000) {
+            Message::insert((start..count.min(start + 1_000)).map(|n| {
+                row!(Message {
+                    conversation_id: group.id,
+                    sender_type: "user",
+                    sender_id: "2",
+                    body: format!("{word} {n}"),
+                })
+            }))
+            .await?;
+        }
+    }
+
+    let hits = search_messages(&user(1), MessageSearch::new("harbour").limit(2)).await?;
+    assert_eq!(bodies(&hits), ["harbour 10099", "harbour 10098"]);
+
+    let next = search_messages(
+        &user(1),
+        MessageSearch::new("harbour").before(hits[1].id).limit(1),
+    )
+    .await?;
+    assert_eq!(bodies(&next), ["harbour 10097"]);
+
+    // Someone outside the group finds nothing.
+    let hits = search_messages(&user(3), MessageSearch::new("harbour")).await?;
+    assert!(hits.is_empty());
+
+    Ok(())
+}

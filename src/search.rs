@@ -109,7 +109,7 @@ pub async fn search_messages(
 
     let found = Message::query().filter(condition).limit(search.limit);
     let mut messages = match db::default_connection()?.driver() {
-        Driver::Postgres => newest_first_postgres(found, &search).await?,
+        Driver::Postgres => newest_first_postgres(found, matching(terms)?, &search).await?,
         _ => found.order_by(Message::id.desc()).get().await?,
     };
 
@@ -120,20 +120,26 @@ pub async fn search_messages(
     Ok(messages)
 }
 
-/// How many of the newest messages PostgreSQL checks one by one before it
-/// turns to the full-text index.
-const RECENT_WINDOW: u64 = 2_000;
+/// How many of the newest messages PostgreSQL looks through, step by step.
+/// Only a common word gets past the first step.
+const RECENT_WINDOWS: [u64; 3] = [2_000, 20_000, 200_000];
+
+/// A word in at least this many messages is common.
+const COMMON: u64 = 10_000;
 
 /// Runs a search on PostgreSQL, newest first.
 ///
 /// Left to itself, PostgreSQL walks back from the newest message until it
 /// has a page of matches. That is quick for common words, but for a rare one
 /// it reads the whole table. The full-text index is the reverse: quick for
-/// rare words, slow when it has to sort a million matches. So this walks
-/// back a fixed distance, which finds a page of any common word, and when
-/// that isn't enough lets the index find every match.
+/// rare words, slow when it has to sort a million matches. So this looks at
+/// the newest messages first, which often fills the page. If not, it counts
+/// matches up to [`COMMON`]. With fewer, the index finds them all. With
+/// more, it goes on looking at the newest messages, ten times as many at a
+/// time, and uses the index only when those don't fill the page either.
 async fn newest_first_postgres(
     found: db::Builder<Message>,
+    matching: Condition,
     search: &MessageSearch,
 ) -> laravel::Result<Vec<Message>> {
     db::transaction(async |tx| {
@@ -150,24 +156,41 @@ async fn newest_first_postgres(
         if let Some(before) = search.before {
             scope = scope.filter(Message::id.lt(before));
         }
-        let oldest_recent = scope
+
+        for window in RECENT_WINDOWS {
+            let oldest = scope
+                .clone()
+                .order_by(Message::id.desc())
+                .offset(window)
+                .limit(1)
+                .pluck(Message::id)
+                .await?
+                .pop();
+            let recent = match oldest {
+                Some(id) => found.clone().filter(Message::id.gt(id)),
+                None => found.clone(),
+            }
             .order_by(Message::id.desc())
-            .offset(RECENT_WINDOW)
-            .limit(1)
-            .pluck(Message::id)
-            .await?
-            .pop();
+            .get()
+            .await?;
 
-        let recent = match oldest_recent {
-            Some(id) => found.clone().filter(Message::id.gt(id)),
-            None => found.clone(),
-        }
-        .order_by(Message::id.desc())
-        .get()
-        .await?;
+            // Without an older message, that was all of them.
+            if oldest.is_none() || recent.len() as u64 >= search.limit {
+                return Ok(recent);
+            }
 
-        if oldest_recent.is_none() || recent.len() as u64 >= search.limit {
-            return Ok(recent);
+            if window == RECENT_WINDOWS[0] {
+                // Skipping all but one of them saves sending them here.
+                let common = Message::query()
+                    .filter(matching.clone())
+                    .offset(COMMON - 1)
+                    .limit(1)
+                    .pluck(Message::id)
+                    .await?;
+                if common.is_empty() {
+                    break;
+                }
+            }
         }
 
         // Ordering by an expression keeps the primary key from being walked

@@ -18,14 +18,9 @@ pub fn configure() -> ApplicationBuilder {
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
             ("CACHE_STORE", "memory"),
-            (
-                "DATABASE_URL",
-                concat!(
-                    "sqlite://",
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/storage/app/testing.sqlite?mode=rwc"
-                ),
-            ),
+            // One database per test. A file is lent to the next test while the
+            // last one may still hold its lock ("database is locked").
+            ("DATABASE_URL", "sqlite::memory:"),
             ("FEATURE_STORE", "memory"),
             ("INERTIA_SSR", "false"),
             ("MAIL_MAILER", "log"),

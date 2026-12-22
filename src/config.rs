@@ -13,6 +13,13 @@ pub struct ChatConfig {
     #[env("CHAT_TABLE_PREFIX", default = "")]
     pub table_prefix: String,
 
+    /// The name of the database connection the package's tables are on. It
+    /// is compiled in, as [`table_prefix`](Self::table_prefix) is; see
+    /// [`DATABASE_CONNECTION`](crate::DATABASE_CONNECTION) for the one in
+    /// use. Empty, the default, means the app's default connection.
+    #[env("CHAT_DATABASE_CONNECTION", default = "")]
+    pub database_connection: String,
+
     /// Who may remove someone else from a group: `leave_only` (nobody;
     /// members can only leave), `admins`, or `any_member`. With `admins`,
     /// only admins may add people too, so a removed member can't be
@@ -135,6 +142,36 @@ impl ChatConfig {
                 ),
             )),
         }
+    }
+
+    /// Refuses a [`database_connection`](Self::database_connection) that
+    /// isn't the one the app was built with, and one the app doesn't define.
+    pub(crate) fn check_connection(&self) -> laravel::Result<()> {
+        let built = crate::DATABASE_CONNECTION;
+        let set = self.database_connection.trim();
+
+        if !set.is_empty() && Some(set) != built {
+            let built = built.map_or("without one".to_owned(), |name| format!("with `{name}`"));
+            return Err(laravel::abort_with(
+                500,
+                format!(
+                    "CHAT_DATABASE_CONNECTION is `{set}`, but the app was built {built}. The connection is compiled in: set CHAT_DATABASE_CONNECTION where Cargo sees it, such as `[env]` in .cargo/config.toml, and build again."
+                ),
+            ));
+        }
+
+        if let Some(name) = built
+            && let Err(error) = crate::tables::connection()
+        {
+            return Err(laravel::abort_with(
+                500,
+                format!(
+                    "The chat tables are on the database connection `{name}` (CHAT_DATABASE_CONNECTION), which can't be used: {error}. Add it to the app's database configuration."
+                ),
+            ));
+        }
+
+        Ok(())
     }
 
     /// The checked [`search_language`](Self::search_language): letters,

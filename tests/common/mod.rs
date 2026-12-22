@@ -1,12 +1,16 @@
 #![allow(dead_code)]
+// clippy.toml keeps these out of the package; tests reach both databases.
+#![allow(clippy::disallowed_methods)]
 
 pub mod fuzz;
 
 use laravel::auth::{Authenticatable, RequestGuard};
+use laravel::config::database::ConnectionConfig;
+use laravel::db;
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
 use laravel::testing::prelude::*;
-use musonza_chat::{ChatServiceProvider, Messageable, ParticipantRef};
+use musonza_chat::{ChatServiceProvider, DATABASE_CONNECTION, Messageable, ParticipantRef};
 
 pub fn configure() -> ApplicationBuilder {
     // Set TEST_DATABASE_URL to run the tests on another database, such as
@@ -19,9 +23,20 @@ pub fn configure() -> ApplicationBuilder {
     // is locked".
     let url = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".into());
 
+    // Built with CHAT_DATABASE_CONNECTION, the chat tables go on a database of
+    // their own, and the app's has none of them. A query on the wrong one fails.
+    let chat = std::env::var("TEST_CHAT_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".into());
+
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", url)
+        .with_config(move |config, _| {
+            if let Some(name) = DATABASE_CONNECTION {
+                config
+                    .database
+                    .add_connection(name, ConnectionConfig::new(chat));
+            }
+        })
         .with_providers(|providers| {
             providers.add(ChatServiceProvider);
         })
@@ -30,6 +45,14 @@ pub fn configure() -> ApplicationBuilder {
 
 pub fn create() -> Application {
     configure().create()
+}
+
+/// The connection the chat tables are on.
+pub fn chat_connection() -> laravel::Result<db::Connection> {
+    match DATABASE_CONNECTION {
+        Some(name) => db::connection(name),
+        None => db::default_connection(),
+    }
 }
 
 pub fn user(id: i64) -> ParticipantRef {

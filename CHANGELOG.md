@@ -21,6 +21,11 @@ Each new `laravel-rust` minor version means a new minor version here.
   `.cargo/config.toml`), before the first migration. The app refuses to start
   when the value at run time is a different one. `TABLE_PREFIX` has the prefix
   in use.
+- `CHAT_DATABASE_CONNECTION` puts the package's tables on a database
+  connection of their own, for apps that want chat in another database. It is
+  read when the app is built, as `CHAT_TABLE_PREFIX` is, and the app refuses
+  to start when the value at run time is a different one or the app defines
+  no such connection. `DATABASE_CONNECTION` has the one in use.
 - Participants can have any id: `ParticipantRef::id` is now a
   `ParticipantId`, stored as text, so integer keys, UUIDs and string ids
   (a CRM contact, a Slack member, a phone number) all work, and a

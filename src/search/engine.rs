@@ -11,7 +11,7 @@ use laravel::time::Timestamp;
 
 use crate::ParticipantRef;
 use crate::models::{Message, Participant};
-use crate::tables::prefixed;
+use crate::tables::{self, prefixed};
 
 /// A search engine for messages, such as OpenSearch, Meilisearch or a
 /// service of your own. Register one with
@@ -302,7 +302,7 @@ pub(super) async fn scopes(
     who: &ParticipantRef,
     conversation_id: Option<i64>,
 ) -> laravel::Result<Vec<SearchScope>> {
-    let mut memberships = db::table(prefixed!("participants"))
+    let mut memberships = tables::table(prefixed!("participants"))
         .select(["conversation_id", "cleared_through_message_id"])
         .filter(Participant::of(who));
     if let Some(conversation_id) = conversation_id {

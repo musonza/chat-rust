@@ -1,9 +1,10 @@
 //! Where a page of a list starts, for lists that aren't ordered by id.
 
+use crate::tables;
 use std::fmt;
 use std::str::FromStr;
 
-use laravel::db::{self, Condition, Driver};
+use laravel::db::{Condition, Driver};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -34,7 +35,7 @@ impl ConversationCursor {
     /// Those without messages are first on PostgreSQL and last elsewhere,
     /// which is how each database sorts null.
     pub(crate) fn rest(&self) -> laravel::Result<Condition> {
-        let nulls_first = db::default_connection()?.driver() == Driver::Postgres;
+        let nulls_first = tables::connection()?.driver() == Driver::Postgres;
         let lower_id = Conversation::id.lt(self.id);
 
         Ok(match self.last_message_at {

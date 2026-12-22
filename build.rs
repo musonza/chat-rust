@@ -20,6 +20,7 @@ const TABLES: [&str; 10] = [
 const MAX_PREFIX: usize = 24;
 
 fn main() {
+    println!("cargo::rerun-if-env-changed=CHAT_DATABASE_CONNECTION");
     println!("cargo::rerun-if-changed=database/migrations");
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=CHAT_TABLE_PREFIX");
@@ -37,11 +38,25 @@ fn main() {
         return;
     }
 
+    let connection = std::env::var("CHAT_DATABASE_CONNECTION").unwrap_or_default();
+    let connection = connection.trim();
+    if !connection
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        println!(
+            "cargo::error=CHAT_DATABASE_CONNECTION must be the name of a database connection, in \
+             letters, digits, `_` and `-`, not `{connection}`"
+        );
+        return;
+    }
+
     println!("cargo::rustc-env=MUSONZA_CHAT_TABLE_PREFIX={prefix}");
+    println!("cargo::rustc-env=MUSONZA_CHAT_CONNECTION={connection}");
     let out = std::env::var("OUT_DIR").expect("Cargo sets OUT_DIR");
     std::fs::write(
-        Path::new(&out).join("table_names.rs"),
-        with_table_name(prefix),
+        Path::new(&out).join("with_table.rs"),
+        with_table(prefix, connection),
     )
     .expect("OUT_DIR is writable");
 }
@@ -56,17 +71,22 @@ fn is_valid(prefix: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// The `with_table_name!` macro. `#[model]` only takes a table name that is
-/// written out, so `with_table_name!("messages", define)` calls `define!` with
-/// the full name as a literal. The struct has to be written in `define!`
-/// itself: `#[model]` doesn't compile when it and the fields come from
-/// different macros.
-fn with_table_name(prefix: &str) -> String {
-    let mut code = String::from("macro_rules! with_table_name {\n");
+/// The `with_table!` macro. `#[model]` only takes a table and a connection
+/// that are written out, so `with_table!("messages", define)` calls `define!`
+/// with both, as `#[model]` takes them. The struct has to be written in
+/// `define!` itself: `#[model]` doesn't compile when it and the fields come
+/// from different macros.
+fn with_table(prefix: &str, connection: &str) -> String {
+    let connection = match connection {
+        "" => String::new(),
+        name => format!(", connection = \"{name}\""),
+    };
+
+    let mut code = String::from("macro_rules! with_table {\n");
     for table in TABLES {
         writeln!(
             code,
-            "    ({table:?}, $define:ident) => {{ $define! {{ \"{prefix}{table}\" }} }};"
+            "    ({table:?}, $define:ident) => {{ $define! {{ table = \"{prefix}{table}\"{connection} }} }};"
         )
         .expect("writing to a String cannot fail");
     }

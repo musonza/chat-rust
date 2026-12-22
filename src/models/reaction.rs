@@ -2,14 +2,14 @@ use laravel::db::Condition;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-use crate::tables::with_table_name;
+use crate::tables::with_table;
 use crate::{Messageable, ParticipantRef};
 
 macro_rules! reaction {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// One participant's reaction to a message, such as an emoji. Each
         /// participant can leave each reaction once per message.
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct Reaction {
             /// Primary key.
             pub id: i64,
@@ -28,7 +28,7 @@ macro_rules! reaction {
         }
     };
 }
-with_table_name!("reactions", reaction);
+with_table!("reactions", reaction);
 
 impl Reaction {
     /// Who reacted.

@@ -6,13 +6,13 @@ use laravel::time::Timestamp;
 use crate::broadcasting::dispatch;
 use crate::events::{MessagePinned, MessageUnpinned};
 use crate::models::{Conversation, Message};
-use crate::tables::with_table_name;
+use crate::tables::with_table;
 use crate::{ChatError, MessagePage, Messageable, ParticipantRef};
 
 macro_rules! message_pin {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// A message pinned in its conversation, for everyone in it.
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct MessagePin {
             /// The row's id.
             pub id: i64,
@@ -31,7 +31,7 @@ macro_rules! message_pin {
         }
     };
 }
-with_table_name!("message_pins", message_pin);
+with_table!("message_pins", message_pin);
 
 impl MessagePin {
     /// Who pinned the message.

@@ -1,3 +1,4 @@
+use crate::tables;
 use laravel::db;
 use laravel::model::create;
 
@@ -136,7 +137,7 @@ impl NewConversation {
             None
         };
 
-        let result = db::transaction(async |_| {
+        let result = tables::transaction(async |_| {
             let conversation = create!(Conversation {
                 name: self.name.clone(),
                 private: self.private,

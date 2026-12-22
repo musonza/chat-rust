@@ -2,14 +2,14 @@ use laravel::db::Condition;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-use crate::tables::with_table_name;
+use crate::tables::with_table;
 use crate::{Messageable, ParticipantRef};
 
 macro_rules! presence {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// When a participant was last seen, across all their conversations. One row
         /// per participant, kept by [`crate::presence`].
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct Presence {
             /// The row's id.
             pub id: i64,
@@ -28,7 +28,7 @@ macro_rules! presence {
         }
     };
 }
-with_table_name!("presences", presence);
+with_table!("presences", presence);
 
 impl Presence {
     /// Who the row is about.

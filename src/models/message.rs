@@ -14,18 +14,18 @@ use crate::events::{
 use crate::models::{
     Attachment, Mention, MessageDeletion, MessageFlag, MessagePin, Participant, Reaction,
 };
-use crate::tables::{Sql, prefixed, with_table_name};
+use crate::tables::{self, Sql, prefixed, with_table};
 use crate::{ChatConfig, ChatError, FlaggedCursor, Messageable, ParticipantRef};
 
 macro_rules! message {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// A message in a conversation. Load messages through [`Conversation`]
         /// methods such as [`Conversation::messages_for`], which leave out what the
         /// reader deleted or cleared and decrypt bodies.
         ///
         /// [`Conversation`]: crate::Conversation
         /// [`Conversation::messages_for`]: crate::Conversation::messages_for
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct Message {
             /// Primary key. Ids grow with time, so they double as the paging cursor
             /// and the read watermark.
@@ -74,7 +74,7 @@ macro_rules! message {
         }
     };
 }
-with_table_name!("messages", message);
+with_table!("messages", message);
 
 /// A message with how many people flagged it, for a moderation queue.
 #[derive(Clone, Debug, Serialize)]
@@ -239,7 +239,7 @@ impl Message {
             return Ok(HashMap::new());
         }
 
-        let rows: Vec<ReplyCountRow> = db::table(prefixed!("messages"))
+        let rows: Vec<ReplyCountRow> = tables::table(prefixed!("messages"))
             .select(("reply_to_id", db::col("*").count().alias("replies")))
             .filter(
                 db::col("reply_to_id").is_in(message_ids.to_vec()) & db::col("unsent_at").is_null(),
@@ -436,7 +436,7 @@ impl Message {
             "count(case when messageable_type = {kind} and messageable_id = {id} then 1 end)"
         );
         // Most used first, then the one that appeared first.
-        let rows: Vec<ReactionRow> = db::table(prefixed!("reactions"))
+        let rows: Vec<ReactionRow> = tables::table(prefixed!("reactions"))
             .select((
                 "message_id",
                 "reaction",
@@ -610,7 +610,7 @@ impl Message {
         let unsent_at = self.unsent_at.unwrap_or(now);
         let removed_at = removed.then_some(now);
 
-        db::transaction(async |_| {
+        tables::transaction(async |_| {
             update!(self {
                 body: "",
                 is_encrypted: false,
@@ -718,7 +718,7 @@ impl Message {
 
     /// A subquery of the ids of the messages `who` deleted for themselves.
     pub(crate) fn deleted_ids_for(who: &ParticipantRef) -> db::Builder {
-        db::table(prefixed!("message_deletions"))
+        tables::table(prefixed!("message_deletions"))
             .select(["message_id"])
             .filter(
                 db::col("messageable_type").eq(who.kind.as_str())
@@ -753,7 +753,7 @@ impl Message {
             return Ok(false);
         }
 
-        let created = db::transaction(async |_| {
+        let created = tables::transaction(async |_| {
             self.lock_flags().await?;
             create!(MessageFlag {
                 message_id: self.id,
@@ -819,7 +819,7 @@ impl Message {
     pub async fn unflag(&self, who: &impl Messageable) -> laravel::Result<bool> {
         let who = who.participant_ref();
 
-        let deleted = db::transaction(async |_| {
+        let deleted = tables::transaction(async |_| {
             self.lock_flags().await?;
             let deleted = MessageFlag::query()
                 .filter(MessageFlag::message_id.eq(self.id) & MessageFlag::by(&who))

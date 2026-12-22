@@ -23,7 +23,7 @@ use serde::Serialize;
 
 use crate::events::PresenceChanged;
 use crate::models::{Participant, Presence};
-use crate::tables::{Sql, prefixed};
+use crate::tables::{self, Sql, prefixed};
 use crate::{ChatConfig, Messageable, ParticipantRef};
 
 /// What others see of one person's presence.
@@ -351,14 +351,14 @@ async fn contacts_among(
     viewer: &ParticipantRef,
     people: Condition,
 ) -> laravel::Result<BTreeSet<ParticipantRef>> {
-    let shared = db::table(prefixed!("participants"))
+    let shared = tables::table(prefixed!("participants"))
         .select(["conversation_id"])
         .filter(
             db::col("messageable_type").eq(viewer.kind.as_str())
                 & db::col("messageable_id").eq(viewer.id.as_str()),
         );
 
-    let rows: Vec<WhoRow> = db::table(prefixed!("participants"))
+    let rows: Vec<WhoRow> = tables::table(prefixed!("participants"))
         .select(["messageable_type", "messageable_id"])
         .distinct()
         .filter(db::col("conversation_id").is_in(shared) & people)

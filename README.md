@@ -42,6 +42,10 @@ CHAT_TABLE_PREFIX = "support_chat_"
 
 Table names are compiled into the app, so set this where Cargo sees it, not in `.env`. If the running app has a different value from the one it was built with, it refuses to start. The prefix can have up to 24 lowercase letters, digits and `_`, and can't start with a digit. To change it later, rename the tables and indexes yourself in a migration. SQL in your own code can use `musonza_chat::TABLE_PREFIX`.
 
+### A separate database
+
+The package uses the app's default database connection. To keep the chat tables in another database, define a connection in the app's database configuration and name it in `CHAT_DATABASE_CONNECTION`, in `.cargo/config.toml` like the prefix. A transaction can't cover both databases, and neither can a join. See [Use a separate database](https://musonza.github.io/chat-rust/getting-started/installation.html#use-a-separate-database-optional).
+
 ### Participants
 
 Make your user model a participant:

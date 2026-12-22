@@ -11,17 +11,17 @@ use crate::events::{
     ParticipantsLeft, ParticipantsMentioned,
 };
 use crate::models::{Attachment, Mention, Message, Participant, ReplyPreview};
-use crate::tables::{Sql, with_table_name};
+use crate::tables::{self, Sql, with_table};
 use crate::{
     ChatConfig, ChatError, ConversationCursor, MemberRemoval, Messageable, OutgoingMessage,
     ParticipantRef, Role,
 };
 
 macro_rules! conversation {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// A conversation: a direct one between exactly two participants, or a
         /// group whose members can change. Members are [`Participant`] rows.
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct Conversation {
             /// Primary key.
             pub id: i64,
@@ -45,7 +45,7 @@ macro_rules! conversation {
         }
     };
 }
-with_table_name!("conversations", conversation);
+with_table!("conversations", conversation);
 
 #[derive(Debug, db::FromRow)]
 struct IdRow {
@@ -315,7 +315,7 @@ impl Conversation {
 
         let found = crate::participants::check(people).await?;
         let added =
-            db::transaction(async |_| self.insert_participants(people, &found).await).await?;
+            tables::transaction(async |_| self.insert_participants(people, &found).await).await?;
 
         if !added.is_empty() {
             dispatch(ParticipantsJoined {
@@ -598,7 +598,7 @@ impl Conversation {
 
         let files = crate::attachments::store_all(self.id, &message.attachments).await?;
 
-        let saved = db::transaction(async |_| {
+        let saved = tables::transaction(async |_| {
             // One send at a time per conversation, from before the message
             // gets its id until it commits. Otherwise a message could commit
             // after one with a higher id, which leaves `last_message_id` on

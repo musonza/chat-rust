@@ -23,7 +23,7 @@ mod indexing;
 use laravel::db::{self, Condition, Driver};
 
 use crate::models::{Conversation, Message, MessagePage, Participant};
-use crate::tables::prefixed;
+use crate::tables::{self, prefixed};
 use crate::{ChatConfig, ChatError, Messageable, ParticipantRef};
 
 pub use engine::{
@@ -139,7 +139,7 @@ pub async fn search_messages(
     condition &= matching(terms)?;
 
     let found = Message::query().filter(condition).limit(search.limit);
-    let mut messages = match db::default_connection()?.driver() {
+    let mut messages = match tables::connection()?.driver() {
         Driver::Postgres => newest_first_postgres(found, matching(terms)?, &search).await?,
         _ => found.order_by(Message::id.desc()).get().await?,
     };
@@ -212,7 +212,7 @@ async fn newest_first_postgres(
     matching: Condition,
     search: &MessageSearch,
 ) -> laravel::Result<Vec<Message>> {
-    db::transaction(async |tx| {
+    tables::transaction(async |tx| {
         // Plan for the words given. A plan PostgreSQL reuses for any words
         // can't tell rare ones from common ones.
         tx.query("set local plan_cache_mode = force_custom_plan")
@@ -306,7 +306,7 @@ fn visible_in(participant: &Participant) -> Condition {
 async fn visible_everywhere(who: &impl Messageable) -> laravel::Result<Condition> {
     let me = who.participant_ref();
 
-    let never_cleared = db::table(prefixed!("participants"))
+    let never_cleared = tables::table(prefixed!("participants"))
         .select(["conversation_id"])
         .filter(
             db::col("messageable_type").eq(me.kind.as_str())
@@ -329,7 +329,7 @@ async fn visible_everywhere(who: &impl Messageable) -> laravel::Result<Condition
 fn matching(terms: &str) -> laravel::Result<Condition> {
     let column = db::col(prefixed!("messages.body"));
 
-    Ok(match db::default_connection()?.driver() {
+    Ok(match tables::connection()?.driver() {
         Driver::Postgres => {
             let config = laravel::config().section::<ChatConfig>().clone();
             let language = config.search_language()?;

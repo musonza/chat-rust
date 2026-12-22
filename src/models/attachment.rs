@@ -5,14 +5,14 @@ use laravel::storage::{self, Disk};
 use laravel::time::{Timestamp, ToSpan};
 
 use crate::ChatConfig;
-use crate::tables::with_table_name;
+use crate::tables::with_table;
 
 macro_rules! attachment {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// A file sent with a message, kept on a storage disk. Clients get it
         /// through a signed, expiring link from [`url`](Self::url), or through the
         /// members-only download route.
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct Attachment {
             /// The attachment's id.
             pub id: i64,
@@ -42,7 +42,7 @@ macro_rules! attachment {
         }
     };
 }
-with_table_name!("attachments", attachment);
+with_table!("attachments", attachment);
 
 /// The image formats shown inline, found by reading the file. SVG isn't
 /// one, since an SVG can carry scripts.

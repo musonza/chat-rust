@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use laravel::db::{self, Condition};
 use serde::Serialize;
 
-use crate::tables::{Sql, prefixed};
+use crate::tables::{self, Sql, prefixed};
 use crate::{Conversation, ConversationCursor, Messageable, Participant};
 
 /// Which conversations [`inbox`] lists.
@@ -90,7 +90,7 @@ pub async fn inbox(
             continue;
         }
 
-        let mine = db::table(prefixed!("participants"))
+        let mine = tables::table(prefixed!("participants"))
             .select(["conversation_id"])
             .filter(
                 db::col("messageable_type").eq(who.kind.as_str())

@@ -56,7 +56,7 @@ use laravel::time::SignedDuration;
 use crate::bots::Bots;
 use crate::events::MessageSent;
 use crate::models::{Conversation, Message, Participant};
-use crate::tables::{Sql, prefixed};
+use crate::tables::{self, Sql, prefixed};
 use crate::{ChatConfig, DetailsMap, MAX_UNREAD_COUNT, ParticipantRef, participant_details};
 
 /// How many of the unread messages [`UnreadMessages::messages`] holds at most.
@@ -414,7 +414,7 @@ impl NotifyUnread {
 fn due(message: &Message) -> db::Builder<Participant> {
     let id = message.id;
     let now = laravel::now().timestamp();
-    let mentioned = db::table(prefixed!("mentions as x")).filter(
+    let mentioned = tables::table(prefixed!("mentions as x")).filter(
         db::col("x.messageable_type").eq(db::col(prefixed!("participants.messageable_type")))
             & db::col("x.messageable_id").eq(db::col(prefixed!("participants.messageable_id")))
             & db::col("x.conversation_id").eq(db::col(prefixed!("participants.conversation_id")))
@@ -522,7 +522,7 @@ impl Batch {
         };
 
         let people: Vec<ParticipantRef> = members.iter().map(Participant::who).collect();
-        let deleted: Vec<DeletedRow> = db::table(prefixed!("message_deletions"))
+        let deleted: Vec<DeletedRow> = tables::table(prefixed!("message_deletions"))
             .select(["message_id", "messageable_type", "messageable_id"])
             .filter(
                 db::col("message_id").is_in(recent.iter().map(|(id, _)| *id).collect::<Vec<_>>())
@@ -554,7 +554,7 @@ impl Batch {
             batch.unread.insert(member.id, unread);
         }
 
-        let mentioned: Vec<MentionedRow> = db::table(prefixed!("mentions"))
+        let mentioned: Vec<MentionedRow> = tables::table(prefixed!("mentions"))
             .select((
                 "messageable_type",
                 "messageable_id",

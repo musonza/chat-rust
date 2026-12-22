@@ -5,13 +5,13 @@ use laravel::model::{model, row};
 use laravel::time::Timestamp;
 
 use crate::models::{Conversation, Message, MessagePage, Participant};
-use crate::tables::{Sql, prefixed, with_table_name};
+use crate::tables::{self, Sql, prefixed, with_table};
 use crate::{Messageable, ParticipantRef};
 
 macro_rules! mention {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// One participant mentioned in one message.
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct Mention {
             /// The row's id.
             pub id: i64,
@@ -30,7 +30,7 @@ macro_rules! mention {
         }
     };
 }
-with_table_name!("mentions", mention);
+with_table!("mentions", mention);
 
 impl Mention {
     /// Who is mentioned.
@@ -143,7 +143,7 @@ impl Conversation {
 
 /// The ids of messages in a conversation that mention `who`.
 fn mentioned_ids(who: &ParticipantRef, conversation_id: i64) -> laravel::db::Builder {
-    laravel::db::table(prefixed!("mentions"))
+    tables::table(prefixed!("mentions"))
         .select(["message_id"])
         .filter(
             laravel::db::col("messageable_type").eq(who.kind.as_str())

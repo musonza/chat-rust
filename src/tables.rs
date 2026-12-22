@@ -1,13 +1,24 @@
-//! The names of the package's tables, and raw SQL that uses them.
+//! The names of the package's tables, the database connection they are on,
+//! and raw SQL that uses them. Every query of the package gets both from here.
 //!
-//! Table names are fixed when the crate compiles, because the framework's
+//! Both are fixed when the crate compiles, because the framework's
 //! `#[model]` takes them as literals. `build.rs` reads `CHAT_TABLE_PREFIX`
-//! and generates `with_table_name!`, which calls another macro with the full
-//! name of a table, for that macro to write into `#[model]`.
+//! and `CHAT_DATABASE_CONNECTION` and generates `with_table!`, which calls
+//! another macro with the options to write into `#[model]`.
+//!
+//! `clippy.toml` refuses the framework's own `db::table`, `db::transaction`
+//! and so on, which would use the app's default connection.
 
 use std::borrow::Cow;
 
-use laravel::db::{self, AssertSqlSafe, Driver, Query, Value};
+use laravel::db::{self, AssertSqlSafe, Connection, Driver, Query, Transaction, Value};
+
+/// The full name of a table or index, such as `prefixed!("messages")`.
+macro_rules! prefixed {
+    ($name:literal) => {
+        concat!(env!("MUSONZA_CHAT_TABLE_PREFIX"), $name)
+    };
+}
 
 /// What the name of every table and index of the package starts with:
 /// `chat_`, unless `CHAT_TABLE_PREFIX` was set when the app was built. Use it
@@ -18,19 +29,103 @@ use laravel::db::{self, AssertSqlSafe, Driver, Query, Value};
 /// migration.
 pub const TABLE_PREFIX: &str = env!("MUSONZA_CHAT_TABLE_PREFIX");
 
+/// The database connection the package's tables are on, or `None` for the
+/// app's default one. It is `CHAT_DATABASE_CONNECTION` as it was when the app
+/// was built, and set in the same way as [`TABLE_PREFIX`].
+pub const DATABASE_CONNECTION: Option<&str> = {
+    let name = env!("MUSONZA_CHAT_CONNECTION");
+
+    if name.is_empty() { None } else { Some(name) }
+};
+
+/// The connection the package's tables are on.
+#[track_caller]
+#[expect(clippy::disallowed_methods, reason = "the one place that chooses")]
+pub(crate) fn connection() -> laravel::Result<Connection> {
+    match DATABASE_CONNECTION {
+        Some(name) => db::connection(name),
+        None => db::default_connection(),
+    }
+}
+
+/// `db::table`, on the package's connection. Takes a `prefixed!` name.
+#[expect(clippy::disallowed_methods, reason = "the one place that chooses")]
+pub(crate) fn table(name: &'static str) -> db::Builder {
+    let query = db::table(name);
+
+    match DATABASE_CONNECTION {
+        Some(connection) => query.connection(connection),
+        None => query,
+    }
+}
+
+/// `db::transaction`, on the package's connection.
+pub(crate) async fn transaction<T>(
+    callback: impl AsyncFnOnce(&mut Transaction<'_>) -> laravel::Result<T>,
+) -> laravel::Result<T> {
+    connection()?.transaction(callback).await
+}
+
+/// Runs a migration of the package. `tx` is the framework's transaction, on
+/// the connection being migrated. The tables may belong on another one, and
+/// then the migration runs there and is recorded there too, in a table of the
+/// package's own. So `migrate:fresh`, which empties only the app's database,
+/// or a second app on the same chat database doesn't run it again.
+#[expect(clippy::disallowed_methods, reason = "compares the two connections")]
+pub(crate) async fn migrate(
+    tx: &mut Transaction<'_>,
+    file: &str,
+    migration: impl AsyncFnOnce(&mut Transaction<'_>) -> laravel::Result<()>,
+) -> laravel::Result<()> {
+    let connection = connection()?;
+    if connection.name() == db::default_connection()?.name() {
+        return migration(tx).await;
+    }
+
+    let record = prefixed!("migrations");
+    if !connection.schema().has_table(record).await? {
+        connection
+            .schema()
+            .create(record, |table| {
+                table.id();
+                table.string("migration").unique();
+            })
+            .await?;
+    }
+
+    let name = std::path::Path::new(file)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or(file)
+        .to_owned();
+    connection
+        .transaction(async |tx| {
+            let ran = table(record)
+                .filter(db::col("migration").eq(name.as_str()))
+                .exists()
+                .await?;
+            if ran {
+                return Ok(());
+            }
+
+            migration(tx).await?;
+            Sql::new("INSERT INTO chat_migrations (migration) VALUES ({name})")
+                .bind("name", name.as_str())
+                .query()?
+                .insert()
+                .await?;
+
+            Ok(())
+        })
+        .await
+}
+
 /// The prefix the package's SQL is written with.
 const DEFAULT_PREFIX: &str = "chat_";
 
-include!(concat!(env!("OUT_DIR"), "/table_names.rs"));
+include!(concat!(env!("OUT_DIR"), "/with_table.rs"));
 
-/// The full name of a table or index, such as `prefixed!("messages")`.
-macro_rules! prefixed {
-    ($name:literal) => {
-        concat!(env!("MUSONZA_CHAT_TABLE_PREFIX"), $name)
-    };
-}
-
-pub(crate) use {prefixed, with_table_name};
+pub(crate) use {prefixed, with_table};
 
 /// Replaces the default prefix in `sql`, wherever a name starts with it.
 pub(crate) fn with_prefix(sql: &str) -> Cow<'_, str> {
@@ -96,10 +191,10 @@ impl<'a> Sql<'a> {
         self
     }
 
-    /// The query, on the default connection.
+    /// The query, on the package's connection.
     #[track_caller]
     pub(crate) fn query(self) -> laravel::Result<Query<'static>> {
-        let connection = db::default_connection()?;
+        let connection = connection()?;
         let numbered = connection.driver() == Driver::Postgres;
         let (sql, values) = self.compile(numbered)?;
 

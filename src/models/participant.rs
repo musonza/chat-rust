@@ -4,14 +4,14 @@ use laravel::db::{Condition, values};
 use laravel::model::{model, update};
 use laravel::time::Timestamp;
 
-use crate::tables::with_table_name;
+use crate::tables::with_table;
 use crate::{Messageable, ParticipantRef, Role};
 
 macro_rules! participant {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// One member's place in one conversation, with their own read position,
         /// cleared history and archive state.
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct Participant {
             /// Primary key.
             pub id: i64,
@@ -59,7 +59,7 @@ macro_rules! participant {
         }
     };
 }
-with_table_name!("participants", participant);
+with_table!("participants", participant);
 
 impl Participant {
     /// Who this member is.

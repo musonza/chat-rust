@@ -3,13 +3,12 @@
 
 mod common;
 
-use laravel::db;
 use laravel::testing::prelude::*;
-use musonza_chat::TABLE_PREFIX;
+use musonza_chat::{DATABASE_CONNECTION, TABLE_PREFIX};
 
 #[laravel::test(app = common::create)]
 async fn every_table_and_index_has_the_prefix(_app: Application) -> laravel::Result<()> {
-    let connection = db::default_connection()?;
+    let connection = common::chat_connection()?;
     // These two are the framework's: the migrations that ran, and on
     // PostgreSQL its note about the test database.
     let tables: Vec<String> = connection
@@ -20,7 +19,13 @@ async fn every_table_and_index_has_the_prefix(_app: Application) -> laravel::Res
         .map(|table| table.name)
         .filter(|name| name != "migrations" && name != "refreshed_database")
         .collect();
-    assert_eq!(tables.len(), 10, "{tables:?}");
+    // On a connection of their own, they come with a record of migrations.
+    let expected = if DATABASE_CONNECTION.is_some() {
+        11
+    } else {
+        10
+    };
+    assert_eq!(tables.len(), expected, "{tables:?}");
 
     for table in tables {
         assert!(table.starts_with(TABLE_PREFIX), "{table}");

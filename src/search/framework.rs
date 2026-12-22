@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use super::engine::{EngineQuery, MessageDocument, MessageSearchEngine, SearchScope};
-use crate::tables::with_table_name;
+use crate::tables::with_table;
 
 /// Searches messages with the application's `SEARCH_ENGINE`: Meilisearch,
 /// Typesense, or an engine registered with `app.search().extend(..)` that
@@ -45,12 +45,12 @@ const MAX_ASK: u64 = 500;
 const MAX_TYPESENSE_LIST: usize = 2_000;
 
 macro_rules! searchable_message {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// The columns of `chat_messages` that search needs. This is a model of its
         /// own because the framework sends every write through a searchable model to
         /// `SEARCH_ENGINE`. Nothing is written through this one, so messages go
         /// there only when [`LaravelSearch`] syncs them.
-        #[model(table = $table, searchable(document = SearchDocument))]
+        #[model($($options)*, searchable(document = SearchDocument))]
         pub struct SearchableMessage {
             pub id: i64,
             pub conversation_id: i64,
@@ -60,7 +60,7 @@ macro_rules! searchable_message {
         }
     };
 }
-with_table_name!("messages", searchable_message);
+with_table!("messages", searchable_message);
 
 /// What the engine stores. `message_id` repeats the id as a number, since
 /// Typesense keeps keys as text and can't order by them.

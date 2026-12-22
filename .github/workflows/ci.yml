@@ -39,18 +39,23 @@ jobs:
       - run: cargo clippy --all-targets --locked --features laravel-search -- -D warnings
 
   test:
-    name: test (${{ matrix.database }}${{ matrix.prefix && ', other table prefix' }})
+    name: test (${{ matrix.database }}${{ matrix.prefix && ', other table prefix' }}${{ matrix.connection && ', chat on its own database' }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         database: [sqlite, postgres]
         prefix: [""]
-        # The prefix is compiled in, so testing another one takes a build of
-        # its own. Postgres also has the raw SQL that SQLite skips.
+        connection: [""]
+        # Both are compiled in, so testing another one takes a build of its
+        # own. Postgres also has the raw SQL that SQLite skips.
         include:
           - database: postgres
             prefix: support_chat_
+          # The app on SQLite and the chat tables on Postgres: a query on the
+          # wrong one finds no table, or the wrong kind of SQL.
+          - database: sqlite
+            connection: chat
     services:
       postgres:
         image: postgres:17
@@ -75,6 +80,11 @@ jobs:
       - name: Use another table prefix
         if: matrix.prefix
         run: echo "CHAT_TABLE_PREFIX=${{ matrix.prefix }}" >> "$GITHUB_ENV"
+      - name: Put the chat tables on a database of their own
+        if: matrix.connection
+        run: |
+          echo "CHAT_DATABASE_CONNECTION=${{ matrix.connection }}" >> "$GITHUB_ENV"
+          echo "TEST_CHAT_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/chat_test" >> "$GITHUB_ENV"
       - run: cargo test --locked --features laravel-search
 
   search:

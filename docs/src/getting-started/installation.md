@@ -51,6 +51,49 @@ The tables are then `support_chat_messages` and so on, and their indexes follow.
 
 The prefix can have up to 24 lowercase letters, digits and `_`, and can't start with a digit. In SQL of your own, use `musonza_chat::TABLE_PREFIX`. These docs use the default names.
 
+## Use a separate database (optional)
+
+The package uses the app's default database connection, which suits most apps. To keep the chat tables in another database, add a connection for it:
+
+```rust
+// src/config/database.rs
+use laravel::config::database::{ConnectionConfig, Database};
+use laravel::config::{self, Env};
+
+#[config::section]
+fn database(env: &Env) -> Database {
+    let mut database = Database::from_env(env);
+
+    if let Some(url) = env.get::<String>("CHAT_DATABASE_URL") {
+        database.add_connection("chat", ConnectionConfig::new(url));
+    }
+
+    database
+}
+```
+
+Then name it, before you first run the migrations:
+
+```toml
+# .cargo/config.toml
+[env]
+CHAT_DATABASE_CONNECTION = "chat"
+```
+
+Like the table prefix, the name is compiled in, so set it where Cargo sees it and use the same one for every build. The URL is read when the app starts, so each environment can have its own. The app refuses to start if it doesn't define the connection.
+
+The chat database has to exist; `laravel migrate` then creates the chat tables there along with your app's own. The chat database keeps its own record of the package's migrations, in `chat_migrations`. So `migrate:fresh`, which empties only the app's database, leaves the chat tables and messages alone.
+
+Know what you give up:
+
+- **No shared transaction.** If your code sends a message inside a transaction on the app's database and that is rolled back, the message stays, but its broadcasts, bot replies and notifications don't go out. Send messages after the transaction commits.
+- **No joins** between your tables and the chat tables in SQL.
+- **Changing it later doesn't move anything.** Copy the tables yourself.
+
+In tests with `refresh_database`, either keep both databases in memory (`sqlite::memory:`), or run the migrations once on the test databases first. `refresh_database` prepares only the app's own database, and rolls back what a test does in the others.
+
+In code of your own, `musonza_chat::DATABASE_CONNECTION` is the name in use, if any.
+
 ## Run the migrations
 
 ```shell

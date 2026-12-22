@@ -127,6 +127,7 @@ async fn bots_still_reply(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test(app = create)]
+#[expect(clippy::disallowed_methods, reason = "an app's own transaction")]
 async fn a_surrounding_transaction_still_succeeds(_app: Application) -> laravel::Result<()> {
     let conversation = db::transaction(async |_| {
         let mut conversation = NewConversation::direct(&user(1), &ParticipantRef::new("bot", 1))

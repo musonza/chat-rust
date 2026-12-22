@@ -1,0 +1,14 @@
+# The package's tables can be on a connection of their own. These would use the
+# app's default one instead.
+disallowed-methods = [
+    { path = "laravel::db::table", replacement = "crate::tables::table" },
+    { path = "laravel::db::transaction", replacement = "crate::tables::transaction" },
+    { path = "laravel::db::default_connection", replacement = "crate::tables::connection" },
+    { path = "laravel::db::connection", replacement = "crate::tables::connection" },
+    { path = "laravel::db::begin", replacement = "crate::tables::transaction" },
+    { path = "laravel::db::transaction_with_attempts", replacement = "crate::tables::transaction" },
+    { path = "laravel::db::in_transaction", reason = "asks about the app's default connection" },
+]
+disallowed-macros = [
+    { path = "laravel::db::query", replacement = "crate::tables::Sql" },
+]

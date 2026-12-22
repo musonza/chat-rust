@@ -155,7 +155,7 @@ async fn like_wildcards_are_plain_text(_app: Application) -> laravel::Result<()>
     conversation.send(&user(2), "nothing to see").await?;
 
     let hits = search_messages(&user(1), MessageSearch::new("%")).await?;
-    let driver = laravel::db::default_connection()?.driver();
+    let driver = common::chat_connection()?.driver();
     if driver == laravel::db::Driver::Sqlite {
         assert_eq!(bodies(&hits), ["50% off today"]);
     }

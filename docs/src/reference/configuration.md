@@ -1,12 +1,13 @@
 # Configuration
 
-The package reads these from the environment (your `.env`) when the app starts, except [the table prefix](#database), which is read when the app is built. All are optional. In code, `laravel::config().section::<ChatConfig>()` gives you the parsed values.
+The package reads these from the environment (your `.env`) when the app starts, except [the two about the database](#database), which are read when the app is built. All are optional. In code, `laravel::config().section::<ChatConfig>()` gives you the parsed values.
 
 ## Database
 
 | Variable | Default | Does |
 | --- | --- | --- |
 | `CHAT_TABLE_PREFIX` | `chat_` | What the names of the package's tables and indexes start with. Set it for the build, such as in `[env]` in `.cargo/config.toml`, and before the first migration. The app won't boot when it is set to something other than what the app was built with. See [Choose a table prefix](../getting-started/installation.md#choose-a-table-prefix-optional) |
+| `CHAT_DATABASE_CONNECTION` | empty | The name of the database connection the package's tables are on. Empty means the app's default. Set it for the build and before the first migration, like the prefix. The app won't boot when it is set to something other than what the app was built with, or when the app doesn't define the connection. See [Use a separate database](../getting-started/installation.md#use-a-separate-database-optional) |
 
 ## Members
 

@@ -2,14 +2,14 @@ use laravel::db::Condition;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-use crate::tables::with_table_name;
+use crate::tables::with_table;
 use crate::{Messageable, ParticipantRef};
 
 macro_rules! message_deletion {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// A message one participant deleted for themselves. Other participants
         /// still see it.
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct MessageDeletion {
             /// Primary key.
             pub id: i64,
@@ -26,7 +26,7 @@ macro_rules! message_deletion {
         }
     };
 }
-with_table_name!("message_deletions", message_deletion);
+with_table!("message_deletions", message_deletion);
 
 impl MessageDeletion {
     /// Who deleted the message.

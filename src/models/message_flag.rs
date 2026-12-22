@@ -2,13 +2,13 @@ use laravel::db::Condition;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-use crate::tables::with_table_name;
+use crate::tables::with_table;
 use crate::{Messageable, ParticipantRef};
 
 macro_rules! message_flag {
-    ($table:tt) => {
+    ($($options:tt)*) => {
         /// One participant's report of a message, with an optional reason.
-        #[model(table = $table)]
+        #[model($($options)*)]
         pub struct MessageFlag {
             /// Primary key.
             pub id: i64,
@@ -27,7 +27,7 @@ macro_rules! message_flag {
         }
     };
 }
-with_table_name!("message_flags", message_flag);
+with_table!("message_flags", message_flag);
 
 impl MessageFlag {
     /// Who reported the message.

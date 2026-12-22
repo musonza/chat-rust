@@ -34,7 +34,7 @@ import { echo } from '@laravel/echo-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api'; // the helper from "The JSON API and live updates"
 
-type Ref = { kind: string; id: number };
+type Ref = { kind: string; id: string };
 
 interface InboxEntry {
     conversation: { id: number; name: string | null; last_message_id: number | null };

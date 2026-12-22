@@ -7,6 +7,7 @@
 - [Installation](getting-started/installation.md)
 - [Your first conversation](getting-started/first-conversation.md)
 - [The JSON API and live updates](getting-started/api-and-live-updates.md)
+- [Using this with a coding agent](getting-started/coding-agents.md)
 - [Running the demo](getting-started/demo.md)
 
 # Guides

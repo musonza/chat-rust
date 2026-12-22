@@ -154,6 +154,7 @@ jobs:
         with:
           tool: mdbook@0.5.4
       - run: mdbook build docs
+      - run: python3 docs/llms.py docs/book
       - run: python3 docs/check-links.py docs/book
 
   stress:

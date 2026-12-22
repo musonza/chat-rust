@@ -17,8 +17,8 @@ Each member has one read position, `last_read_message_id`: everything up to that
   "unread_count": 0,
   "participant_count": 2,
   "participants": [
-    { "messageable_type": "user", "messageable_id": 2, "last_read_message_id": 120, "details": { "name": "Bob" } },
-    { "messageable_type": "user", "messageable_id": 3, "last_read_message_id": 118, "details": { "name": "Carol" } }
+    { "messageable_type": "user", "messageable_id": "2", "last_read_message_id": 120, "details": { "name": "Bob" } },
+    { "messageable_type": "user", "messageable_id": "3", "last_read_message_id": 118, "details": { "name": "Carol" } }
   ]
 }
 ```
@@ -43,7 +43,7 @@ Keep the participants from `GET /conversations/{id}` in state, and move position
 import { useEcho } from '@laravel/echo-react';
 import { useState } from 'react';
 
-type Ref = { kind: string; id: number };
+type Ref = { kind: string; id: string };
 interface Participant {
     messageable_type: string;
     messageable_id: string;

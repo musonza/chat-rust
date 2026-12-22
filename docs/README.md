@@ -11,4 +11,5 @@ mdbook serve docs --open        # live preview at http://localhost:3000
 - `theme/tables.css` and `theme/tables.js` stack table rows on phones, using the column names as labels. Write tables in plain Markdown and they get this for free.
 - CI builds the book and runs `python3 docs/check-links.py docs/book`, which fails on links or `#anchors` that lead nowhere.
 - Pushes to `main` that touch `docs/` publish the site to GitHub Pages (`.github/workflows/docs.yml`).
+- `python3 docs/llms.py docs/book` runs after the build and adds the files coding agents read: `llms.txt`, `llms-full.txt`, a Markdown copy of each page and `openapi.yaml`. A new page needs a one-line description in it. `mdbook serve` leaves these files out.
 - The Rust in the recipes targets the current API. When you change a public API, update the pages that use it, as you would the README.

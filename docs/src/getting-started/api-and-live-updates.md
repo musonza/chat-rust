@@ -24,7 +24,7 @@ pub fn routes(route: &mut Router) {
 
 Mounted in the web group, as here, they use the session and its CSRF protection, which suits a single-page front end on the same domain. For a mobile app, mount them in `routing.api(...)` behind token authentication instead.
 
-Now `GET /api/chat/conversations` returns the inbox, `POST /api/chat/conversations/{id}/messages` sends, and so on. Clients never say who they are: the sender is always the logged-in user, and anyone who isn't a member of a conversation gets a 404. [HTTP routes](../reference/http-routes.md) lists every route, and `openapi.yaml` in the repository describes them for Swagger UI or a client generator.
+Now `GET /api/chat/conversations` returns the inbox, `POST /api/chat/conversations/{id}/messages` sends, and so on. Clients never say who they are: the sender is always the logged-in user, and anyone who isn't a member of a conversation gets a 404. [HTTP routes](../reference/http-routes.md) lists every route, and [`openapi.yaml`](../openapi.yaml) describes them for Swagger UI or a client generator.
 
 ## Authorize the channels
 

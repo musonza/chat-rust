@@ -13,7 +13,7 @@ impl Notification<User> for UnreadMessages {
 // src/app.rs
 .with_services(|app| {
     app.chat_notify_unread(|unread: UnreadMessages| async move {
-        if let Some(user) = User::find(unread.recipient.id).await? {
+        if let Some(user) = User::find(unread.recipient.id.parse::<i64>()?).await? {
             notification::to(&user).send(unread).await?;
         }
         Ok(())

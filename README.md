@@ -6,7 +6,7 @@ Conversations, participants and messages for [Laravel for Rust](https://laravel.
 
 Needs Rust 1.99 or newer.
 
-**[Read the guide](https://musonza.github.io/chat-rust/)** for getting started, a guide per feature, recipes (a live inbox, read receipts, typing indicators, a Claude assistant, unread emails, a moderation queue and more) and reference pages. Its source is in [`docs/`](docs).
+**[Read the guide](https://musonza.github.io/chat-rust/)** for getting started, a guide per feature, recipes (a live inbox, read receipts, typing indicators, a Claude assistant, unread emails, a moderation queue and more) and reference pages. Its source is in [`docs/`](docs). For coding agents there is an [`llms.txt`](https://musonza.github.io/chat-rust/llms.txt), and [rules to paste into your app's `AGENTS.md`](docs/src/getting-started/coding-agents.md).
 
 See it running in [the demo app](examples/demo): an inbox, live messages, typing indicators, read receipts, edit and unsend, and a bot whose replies stream in, from Claude when you give it an API key.
 
@@ -167,7 +167,7 @@ impl Notification<User> for UnreadMessages {
 // src/app.rs
 .with_services(|app| {
     app.chat_notify_unread(|unread: UnreadMessages| async move {
-        if let Some(user) = User::find(unread.recipient.id).await? {
+        if let Some(user) = User::find(unread.recipient.id.parse::<i64>()?).await? {
             notification::to(&user).send(unread).await?;
         }
         Ok(())

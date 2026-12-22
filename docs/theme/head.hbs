@@ -1,0 +1,5 @@
+{{!-- Points agents at the Markdown copy of the page and at the index; docs/llms.py writes both. --}}
+{{#unless (or (eq path "print.md") (or (eq path "404.md") (eq path "toc.html")))}}
+<link rel="alternate" type="text/markdown" href="{{ path_to_root }}{{ path }}">
+{{/unless}}
+<link rel="describedby" href="{{ path_to_root }}llms.txt">

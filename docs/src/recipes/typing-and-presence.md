@@ -23,7 +23,7 @@ One hook, used by the inbox page, follows every conversation it lists:
 import { echo } from '@laravel/echo-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-type Ref = { kind: string; id: number };
+type Ref = { kind: string; id: string };
 type PresenceStatus = { participant: Ref; online: boolean; last_seen_at: string | null; online_until: string | null };
 const key = (r: Ref) => `${r.kind}:${r.id}`;
 
@@ -38,7 +38,7 @@ export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
 
     // Stay online while the tab is visible; go offline when it closes.
     useEffect(() => {
-        const beat = () => document.visibilityState === 'visible' && api('POST', '/api/chat/presence');
+        const beat = () => document.visibilityState === 'visible' && api('POST', '/presence');
         const leave = () => fetch('/api/chat/presence', { method: 'DELETE', keepalive: true, credentials: 'same-origin', headers: csrfHeaders() });
         beat();
         const timer = setInterval(beat, HEARTBEAT_MS);
@@ -53,7 +53,7 @@ export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
 
     // The people I share a conversation with, online ones first (up to 100; `?limit=` goes to 500).
     useEffect(() => {
-        api<PresenceStatus[]>('GET', '/api/chat/presence').then((list) =>
+        api<PresenceStatus[]>('GET', '/presence').then((list) =>
             setPresence(Object.fromEntries(list.map((s) => [key(s.participant), s]))),
         );
     }, [ids]);
@@ -112,12 +112,12 @@ export function useTypingSender(conversationId: number) {
         if (isTyping && at - last.current < 2500) return; // at most one request per 2.5 s
         if (!isTyping && last.current === 0) return;
         last.current = isTyping ? at : 0;
-        api('POST', `/api/chat/conversations/${conversationId}/typing`, { typing: isTyping });
+        api('POST', `/conversations/${conversationId}/typing`, { typing: isTyping });
     };
 }
 ```
 
-`api` and `csrfHeaders` stand for your app's fetch helper, which sends the CSRF token and the `X-Socket-ID` header.
+`api` is the helper from [The JSON API and live updates](../getting-started/api-and-live-updates.md#a-small-fetch-helper), and `csrfHeaders` stands for a function that returns its CSRF header.
 
 In the inbox:
 

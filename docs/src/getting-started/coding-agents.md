@@ -11,7 +11,7 @@ If a coding agent such as Claude Code, Codex or Cursor writes code in your app, 
 | Any page's address with `.md` in place of `.html` | That page as Markdown |
 | [`openapi.yaml`](../openapi.yaml) | Every route, with its inputs, responses and errors, as OpenAPI 3.1 |
 
-Cargo also keeps the crate's source on your machine, with its README and `openapi.yaml`. It always matches the version you have installed, so it wins where these docs differ. This prints where it is:
+Cargo also keeps the crate's source on your machine, with its doc comments and `openapi.yaml`. It always matches the version you have installed, so it wins where these docs differ. This prints where it is:
 
 ```shell
 cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "musonza-chat") | .manifest_path'

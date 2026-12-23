@@ -12,8 +12,8 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 First release: chat for Laravel for Rust apps, built on `laravel-rust` 0.5
 (beta), which needs Rust 1.99 or newer. The
-[README](README.md#what-changed-from-the-php-package) lists what differs from
-the PHP package, musonza/chat. The guides are in [`docs/`](docs).
+[docs](docs/src/reference/php-package.md) list what differs from the PHP
+package, musonza/chat. The guides are in [`docs/`](docs).
 
 ### Conversations and participants
 

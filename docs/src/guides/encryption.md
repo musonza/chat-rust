@@ -4,7 +4,9 @@ Set `CHAT_ENCRYPT_MESSAGES=true` to encrypt message bodies at rest with the app'
 
 Everything the crate returns (`send`, `messages_for`, the HTTP routes) carries plain text in `body`. A message you load with your own query still holds ciphertext; call `message.decrypt()?` (or `Message::decrypt_all(&mut page)?`) once on it.
 
-Only `body` is encrypted. Message `data`, conversation names and data, reactions and flag reasons are stored as sent.
+Only `body` is encrypted. Message `data`, conversation names and data, reactions, flag reasons and attachments are stored as sent.
+
+This protects message text in a stolen database or backup. It isn't end-to-end encryption: your app holds the key and reads every message, and sends plain text to clients, to Reverb, to your bots and in unread notifications. To keep message text out of notifications, set `CHAT_NOTIFY_PREVIEWS=false`. Encrypted messages also [can't be searched](search.md).
 
 A broadcast that goes to the queue, because you gave broadcasts one or because Reverb is down, would put a message's plain text in the jobs table. With encryption on, `MessageSent` never does: it is only ever published straight to the broadcast connection. If that fails, the error is reported and the send still succeeds; clients see the message when they next load the conversation. `MessageEdited` carries no text.
 

@@ -74,7 +74,7 @@ pub struct ChatConfig {
     /// The PostgreSQL text search configuration that message search uses,
     /// such as `english`, `simple` (no stemming, for any language) or
     /// `german`. The full-text index is built with the value set when the
-    /// migration runs; after changing it, rebuild the index (see the README).
+    /// migration runs; after changing it, rebuild the index (see the search guide).
     /// MySQL and SQLite ignore it.
     #[env("CHAT_SEARCH_LANGUAGE", default = "english")]
     pub search_language: String,

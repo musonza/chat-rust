@@ -79,7 +79,7 @@ REVERB_SCHEME=http
 
 and run the WebSocket server with `laravel reverb:start`. The [broadcasting guide](https://github.com/laravel/rust-framework/blob/0.x/docs/broadcasting.md) has the details.
 
-Until `BROADCAST_CONNECTION` is set, broadcasts go to `discard`, so nothing breaks while you build. Each live update is published by the request that causes it, so it never waits behind slower queued work such as a bot's reply. If Reverb is down then, the change still succeeds; see [Live updates](../guides/live-updates.md).
+A new app's `.env` has `BROADCAST_CONNECTION=log`, which writes broadcasts to the app's log, with the text of new messages unless [encryption](../guides/encryption.md) is on, so change it before you go live. Without the variable, broadcasts are discarded. Each live update is published by the request that causes it, so it never waits behind slower queued work such as a bot's reply. If Reverb is down then, the change still succeeds; see [Live updates](../guides/live-updates.md).
 
 ## Listen in the browser
 

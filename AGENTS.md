@@ -1,6 +1,6 @@
 # Notes for coding agents
 
-`musonza-chat` is a Laravel for Rust package: conversations, participants, messages, reactions, mentions, pins, muting and unread notifications, per-user delete and flagging, live broadcasting, encryption at rest, a participant details hook, JSON routes and bots. It is a redesign of the PHP package musonza/chat, not a line-by-line port; the README's "What changed" table records the deliberate differences.
+`musonza-chat` is a Laravel for Rust package: conversations, participants, messages, reactions, mentions, pins, muting and unread notifications, per-user delete and flagging, live broadcasting, encryption at rest, a participant details hook, JSON routes and bots. It is a redesign of the PHP package musonza/chat, not a line-by-line port; the table in `docs/src/reference/php-package.md` records the deliberate differences.
 
 ## Build and test
 
@@ -70,4 +70,4 @@
 - Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast, and `broadcasting::dispatch_people` for those that list people and go to each one's channel.
 - Reverb refuses requests over 10,000 bytes. An event that carries text or JSON of any length must shorten itself in `broadcast_with` when `broadcasting::fits` says no, and mark that with `truncated`.
 - Anything that shows a message to someone who joined later (previews, downloads) must respect `cleared_through_message_id`; see `Conversation::can_see`.
-- Keep the README in step with public API changes, including the "What changed" table, and the docs site in `docs/` too (guides, recipes, `reference/`). CI builds it with mdBook and checks its links. The rules for apps in `docs/src/getting-started/coding-agents.md` are pasted into other repositories, so correct them there when behavior changes.
+- Keep the docs site in `docs/` in step with public API changes (guides, recipes, `reference/`, including the table in `reference/php-package.md`). The README is a short landing page: detail goes in the docs, and only its quick start, feature table and versions need to stay current. crates.io shows it too, so link files in the repository by relative path and docs pages by their site address. CI builds it with mdBook and checks its links. The rules for apps in `docs/src/getting-started/coding-agents.md` are pasted into other repositories, so correct them there when behavior changes.

@@ -68,7 +68,7 @@ mine.edit(&alice, "Hello").await?;     // sets edited_at, broadcasts MessageEdit
 mine.unsend(&alice).await?;            // empties it for everyone, keeps its place
 ```
 
-Set `CHAT_EDIT_WINDOW_MINUTES` to limit how long after sending a message can be edited or unsent (default: no limit). An unsent message stays in the timeline with an empty `body`, no `data`, no reactions and `unsent_at` set, so clients can show "message unsent" in its place; it no longer counts as unread, bots never see it, and its attachments, pins and mentions are removed.
+Set `CHAT_EDIT_WINDOW_MINUTES` to limit how long after sending a message can be edited or unsent (default: no limit). An unsent message stays in the timeline with an empty `body`, no `data`, no reactions and `unsent_at` set, so clients can show "message unsent" in its place; it no longer counts as unread, bots never see it, and its attachments, pins and mentions are removed. Flags on it stay, but its text is gone, so moderators who need the text should act on [`MessageFlagged`](#removing-as-a-moderator) when it arrives.
 
 ## Deleting for one person
 

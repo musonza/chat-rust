@@ -6,7 +6,7 @@ info:
   description: |
     The routes act as the logged-in user. The application mounts them under
     its own prefix and authentication middleware, so the server URL and the
-    security scheme below are examples: `/api/chat` matches the README, and
+    security scheme below are examples: `/api/chat` matches the docs, and
     a bearer token stands in for whatever guard the app uses (session
     cookies work the same way).
 

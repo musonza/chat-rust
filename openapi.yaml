@@ -12,8 +12,12 @@ info:
 
     Every route needs a logged-in user. Conversation routes also need that
     user to be a participant; anyone else gets `404`, so conversation ids
-    can't be probed. Participant ids in requests and paths are ids of the
-    same user type as the logged-in user.
+    can't be probed. A participant id on its own is of the logged-in user's
+    kind. Name anyone else with `{ kind, id }` in a body, or `?kind=` after
+    a path.
+
+    An optional query parameter that isn't valid, such as a `limit` out of
+    range, is ignored and its default is used.
 
     Send an `X-Socket-ID` header (the Echo socket id) to keep the change
     from being broadcast back to the tab that made it.
@@ -120,6 +124,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/LookupFailed' }
 
   /conversations/{conversation}:
     parameters:
@@ -192,7 +197,7 @@ paths:
           schema: { type: string, minLength: 1, maxLength: 200 }
         - name: conversation_id
           in: query
-          description: Search only this conversation. One the user is not in is a 404.
+          description: Search only this conversation. One the user is not in is a 404. One that isn't an integer is ignored, so every conversation is searched.
           schema: { type: integer, format: int64 }
         - name: before
           in: query
@@ -210,7 +215,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/MessageView' }
         '400':
-          description: Invalid query parameters, such as blank `q`, or a malformed `X-Socket-ID`.
+          description: A blank or missing `q`, one of more than 200 characters, or a malformed `X-Socket-ID`.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -251,7 +256,6 @@ paths:
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
     post:
       tags: [Participants]
       operationId: addParticipants
@@ -285,6 +289,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/LookupFailed' }
 
   /conversations/{conversation}/participants/{participant}:
     parameters:
@@ -367,7 +372,6 @@ paths:
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
     post:
       tags: [Messages]
       operationId: sendMessage
@@ -420,6 +424,11 @@ paths:
                 reply_to_id:
                   type: integer
                   format: int64
+                mentions[]:
+                  description: Members the message mentions, by id, of the logged-in user's kind. For anyone else, send `mentions[0][kind]` and `mentions[0][id]`.
+                  type: array
+                  maxItems: 100
+                  items: { type: string }
                 files[]:
                   type: array
                   maxItems: 10
@@ -466,7 +475,6 @@ paths:
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /conversations/{conversation}/messages/{message}/attachments/{attachment}:
     parameters:
@@ -650,6 +658,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/LookupFailed' }
 
   /conversations/{conversation}/messages/{message}/reactions:
     parameters:
@@ -858,7 +867,6 @@ paths:
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /conversations/{conversation}/messages/{message}/pin:
     parameters:
@@ -884,7 +892,7 @@ paths:
       tags: [Pins and mentions]
       operationId: unpinMessage
       summary: Unpin a message
-      description: Any member may unpin. Broadcasts `MessageUnpinned`.
+      description: Any member who can see the message may unpin it. Broadcasts `MessageUnpinned`.
       responses:
         '204': { description: Unpinned. }
         '400': { $ref: '#/components/responses/BadSocketId' }
@@ -917,7 +925,6 @@ paths:
                 items: { $ref: '#/components/schemas/MessageView' }
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /conversations/{conversation}/typing:
     parameters:
@@ -969,7 +976,6 @@ paths:
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /presence:
     parameters:
@@ -994,7 +1000,6 @@ paths:
                 items: { $ref: '#/components/schemas/PresenceStatus' }
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
     post:
       tags: [Typing and presence]
       operationId: heartbeat
@@ -1069,7 +1074,7 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
           example: { message: Only admins can change roles in this conversation. }
     NotFound:
-      description: No such conversation or message, or the user isn't a participant.
+      description: No such conversation or message, or the user isn't a participant or can't see the message, such as one from before they joined.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1079,6 +1084,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { message: 'X-Socket-ID must have the form `digits.digits`.' }
+    LookupFailed:
+      description: The app couldn't check whether a participant exists, because the resolver for their kind failed. Nothing was changed.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: Participants of kind `user` can't be checked right now. }
     ValidationFailed:
       description: |
         The input failed validation (with `errors` per field), or the change
@@ -1190,7 +1201,7 @@ components:
           required: [details]
           properties:
             details:
-              description: What the app's `ParticipantDetails` hook returns for this member, such as a name and avatar, or `null`.
+              description: What the resolver for the member's kind, or the app's `ParticipantDetails` hook, says about them, such as a name and avatar, or `null`.
 
     ConversationView:
       allOf:
@@ -1291,7 +1302,7 @@ components:
           required: [sender_details, reactions, flagged, attachments, reply_count, reply_to, pinned, mentions, saved_from_details]
           properties:
             sender_details:
-              description: What the `ParticipantDetails` hook returns for the sender, or `null`.
+              description: What the resolver for the sender's kind, or the `ParticipantDetails` hook, says about them, or `null`.
             reactions:
               type: array
               items: { $ref: '#/components/schemas/ReactionSummary' }
@@ -1317,7 +1328,7 @@ components:
               type: array
               items: { $ref: '#/components/schemas/ParticipantRef' }
             saved_from_details:
-              description: What the `ParticipantDetails` hook returns for the sender in `saved_from`, or `null`.
+              description: The same details for the sender in `saved_from`, or `null`.
 
     SavedFrom:
       description: The message a saved copy was made from. It may have changed since, and the user may no longer be in its conversation.

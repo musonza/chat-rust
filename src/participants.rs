@@ -37,6 +37,11 @@
 //! as before. Once any is registered, a kind without one is refused, except
 //! the participants of the app's registered [bots](crate::Bot).
 //!
+//! A resolver says who exists, not who a user may reach. The
+//! [HTTP routes](crate::http) only let users add participants of their own
+//! kind, until the app says who may add the others with
+//! [`addable`](ParticipantKinds::addable).
+//!
 //! What a resolver returns for a participant is also stored with each of
 //! their memberships as [`Participant::meta`](crate::Participant::meta), so
 //! lists of members show names without calling the resolver. Turn that off
@@ -130,6 +135,7 @@ pub enum OnError {
 #[derive(Default, Clone)]
 pub struct ParticipantKinds {
     kinds: HashMap<String, Arc<dyn ParticipantResolver>>,
+    add_rules: HashMap<String, Arc<dyn AddRule>>,
 }
 
 impl ParticipantKinds {
@@ -141,6 +147,29 @@ impl ParticipantKinds {
         resolver: impl ParticipantResolver,
     ) -> &mut Self {
         self.kinds.insert(kind.into(), Arc::new(resolver));
+        self
+    }
+
+    /// Says which participants of `kind` a logged-in user may add to
+    /// conversations through the [HTTP routes](crate::http), replacing any
+    /// rule given before. Use [`by_anyone`] to let every user add all of them,
+    /// or an async closure that takes the user and a batch of ids, and
+    /// returns the ids that user may add:
+    ///
+    /// ```ignore
+    /// app.chat_participants()
+    ///     .kind("contact", lookup_contacts)
+    ///     // Only contacts the user owns.
+    ///     .addable("contact", |me: ParticipantRef, ids: Vec<ParticipantId>| async move {
+    ///         crm::owned_by(&me.id, ids).await
+    ///     })
+    ///     .addable("bot", by_anyone());
+    /// ```
+    ///
+    /// Without a rule, users can add participants of their own kind and no
+    /// others. A rule for their own kind limits that too.
+    pub fn addable(&mut self, kind: impl Into<String>, rule: impl AddRule) -> &mut Self {
+        self.add_rules.insert(kind.into(), Arc::new(rule));
         self
     }
 
@@ -306,6 +335,94 @@ impl<R: ParticipantResolver> ParticipantResolver for FailOpen<R> {
     fn on_error(&self) -> OnError {
         OnError::Allow
     }
+}
+
+// ------------------------------------------------------------- who adds whom
+
+/// The future [`AddRule::allowed`] returns.
+pub type AddRuleFuture<'a> =
+    Pin<Box<dyn Future<Output = laravel::Result<Vec<ParticipantId>>> + Send + 'a>>;
+
+/// Says which participants of one kind a user may add to conversations
+/// through the [HTTP routes](crate::http). Give one per kind to
+/// [`ParticipantKinds::addable`]. An async closure that takes a
+/// [`ParticipantRef`] and a `Vec<ParticipantId>` and returns the allowed ids
+/// is one already.
+pub trait AddRule: Send + Sync + 'static {
+    /// The ids among `ids`, all of the rule's kind, that `me` may add. The
+    /// list has no duplicates and never includes `me`. If this fails, nobody
+    /// is added and the error goes to the client.
+    fn allowed<'a>(&'a self, me: &'a ParticipantRef, ids: &'a [ParticipantId])
+    -> AddRuleFuture<'a>;
+}
+
+impl<F, Fut> AddRule for F
+where
+    F: Fn(ParticipantRef, Vec<ParticipantId>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = laravel::Result<Vec<ParticipantId>>> + Send + 'static,
+{
+    fn allowed<'a>(
+        &'a self,
+        me: &'a ParticipantRef,
+        ids: &'a [ParticipantId],
+    ) -> AddRuleFuture<'a> {
+        Box::pin(self(me.clone(), ids.to_vec()))
+    }
+}
+
+/// An [`AddRule`] that lets every user add every participant of the kind
+/// that exists. Whoever can add a participant can read their details, so
+/// for people whose names are private, give a rule that checks the user.
+pub fn by_anyone() -> ByAnyone {
+    ByAnyone
+}
+
+/// See [`by_anyone`].
+pub struct ByAnyone;
+
+impl AddRule for ByAnyone {
+    fn allowed<'a>(
+        &'a self,
+        _me: &'a ParticipantRef,
+        ids: &'a [ParticipantId],
+    ) -> AddRuleFuture<'a> {
+        Box::pin(async move { Ok(ids.to_vec()) })
+    }
+}
+
+/// Checks that `me` may add each of `people` to a conversation, by the
+/// [`addable`](ParticipantKinds::addable) rule for each kind. The HTTP routes
+/// run it before they start a conversation or add members; run it in
+/// handlers of your own that take participants from a client. It doesn't
+/// check that they exist, which [`check`] does.
+///
+/// # Errors
+///
+/// [`ChatError::InvalidParticipant`] for an empty, overlong or malformed
+/// kind or id, [`ChatError::NotAllowedToAddParticipant`] for the first one
+/// `me` may not add, and whatever error a rule returns.
+pub async fn check_addable(me: &ParticipantRef, people: &[ParticipantRef]) -> laravel::Result<()> {
+    if let Some(bad) = people.iter().find(|who| !who.is_valid()) {
+        return Err(ChatError::InvalidParticipant(bad.key()).into());
+    }
+
+    let kinds = kinds().await?;
+    let others: Vec<ParticipantRef> = people.iter().filter(|who| *who != me).cloned().collect();
+
+    for (kind, ids) in by_kind(&others) {
+        let allowed = match kinds.add_rules.get(kind) {
+            Some(rule) => rule.allowed(me, &ids).await?,
+            None if kind == me.kind => continue,
+            None => Vec::new(),
+        };
+
+        if let Some(refused) = ids.into_iter().find(|id| !allowed.contains(id)) {
+            let who = ParticipantRef::new(kind, refused);
+            return Err(ChatError::NotAllowedToAddParticipant(who.key()).into());
+        }
+    }
+
+    Ok(())
 }
 
 // ---------------------------------------------------------------- checks

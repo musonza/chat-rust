@@ -71,7 +71,7 @@ paths:
       summary: Start a conversation
       description: |
         Starts a group, or a direct conversation with `direct: true` and
-        exactly one participant id. The user is always included and
+        exactly one participant. The user is always included and
         becomes the group's first admin. A direct conversation that already
         exists is returned with `200`. The user's own id with `direct: true`
         gives their conversation with themselves, which has one member.
@@ -85,10 +85,10 @@ paths:
               type: object
               properties:
                 participant_ids:
-                  description: The other participants, of the logged-in user's kind. Each is checked by that kind's resolver.
+                  description: The other participants. An id alone is of the logged-in user's kind; give `{ kind, id }` for anyone else, such as a contact. Each is checked by its kind's resolver, and must be one the app lets this user add.
                   type: array
                   maxItems: 500
-                  items: { $ref: '#/components/schemas/ParticipantIdInput' }
+                  items: { $ref: '#/components/schemas/ParticipantInput' }
                   default: []
                 direct:
                   type: boolean
@@ -103,7 +103,7 @@ paths:
                 data:
                   description: Free-form JSON stored on the conversation.
             example:
-              participant_ids: [2, 3]
+              participant_ids: [2, { kind: contact, id: c_81f2 }]
               name: Trip
       responses:
         '200':
@@ -118,6 +118,7 @@ paths:
               schema: { $ref: '#/components/schemas/ConversationView' }
         '400': { $ref: '#/components/responses/BadSocketId' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /conversations/{conversation}:
@@ -255,7 +256,11 @@ paths:
       tags: [Participants]
       operationId: addParticipants
       summary: Add people to a group
-      description: With `CHAT_MEMBER_REMOVAL=admins`, only admins may add people. Direct conversations can't gain members.
+      description: |
+        With `CHAT_MEMBER_REMOVAL=admins`, only admins may add people. Direct
+        conversations can't gain members. Participants of another kind than
+        the user's can only be added when the app allows it; otherwise the
+        answer is `403`.
       requestBody:
         required: true
         content:
@@ -265,10 +270,10 @@ paths:
               required: [participant_ids]
               properties:
                 participant_ids:
-                  description: Participants of the logged-in user's kind. Each is checked by that kind's resolver.
+                  description: An id alone is of the logged-in user's kind; give `{ kind, id }` for anyone else. Each is checked by its kind's resolver, and must be one the app lets this user add.
                   type: array
                   maxItems: 500
-                  items: { $ref: '#/components/schemas/ParticipantIdInput' }
+                  items: { $ref: '#/components/schemas/ParticipantInput' }
       responses:
         '200':
           description: The conversation with its new members.
@@ -285,6 +290,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Conversation'
       - $ref: '#/components/parameters/Participant'
+      - $ref: '#/components/parameters/ParticipantKind'
       - $ref: '#/components/parameters/SocketId'
     delete:
       tags: [Participants]
@@ -303,6 +309,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Conversation'
       - $ref: '#/components/parameters/Participant'
+      - $ref: '#/components/parameters/ParticipantKind'
       - $ref: '#/components/parameters/SocketId'
     put:
       tags: [Participants]
@@ -390,10 +397,10 @@ paths:
                   type: [integer, 'null']
                   format: int64
                 mentions:
-                  description: Ids of members the message mentions, of the logged-in user's type. Ids of non-members and of the sender are dropped.
+                  description: Members the message mentions. An id alone is of the logged-in user's kind; give `{ kind, id }` for anyone else. Non-members and the sender are dropped.
                   type: array
                   maxItems: 100
-                  items: { $ref: '#/components/schemas/ParticipantIdInput' }
+                  items: { $ref: '#/components/schemas/ParticipantInput' }
             example:
               body: Hello!
           multipart/form-data:
@@ -1025,8 +1032,13 @@ components:
       name: participant
       in: path
       required: true
-      description: The participant's id within the logged-in user's kind (not the participant row id).
+      description: The participant's id within their kind (not the participant row id).
       schema: { type: string }
+    ParticipantKind:
+      name: kind
+      in: query
+      description: The participant's kind, such as `contact`. The logged-in user's kind when left out.
+      schema: { type: string, maxLength: 100 }
     Message:
       name: message
       in: path
@@ -1374,6 +1386,17 @@ components:
       oneOf:
         - { type: string, minLength: 1, maxLength: 191 }
         - { type: integer, format: int64 }
+
+    ParticipantInput:
+      description: A participant. An id alone is of the logged-in user's kind.
+      oneOf:
+        - { type: string, minLength: 1, maxLength: 191 }
+        - { type: integer, format: int64 }
+        - type: object
+          required: [kind, id]
+          properties:
+            kind: { type: string, minLength: 1, maxLength: 100 }
+            id: { $ref: '#/components/schemas/ParticipantIdInput' }
 
     PresenceStatus:
       type: object

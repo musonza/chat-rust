@@ -9,7 +9,7 @@ let mentioned = team.unread_mention_count(&bob).await?;
 let feed = musonza_chat::mentions_of(&bob, MessagePage::latest(25)).await?;
 ```
 
-Mentions are stored as data, not parsed from the text: only the app knows its usernames, so it resolves `@bob` to a participant and passes it with `OutgoingMessage::mention` (or `mentions: [ids]` on the send route). Mentions of people outside the conversation, and of the sender, are dropped. Each mentioned member gets a `ParticipantsMentioned` broadcast on their own channel, an unread mention count in their inbox, and an entry in `mentions_of` (`GET /mentions`); mentions also get through a mute. Editing a message leaves its mentions as they were; unsending removes them.
+Mentions are stored as data, not parsed from the text: only the app knows its usernames, so it resolves `@bob` to a participant and passes it with `OutgoingMessage::mention` (or `mentions` on the send route, with ids or `{ kind, id }` values). Mentions of people outside the conversation, and of the sender, are dropped. Each mentioned member gets a `ParticipantsMentioned` broadcast on their own channel, an unread mention count in their inbox, and an entry in `mentions_of` (`GET /mentions`); mentions also get through a mute. Editing a message leaves its mentions as they were; unsending removes them.
 
 ## Pins
 

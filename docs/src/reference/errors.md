@@ -11,6 +11,7 @@ Expected failures are `musonza_chat::ChatError` values. Each has an HTTP status 
 | `NotAParticipant(who)` | 403 | The participant (as `kind:id`) is not a member |
 | `NotAllowedToRemove` | 403 | `CHAT_MEMBER_REMOVAL` doesn't let this member remove that one |
 | `NotAllowedToAdd` | 403 | Only admins may add members (`CHAT_MEMBER_REMOVAL=admins`) |
+| `NotAllowedToAddParticipant(who)` | 403 | The app doesn't let this user [add that participant](../guides/participant-details.md#who-users-may-add) over HTTP |
 | `NotAnAdmin` | 403 | Only admins may change roles |
 | `NotAllowedToEditConversation` | 403 | Only admins may rename a group or replace its data |
 | `EmptyMessage` | 422 | A message had neither a body nor an attachment |

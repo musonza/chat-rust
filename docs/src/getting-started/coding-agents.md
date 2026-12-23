@@ -48,6 +48,7 @@ Chat uses `musonza-chat` on `laravel-rust`. Both are new, and their APIs differ 
 
 - Mount the routes behind login. They act as the logged-in user, so never send a sender or "current user" id.
 - Participant ids are strings in JSON (`"messageable_id": "42"`), and in events they are `{ kind, id }`. Compare them as strings. Message and conversation ids are numbers.
+- In requests, a plain participant id is of the logged-in user's kind. Name anyone else as `{ kind, id }`, and in a path add `?kind=`. Users can't add other kinds until the app allows it with `app.chat_participants().addable(kind, rule)`; use `by_anyone()` only when every user may see that kind's details.
 - A message's kind is `type` in JSON and `kind` in Rust.
 - Configure Echo with `namespace: false`, and listen for plain event names such as `MessageSent`.
 - Send the `X-Socket-ID` header with every change, so the tab that made it doesn't hear it back. De-duplicate messages by id anyway.

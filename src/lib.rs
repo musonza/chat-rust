@@ -63,7 +63,7 @@ pub use participant_ref::{
     MAX_ID_CHARS, MAX_KIND_CHARS, Messageable, ParticipantId, ParticipantRef,
 };
 pub use participants::{
-    OnError, ParticipantKinds, ParticipantResolver, RefreshParticipantMeta,
+    AddRule, OnError, ParticipantKinds, ParticipantResolver, RefreshParticipantMeta,
     RegistersParticipantKinds, Resolved,
 };
 pub use presence::PresenceStatus;

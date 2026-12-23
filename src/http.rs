@@ -15,7 +15,11 @@
 //!
 //! `User` must implement [`Messageable`]. Every route requires a logged-in
 //! user, and conversation routes require that user to be a participant.
-//! Participant ids in request bodies are ids of the same user type.
+//!
+//! Participants in request bodies are ids of the same user type, or
+//! `{ "kind": "contact", "id": "c_81f2" }` for anyone else. Users can only
+//! add participants of another kind once the app allows it with
+//! [`addable`](crate::ParticipantKinds::addable).
 //!
 //! `openapi.yaml`, at the root of the crate, describes every route as an
 //! OpenAPI 3.1 spec.
@@ -28,12 +32,13 @@ use laravel::prelude::*;
 use laravel::storage::FileResponse;
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 mod pins_and_mutes;
 mod presence;
 
 use crate::models::attachment::INLINE_IMAGES;
+use crate::participants::check_addable;
 use crate::tables::Sql;
 use crate::{
     Attachment, ChatConfig, ChatError, Conversation, ConversationChanges, ConversationCursor,
@@ -175,8 +180,9 @@ struct MembersQuery {
 #[laravel::input]
 #[validate(anyone)]
 struct StoreConversation {
-    /// The other participants; the logged-in user is always included. Their
-    /// own id, with `direct`, starts a conversation with themselves.
+    /// The other participants, each an id or a `{ kind, id }`; the logged-in
+    /// user is always included. Their own id, with `direct`, starts a
+    /// conversation with themselves.
     #[serde(default)]
     #[validate(max_items(500))]
     participant_ids: Vec<serde_json::Value>,
@@ -200,8 +206,16 @@ struct UpdateConversation {
 #[laravel::input]
 #[validate(anyone)]
 struct AddParticipants {
+    /// Each an id of the logged-in user's kind, or a `{ kind, id }`.
     #[validate(required, max_items(500))]
     participant_ids: Vec<serde_json::Value>,
+}
+
+/// Whose membership a path names, together with the id in it.
+#[laravel::query]
+struct KindQuery {
+    /// The participant's kind; the logged-in user's when left out.
+    kind: Option<String>,
 }
 
 #[laravel::input]
@@ -245,7 +259,8 @@ struct SendMessage {
     #[serde(default)]
     #[validate(max_items(10))]
     files: Vec<UploadedFile>,
-    /// Ids of members the message mentions, of the logged-in user's type.
+    /// Members the message mentions, each an id of the logged-in user's kind
+    /// or a `{ kind, id }`.
     #[serde(default)]
     #[validate(max_items(100))]
     mentions: Vec<serde_json::Value>,
@@ -379,28 +394,30 @@ async fn message_in(conversation: &Conversation, id: i64) -> laravel::Result<Mes
         .await
 }
 
-/// Participants of the logged-in user's kind with the given ids, each a
-/// JSON string or integer.
-fn same_kind(
+/// The participants a request names: each is a `{ kind, id }`, or just an id
+/// (a string or an integer) of the logged-in user's kind.
+fn named_participants(
     me: &ParticipantRef,
-    ids: &[serde_json::Value],
+    named: &[serde_json::Value],
 ) -> laravel::Result<Vec<ParticipantRef>> {
-    ids.iter()
-        .map(|id| {
-            let id = match id {
-                serde_json::Value::String(id) => ParticipantId::from(id),
-                serde_json::Value::Number(n) if n.is_i64() || n.is_u64() => {
-                    ParticipantId::from(n.to_string())
-                }
-                other => {
-                    return Err(
-                        ChatError::InvalidParticipant(format!("{}:{other}", me.kind)).into(),
-                    );
-                }
+    named
+        .iter()
+        .map(|value| {
+            let parsed = if value.is_object() {
+                ParticipantRef::deserialize(value)
+            } else {
+                ParticipantId::deserialize(value).map(|id| ParticipantRef::new(&me.kind, id))
             };
-            Ok(ParticipantRef::new(me.kind.clone(), id))
+
+            parsed.map_err(|_| ChatError::InvalidParticipant(value.to_string()).into())
         })
         .collect()
+}
+
+/// The participant a path names by id, of the logged-in user's kind unless
+/// the query gives another.
+fn in_path(me: &ParticipantRef, id: String, query: KindQuery) -> ParticipantRef {
+    ParticipantRef::new(query.kind.unwrap_or_else(|| me.kind.clone()), id)
 }
 
 /// Details for members: the snapshot stored with each membership when
@@ -676,7 +693,7 @@ async fn store<U: Authenticatable + Messageable>(
     Valid(input): Valid<StoreConversation>,
 ) -> laravel::Result<Response> {
     let me = user.participant_ref();
-    let others = same_kind(&me, &input.participant_ids)?;
+    let others = named_participants(&me, &input.participant_ids)?;
 
     if input.direct {
         let [other] = others.as_slice() else {
@@ -687,11 +704,13 @@ async fn store<U: Authenticatable + Messageable>(
             return Ok(Json(view(existing, &me).await?).into_response());
         }
 
+        check_addable(&me, &others).await?;
         let conversation = Conversation::find_or_start_direct(&me, other).await?;
 
         return Ok(Created(view(conversation, &me).await?).into_response());
     }
 
+    check_addable(&me, &others).await?;
     let mut new = NewConversation::group(others).created_by(&me);
     if let Some(name) = input.name {
         new = new.name(name);
@@ -760,7 +779,9 @@ async fn members<U: Authenticatable + Messageable>(
 }
 
 /// `POST /conversations/{conversation}/participants`: with
-/// `CHAT_MEMBER_REMOVAL=admins`, only admins may add people.
+/// `CHAT_MEMBER_REMOVAL=admins`, only admins may add people. People of
+/// another kind than the user's need an
+/// [`addable`](crate::ParticipantKinds::addable) rule that allows them.
 async fn add_participants<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params(id): Params<i64>,
@@ -769,29 +790,28 @@ async fn add_participants<U: Authenticatable + Messageable>(
 ) -> laravel::Result<Json<ConversationView>> {
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
+    let people = named_participants(&me, &input.participant_ids)?;
 
+    check_addable(&me, &people).await?;
     conversation
-        .add_participants_as(
-            &me,
-            &same_kind(&me, &input.participant_ids)?,
-            config.removal()?,
-        )
+        .add_participants_as(&me, &people, config.removal()?)
         .await?;
 
     Ok(Json(view(conversation, &me).await?))
 }
 
-/// `DELETE /conversations/{conversation}/participants/{participant}`: leaves
+/// `DELETE /conversations/{conversation}/participants/{participant}?kind=`: leaves
 /// when it names the logged-in user. Removing someone else follows
 /// `CHAT_MEMBER_REMOVAL`.
 async fn remove_participant<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, participant_id)): Params<(i64, String)>,
+    Query(query): Query<KindQuery>,
     config: Section<ChatConfig>,
 ) -> laravel::Result<NoContent> {
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
-    let target = ParticipantRef::new(me.kind.clone(), participant_id);
+    let target = in_path(&me, participant_id, query);
 
     conversation
         .remove_participant_as(&me, &target, config.removal()?)
@@ -800,16 +820,17 @@ async fn remove_participant<U: Authenticatable + Messageable>(
     Ok(NoContent)
 }
 
-/// `PUT /conversations/{conversation}/participants/{participant}/role`:
+/// `PUT /conversations/{conversation}/participants/{participant}/role?kind=`:
 /// admins make others admins or members.
 async fn set_role<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
     Params((id, participant_id)): Params<(i64, String)>,
+    Query(query): Query<KindQuery>,
     Valid(input): Valid<SetRole>,
 ) -> laravel::Result<Json<ParticipantView>> {
     let me = user.participant_ref();
     let conversation = conversation_for(id, &me).await?;
-    let target = ParticipantRef::new(me.kind.clone(), participant_id);
+    let target = in_path(&me, participant_id, query);
 
     let participant = conversation.set_role_as(&me, &target, input.role).await?;
     let mut details = member_details(std::slice::from_ref(&participant)).await?;
@@ -948,7 +969,7 @@ async fn send<U: Authenticatable + Messageable>(
     for file in &input.files {
         outgoing = outgoing.attach(NewAttachment::upload(file));
     }
-    outgoing = outgoing.mentions(same_kind(&me, &input.mentions)?);
+    outgoing = outgoing.mentions(named_participants(&me, &input.mentions)?);
 
     let message = conversation.send(&me, outgoing).await?;
     let mut views = message_views(vec![message], &me).await?;

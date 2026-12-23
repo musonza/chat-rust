@@ -63,6 +63,34 @@ impl ParticipantResolver for SlackMembers {
 
 Call `musonza_chat::participants::check(&people).await?` to run the same check in your own code, and `musonza_chat::participant_details(people).await?` for details in your own responses.
 
+## Who users may add
+
+A resolver says who exists. It doesn't say who a user may reach, so over the HTTP routes users can only add participants of their own kind until you allow more. Give each other kind a rule:
+
+```rust
+use musonza_chat::participants::by_anyone;
+
+app.chat_participants()
+    .kind("contact", crm_contacts)
+    // Each user can add the contacts they own.
+    .addable("contact", |me: ParticipantRef, ids: Vec<ParticipantId>| async move {
+        crm::owned_by(&me.id, ids).await
+    })
+    // Everyone can add any bot.
+    .addable("bot", by_anyone());
+```
+
+A rule gets the logged-in user and a batch of ids of its kind, and returns the ones that user may add. Clients then name a contact with its kind, and can mix it with plain ids, which are of the user's own kind:
+
+```json
+{ "participant_ids": [{ "kind": "contact", "id": "c_81f2" }], "direct": true }
+```
+
+- Adding anyone the rule leaves out fails with `ChatError::NotAllowedToAddParticipant` (403), and nobody is added. The answer is the same whether or not they exist, so clients can't use it to look for ids.
+- Whoever adds a participant can see their details. Use `by_anyone()` only for kinds whose names every user may see.
+- A rule for the users' own kind limits that too, for example to people in the same company.
+- Rules apply when users start conversations and add members over HTTP. A direct conversation that already exists still opens. Your own calls to `NewConversation` and `add_participants` skip them; run `participants::check_addable(&me, &people).await?` in handlers of your own that take participants from a client.
+
 ## Snapshots
 
 When someone joins a conversation, what their resolver returned is stored with the membership as `meta`, so member lists and inboxes show names without calling the resolver. Snapshots don't follow later changes by themselves. When someone renames themselves, call `musonza_chat::participants::refresh_meta(&[who]).await?`, for example from a listener on your own user-updated event. To catch changes you don't hear about, such as names edited in another service, schedule the refresh job:

@@ -55,6 +55,14 @@ pub enum ChatError {
     #[status(403)]
     NotAllowedToAdd,
 
+    /// The logged-in user may not add this participant (in `kind:id` form):
+    /// their kind's [`addable`](crate::ParticipantKinds::addable) rule leaves
+    /// them out, or they are of another kind than the user and it has no rule.
+    /// It doesn't say whether the participant exists. Status 403.
+    #[error("You can't add `{0}` to a conversation.")]
+    #[status(403)]
+    NotAllowedToAddParticipant(String),
+
     /// The actor is not an admin, and only admins may change roles. Status 403.
     #[error("Only admins can change roles in this conversation.")]
     #[status(403)]

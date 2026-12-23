@@ -56,6 +56,14 @@ Each new `laravel-rust` minor version means a new minor version here.
   conversations that their kind's resolver no longer finds, such as deleted
   users. It changes nothing. It asks past `cached(..)`, through the new
   `ParticipantResolver::resolve_uncached`.
+- The HTTP routes take participants of any kind. `participant_ids` and
+  `mentions` accept `{ "kind": "contact", "id": "c_81f2" }` next to plain ids
+  (still of the user's own kind), and the routes that remove a member or set
+  a role take `?kind=`. Users can add another kind only once the app allows
+  it with `app.chat_participants().addable(kind, rule)`, where the rule is
+  `by_anyone()` or an async closure that picks the ids a user may add. Others
+  are refused with `ChatError::NotAllowedToAddParticipant` (403).
+  `participants::check_addable` runs the rules in an app's own handlers.
 - `broadcasting::channel_segment`, which writes a kind or id in the
   characters channel names allow.
 - Apps can search messages with an engine of their own: implement

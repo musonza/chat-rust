@@ -288,7 +288,14 @@ channel.bind('MessageSent', (event) => {
 
 Check two of these before you commit to them. Pusher's own React Native and Flutter packages document no way to set a host, so they may only reach Pusher's servers. `pusher-js` still ships its React Native build (8.6), but marks it deprecated.
 
-Event names and payloads are the same as in the browser; see [Events and channels](../reference/events.md). Send the client's socket id as `X-Socket-ID` with each change so the phone that made it doesn't hear it back. If you set `REVERB_APP_ALLOWED_ORIGINS`, note that native apps usually send no `Origin` header, and any list other than `*` refuses them.
+Event names and payloads are the same as in the browser; see [Events and channels](../reference/events.md).
+
+Two things to handle in the app:
+
+- **Very long messages arrive cut short**, with `truncated: true` in the event, because Reverb limits the size of a broadcast. Show what came, then load the whole message with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`.
+- **Messages can arrive out of order** when two are sent at almost the same moment. Keep them sorted by `id`.
+
+Send the client's socket id as `X-Socket-ID` with each change so the phone that made it doesn't hear it back. If you set `REVERB_APP_ALLOWED_ORIGINS`, note that native apps usually send no `Origin` header, and any list other than `*` refuses them.
 
 ## 4. Send push notifications
 

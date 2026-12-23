@@ -2,7 +2,7 @@
 
 Conversations, participants and messages for [Laravel for Rust](https://laravel.com/rust) apps. A Rust take on [musonza/chat](https://github.com/musonza/chat), not a line-by-line port.
 
-It runs on your server and works with any client: a web page, or an iOS, Android, Flutter or React Native app, through JSON routes and live updates over WebSockets. See [Use it from a mobile app](docs/src/getting-started/mobile-apps.md).
+It runs on your server and works with any client: a web page, or an iOS, Android, Flutter or React Native app, through JSON routes and live updates over WebSockets. See [Use it from a mobile app](docs/src/getting-started/mobile-apps.md), and [`examples/mobile`](examples/mobile) for a small Flutter app that does.
 
 > Status: early. Built against `laravel-rust` 0.4 (beta), whose APIs may still change. This crate's public API uses `laravel-rust` types, so each new `laravel-rust` minor version means a new minor version of this crate (0.1 → 0.2), and you upgrade the two together.
 

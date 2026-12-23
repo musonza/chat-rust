@@ -276,7 +276,10 @@ async fn changes_nothing_unless_told_to(app: Application) -> laravel::Result<()>
         .assert_error_output_contains("Anonymized: 3.");
     let after = everything_stored().await?;
     assert!(after.contains("\"c_1\""));
-    assert!(!after.contains("\"10"));
+    // Whole ids, since a random one can start with 10 too.
+    for gone in ["\"100\"", "\"101\"", "\"102\""] {
+        assert!(!after.contains(gone));
+    }
 
     // Other kinds are left alone.
     CAREFUL_DOWN.store(false, Ordering::SeqCst);

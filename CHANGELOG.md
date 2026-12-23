@@ -10,6 +10,9 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Added
 
+- `examples/mobile`, a small Flutter app, and the token routes it uses in the
+  demo. Building it corrected the guide on mobile apps: push notifications go
+  to Firebase installation ids, and catching up waits for the subscriptions.
 - A direct conversation with yourself, for notes: give the same participant
   twice to `Conversation::find_or_start_direct` or `NewConversation::direct`,
   or send the user's own id to `POST /conversations` with `direct: true`.
@@ -90,6 +93,9 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Fixed
 
+- `POST /conversations/{id}/messages` with files and an empty `body` field was
+  refused with "The body field is required." It is now the same as leaving
+  `body` out.
 - Long messages (from about 9,900 characters) never reached open pages,
   because Reverb refuses requests over 10,000 bytes. They are now broadcast
   shortened, with `truncated: true`, and clients load the rest. The same goes

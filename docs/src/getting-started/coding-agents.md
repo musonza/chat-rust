@@ -48,6 +48,7 @@ Chat uses `musonza-chat` on `laravel-rust`. Both are new, and their APIs differ 
 ### Mobile apps and other token clients
 
 - Mount the routes in `routing.api(...)` behind a token guard. `routing.channels(...)` needs a session, so also add a route of your own that takes a `Channels`. Working code: https://musonza.github.io/chat-rust/getting-started/mobile-apps.md.
+- After every reconnect, and when the app returns to the screen, load what was missed, but only once the channels are subscribed again. Anything sent in between is lost otherwise.
 - Clients other than Echo need full channel names: `private-chat.conversations.{id}`, `presence-chat.presence.{id}`.
 - The crate doesn't send push notifications. Send them from the notifier given to `chat_notify_unread`.
 

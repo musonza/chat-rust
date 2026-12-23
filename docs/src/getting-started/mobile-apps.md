@@ -13,9 +13,11 @@ A few things differ from the browser setup in [The JSON API and live updates](ap
 
 The package brings the routes, the channels and the hook that says who has unread messages. Tokens and push delivery belong to your app, since they depend on your users table and your push service. This page has working code for both.
 
+[`examples/mobile`](https://github.com/musonza/chat-rust/tree/main/examples/mobile) is a small Flutter app that follows this page, and the [demo](demo.md) is a server for it. The Rust on this page is the demo's.
+
 ## 1. Issue tokens
 
-Keep one row per signed-in phone, with a hash of its token and, later, its push token:
+Keep one row per signed-in phone, with a hash of its token and, later, the id that push notifications go to:
 
 ```rust
 // database/migrations/2026_12_23_000001_create_devices_table.rs
@@ -28,7 +30,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.foreign_id("user_id").constrained().cascade_on_delete();
             table.string("name");
             table.string("token_hash").unique();
-            table.string("push_token").nullable().unique();
+            table.string("push_id").nullable().unique();
             table.timestamps();
         })
         .await
@@ -48,7 +50,7 @@ pub struct Device {
     #[serde(skip)]
     pub token_hash: String,
     #[serde(skip)]
-    pub push_token: Option<String>,
+    pub push_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -99,6 +101,7 @@ use laravel::hash::Password;
 use laravel::http::NoContent;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::str;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
@@ -118,7 +121,12 @@ pub struct SignIn {
 }
 
 /// Checks the password and answers with a token, shown only this once.
-pub async fn store(auth: Auth<User>, form: Valid<SignIn>) -> laravel::Result<Json<Value>> {
+pub async fn store(auth: Auth<User>, form: ValidRequest<SignIn>) -> laravel::Result<Json<Value>> {
+    // By email too, since a mobile network can put thousands of people behind
+    // one address.
+    let key = format!("sign-in:{}|{}", form.email.to_lowercase(), form.request().ip());
+    rate_limit::attempt(&key, Limit::per_minute(5)).await??;
+
     let Some(user) = auth.validate(&form.email, &form.password).await? else {
         invalid!(email => "These credentials do not match our records.");
     };
@@ -136,23 +144,23 @@ pub async fn store(auth: Auth<User>, form: Valid<SignIn>) -> laravel::Result<Jso
 
 #[laravel::input]
 #[validate(authenticated)]
-pub struct PushToken {
+pub struct PushId {
     #[validate(required, max_length(4096))]
-    push_token: String,
+    push_id: String,
 }
 
 /// Remembers where to send this phone's push notifications.
-pub async fn update(form: ValidRequest<PushToken>) -> laravel::Result<NoContent> {
+pub async fn update(form: ValidRequest<PushId>) -> laravel::Result<NoContent> {
     let mut device = current(form.request())?;
 
-    // A phone keeps its push token when someone else signs in on it.
+    // A phone keeps its id when someone else signs in on it.
     Device::query()
-        .filter(Device::push_token.eq(&form.push_token) & Device::id.ne(device.id))
+        .filter(Device::push_id.eq(&form.push_id) & Device::id.ne(device.id))
         .update()
-        .push_token(None::<String>)
+        .push_id(None::<String>)
         .await?;
     update!(device {
-        push_token: Some(form.push_token.clone())
+        push_id: Some(form.push_id.clone())
     })
     .await?;
 
@@ -197,7 +205,7 @@ pub fn routes(route: &mut Router) {
         // `auth.validate` needs a session, which API routes don't have.
         route
             .middleware((
-                Throttle::per_minute(5).bucket("sign-in"),
+                Throttle::per_minute(60).bucket("sign-in"),
                 EncryptCookies::default(),
                 StartSession,
             ))
@@ -247,6 +255,16 @@ Always send `Accept: application/json`, so errors come back as JSON and a missin
 
 [`openapi.yaml`](../openapi.yaml) already describes the routes with bearer tokens. Set its server URL to where you mounted them, and an OpenAPI generator can write a Swift, Kotlin, Dart or TypeScript client for you. [HTTP routes](../reference/http-routes.md) lists them all.
 
+### Reach it from a phone
+
+While you develop, `localhost` on a phone is the phone. Three things need your computer's address instead, such as `192.168.1.20` (an Android emulator reaches the computer at `10.0.2.2`):
+
+- **The server listens only on your computer** unless you start it with `serve --host 0.0.0.0`. Reverb already listens on every address.
+- **`APP_URL`** goes into the links to photos and files, so with `http://localhost:8000` they don't load on the phone.
+- **The app's own settings**, for the API and for Reverb. The server's `REVERB_HOST` can stay `localhost`: that is where the server publishes.
+
+iOS and Android refuse plain `http://` and `ws://` by default, so allow them in debug builds only, or use an HTTPS tunnel. Flutter's own HTTP client and WebSockets aren't covered by that rule, but a release build of a Flutter app for Android needs the `INTERNET` permission in its main manifest: the template adds it only for debugging. Android 17 also asks people before an app that targets it may [reach the local network](https://docs.flutter.dev/platform-integration/android/local-network-permission).
+
 ## 3. Hear live updates
 
 Reverb speaks the Pusher protocol, so use a Pusher client that lets you set the host. Set up Reverb as for [the browser](api-and-live-updates.md#authorize-the-channels), then give the client three things:
@@ -284,16 +302,58 @@ channel.bind('MessageSent', (event) => {
 | iOS | [pusher-websocket-swift](https://github.com/pusher/pusher-websocket-swift) | `host: .host("ws.example.com")` | `authMethod: .authRequestBuilder(...)` |
 | Android | [pusher-websocket-java](https://github.com/pusher/pusher-websocket-java) | `PusherOptions.setHost(...)` | `HttpChannelAuthorizer.setHeaders(...)` |
 | React Native | [pusher-js](https://github.com/pusher/pusher-js), imported from `pusher-js/react-native` | `wsHost` | `channelAuthorization`, as above |
-| Flutter | A community package such as [pusher_reverb_flutter](https://pub.dev/packages/pusher_reverb_flutter) | `host` | `authorizer` |
+| Flutter | [dart_pusher_channels](https://pub.dev/packages/dart_pusher_channels), a community package | `PusherChannelsOptions.fromHost(...)` | `EndpointAuthorizableChannelTokenAuthorizationDelegate` |
 
-Check two of these before you commit to them. Pusher's own React Native and Flutter packages document no way to set a host, so they may only reach Pusher's servers. `pusher-js` still ships its React Native build (8.6), but marks it deprecated.
+Check two of these before you commit to them. Pusher's own React Native and Flutter packages document no way to set a host, so they may only reach Pusher's servers. `pusher-js` still ships its React Native build (8.6), but marks it deprecated. Avoid `pusher_reverb_flutter` 0.0.11: its `disconnect()` throws while channels are subscribed, which is what an app does each time it leaves the screen.
+
+With `dart_pusher_channels` (1.3):
+
+```dart
+final client = PusherChannelsClient.websocket(
+  options: const PusherChannelsOptions.fromHost(
+    scheme: 'wss',
+    host: 'ws.example.com',
+    port: 443,
+    key: reverbAppKey,
+  ),
+  // Without `retry()` the client gives up after a failed connection.
+  connectionErrorHandler: (error, trace, retry) => retry(),
+);
+
+final channel = client.privateChannel(
+  'private-chat.conversations.$id',
+  authorizationDelegate:
+      EndpointAuthorizableChannelTokenAuthorizationDelegate.forPrivateChannel(
+        authorizationEndpoint: Uri.parse(
+          'https://example.com/api/mobile/broadcasting/auth',
+        ),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      ),
+);
+channel.bind('MessageSent').listen((event) {
+  final data = jsonDecode(event.data as String); // JSON inside the JSON
+  // data['message'], data['sender'], data['attachments']
+});
+
+// On every connection, not only the first.
+client.onConnectionEstablished.listen((_) => channel.subscribe());
+client.connect();
+```
+
+The Swift, Java and Dart clients hand you an event's data as a string of JSON to decode; `pusher-js` decodes it for you.
 
 Event names and payloads are the same as in the browser; see [Events and channels](../reference/events.md).
 
-Two things to handle in the app:
+A few things to handle in the app:
 
 - **Very long messages arrive cut short**, with `truncated: true` in the event, because Reverb limits the size of a broadcast. Show what came, then load the whole message with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`.
 - **Messages can arrive out of order** when two are sent at almost the same moment. Keep them sorted by `id`.
+- **`MessageSent` lists files without links**, since links expire. When `attachments` isn't empty, load the message the same way.
+- **Someone who sends a message has read the ones before it**, and no `MessagesRead` comes for that. Move their read position to the new message's `id` too.
+- **Authorizing a channel is a request that can fail** like any other on a phone. Subscribe again after a few seconds, or that conversation stays silent.
 
 Send the client's socket id as `X-Socket-ID` with each change so the phone that made it doesn't hear it back. If you set `REVERB_APP_ALLOWED_ORIGINS`, note that native apps usually send no `Origin` header, and any list other than `*` refuses them.
 
@@ -301,14 +361,31 @@ Send the client's socket id as `X-Socket-ID` with each change so the phone that 
 
 A phone drops its WebSocket soon after the app leaves the screen, so new messages have to arrive as push notifications. The package already works out who hasn't read what, leaves out people who muted the conversation (unless they are mentioned) and calls a notifier you register. [Unread notifications](../guides/notifications.md) uses it for email; here it sends a push through [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging/send/v1-api), which delivers to both Android and iOS.
 
-After signing in, the app asks for permission, gets its push token from the Firebase SDK, and sends it with `PUT /api/mobile/devices/current` as `push_token`. It does so again whenever the SDK reports a new one.
+Firebase addresses a phone by its Firebase installation id. Registration tokens, which most tutorials still use, are [deprecated](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids). In the app:
+
+1. Turn installation ids on: `firebase_messaging_installation_id_enabled` set to `true` in `AndroidManifest.xml`, and `FirebaseMessagingInstallationIdEnabled` in `Info.plist`.
+2. For iOS, add the Push Notifications capability in Xcode and upload your APNs key in the Firebase console.
+3. After signing in, ask for permission, listen for the id, then register. Send the id with `PUT /api/mobile/devices/current` as `push_id`, every time the SDK reports one. In Flutter:
+
+```dart
+final messaging = FirebaseMessaging.instance;
+await messaging.requestPermission();
+messaging.onRegistered.listen(
+  (id) => api.send('PUT', '/devices/current', {'push_id': id}),
+);
+await messaging.register();
+```
+
+On the server, `cargo add gcp_auth` signs in to Firebase for you:
 
 ```rust
 // src/chat/push.rs
+use gcp_auth::{CustomServiceAccount, TokenProvider};
 use laravel::http::client;
 use laravel::model::update;
 use musonza_chat::UnreadMessages;
 use serde_json::json;
+use tokio::sync::OnceCell;
 
 use crate::config::services::Firebase;
 use crate::models::Device;
@@ -319,7 +396,7 @@ pub async fn notify(unread: UnreadMessages) -> laravel::Result<()> {
     }
     let user_id = unread.recipient.id.parse::<u64>()?;
     let devices = Device::query()
-        .filter(Device::user_id.eq(user_id) & Device::push_token.is_not_null())
+        .filter(Device::user_id.eq(user_id) & Device::push_id.is_not_null())
         .get()
         .await?;
 
@@ -349,7 +426,7 @@ async fn push(mut device: Device, unread: &UnreadMessages) -> laravel::Result<()
     .token(firebase_access_token().await?)
     .json(json!({
         "message": {
-            "token": device.push_token,
+            "fid": device.push_id,
             "notification": { "title": unread.subject(), "body": text },
             // Values must be strings. The app opens this conversation on a tap.
             "data": { "conversation_id": unread.conversation.id.to_string() },
@@ -358,9 +435,9 @@ async fn push(mut device: Device, unread: &UnreadMessages) -> laravel::Result<()
     .await?;
 
     if response.status() == 404 {
-        // The app was uninstalled, or its push token was replaced.
+        // The app was uninstalled, or its id was replaced.
         update!(device {
-            push_token: None::<String>
+            push_id: None::<String>
         })
         .await?;
         return Ok(());
@@ -369,9 +446,26 @@ async fn push(mut device: Device, unread: &UnreadMessages) -> laravel::Result<()
 
     Ok(())
 }
+
+/// A short-lived token for Firebase, kept until it is about to expire.
+async fn firebase_access_token() -> laravel::Result<String> {
+    static ACCOUNT: OnceCell<CustomServiceAccount> = OnceCell::const_new();
+
+    let account = ACCOUNT
+        .get_or_try_init(async || {
+            let config = laravel::config();
+            CustomServiceAccount::from_file(&config.section::<Firebase>().credentials)
+        })
+        .await?;
+    let token = account
+        .token(&["https://www.googleapis.com/auth/firebase.messaging"])
+        .await?;
+
+    Ok(token.as_str().to_owned())
+}
 ```
 
-`firebase_access_token()` is yours to write: it returns a short-lived Google OAuth token for your Firebase service account, with the scope `https://www.googleapis.com/auth/firebase.messaging`. `Firebase` is a config section of your own:
+`Firebase` is a config section of your own. Create the key under Project settings > Service accounts in the Firebase console, and keep the file out of your repository:
 
 ```rust
 // src/config/services.rs
@@ -379,6 +473,9 @@ async fn push(mut device: Device, unread: &UnreadMessages) -> laravel::Result<()
 pub struct Firebase {
     #[env("FIREBASE_PROJECT", default = "")]
     pub project: String,
+    /// The path of the service account's JSON key.
+    #[env("FIREBASE_CREDENTIALS", default = "")]
+    pub credentials: String,
 }
 ```
 
@@ -395,36 +492,43 @@ use musonza_chat::RegistersUnreadNotifier;
 
 ```shell
 # .env
+FIREBASE_PROJECT=my-project
+FIREBASE_CREDENTIALS=/etc/secrets/firebase.json
 CHAT_NOTIFY_AFTER_MINUTES=0   # as soon as a queue worker picks it up
 ```
 
 Good to know:
 
-- Each new message can now cause a push, also for someone who has the conversation open, because it goes out before they have read it. Have the app hide a notification for the conversation on screen.
+- Each new message can now cause a push, also for someone who has the conversation open, because it goes out before they have read it. While your app is on screen, Firebase shows no notification [by default](https://firebase.google.com/docs/cloud-messaging/flutter/receive-messages), on either platform, so there is nothing to hide. If you turn that on or show one yourself, leave out the conversation that is open.
+- A tap reaches the app in two ways: `onMessageOpenedApp` when it was in the background, and `getInitialMessage()` when the tap started it. Handle both, and wait for the inbox before opening the conversation.
 - There is one notifier and one delay. To push at once and also email people who still haven't read a message an hour later, push from a listener on [`MessageSent`](../reference/events.md#listening-in-rust) and keep the notifier for the email. A listener has to skip the sender and muted members itself.
 - With `CHAT_NOTIFY_PREVIEWS=false`, message bodies are empty and the push says "Open the app to read it". Do this if message text shouldn't pass through Google's and Apple's servers.
 
 ## 5. Catch up when the app comes back
 
-Broadcasts aren't stored: whatever happens while the app is in the background is missed. When it returns to the screen:
+Broadcasts aren't stored: whatever happens while the app is in the background is missed. So is whatever happens while the connection is down with the app on screen, as in a tunnel, or when the phone moves from Wi-Fi to mobile data. Do this when the app returns to the screen, and after every reconnect:
 
-1. Reconnect the socket and subscribe again.
-2. Send `POST /presence`, and keep sending it about every 25 seconds while the app is open. Send `DELETE /presence` when it goes to the background, so others see the person as offline.
-3. Load `GET /conversations` for the inbox and its unread counts.
-4. Load the newest page of the open conversation, and keep going back with `before` until you reach a message you already have. Merge by message id.
+1. Connect the socket and subscribe again.
+2. **Wait until the channels are subscribed**, then load. A message sent after you load and before you are subscribed would otherwise never show up. Load once right away too, so the app works while it can't reach Reverb.
+3. Load `GET /conversations` for the inbox and its unread counts, and `GET /presence` for who is online, since `PresenceChanged` only tells you what changes.
+4. Load the newest page of the open conversation, and keep going back with `before` until you reach a message you already have. Merge by message id. After a long absence that can be thousands of messages, so past a few pages forget the old ones and load them again as the person scrolls. `GET /conversations/{id}/participants` has everyone's read positions.
 5. Send `POST /conversations/{id}/read` if the conversation is on screen.
+
+While the app is open, send `POST /presence` about every 25 seconds. When it goes to the background, send `DELETE /presence`, so others see the person as offline, and disconnect the socket.
+
+A phone can lose its network without the socket noticing. Have the client ping the server when nothing arrives, and reconnect without an answer (`activityDurationOverride` in `dart_pusher_channels`, `activityTimeout` in the Pusher clients).
 
 An edit or an unsend of an older message leaves its id as it was, so replace the messages you have stored with the ones you load, and reload older pages as the person scrolls to them.
 
-Mobile connections also drop in the middle of a request. A message whose response was lost may have been saved, and sending it again makes a second one. Put an id of your own in the message's `data` (such as `{ "client_id": "..." }`) and look for it in the newest page before you retry.
+Mobile connections also drop in the middle of a request. A message whose response was lost may have been saved, and sending it again makes a second one. Put an id of your own in the message's `data` (such as `{ "client_id": "..." }`) and look for it in the newest page before you retry. In a form with files, that field is `data[client_id]`; a string of JSON in `data` is stored as a string.
 
 ## Photos and files
 
 Send files as `multipart/form-data` with `files[]`, as in the browser. Two things come up on phones:
 
 - **iPhone photos** are often HEIC, which counts as a file, not an image, so it is offered as a download without a preview. Convert photos to JPEG first. This also helps them fit the limit of 10 MB a file (`CHAT_ATTACHMENT_MAX_KB`).
-- **Links expire.** An attachment's `url` is signed and works without the token, so leave the `Authorization` header off. It stops working after 30 minutes, so cache the file rather than the link, and load the message again for a new one. `MessageSent` lists attachments without links for the same reason.
+- **Links expire.** An attachment's `url` is signed and works without the token, so leave the `Authorization` header off. The link starts with the server's `APP_URL`, whatever address the phone used. It stops working after 30 minutes, so cache the file rather than the link, and load the message again for a new one. `MessageSent` lists attachments without links for the same reason.
 
 ## Signing out
 
-Call `DELETE /presence`, then `DELETE /api/mobile/devices/current`, and disconnect the socket. Deleting the token stops new requests and pushes, but a socket that is already subscribed keeps listening until it closes.
+Call `DELETE /presence`, then `DELETE /api/mobile/devices/current`, and disconnect the socket. Deleting the token stops new requests and pushes, but a socket that is already subscribed keeps listening until it closes. A request that was still under way comes back as a 401; don't let it sign out whoever signs in next.

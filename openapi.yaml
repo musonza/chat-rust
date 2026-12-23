@@ -410,6 +410,9 @@ paths:
                 body:
                   type: string
                   maxLength: 65535
+                data:
+                  description: Free-form JSON stored with the message, with a field for each key, such as `data[client_id]`.
+                  type: object
                 type:
                   description: The message type. Without one, files make an `image` message when every file is an image, and a `file` message otherwise.
                   type: string

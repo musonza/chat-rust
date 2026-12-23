@@ -10,12 +10,6 @@ cargo add musonza-chat --features postgres   # or sqlite, or mysql
 
 The feature turns on the matching `laravel-rust` database driver. If your app already enables that driver on `laravel-rust` itself, you can leave the feature out.
 
-> Until the first release is on crates.io, depend on the repository instead:
->
-> ```toml
-> musonza-chat = { git = "https://github.com/musonza/chat-rust", features = ["postgres"] }
-> ```
-
 ## Register the service provider
 
 ```rust

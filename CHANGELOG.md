@@ -6,7 +6,9 @@ follows [Semantic Versioning](https://semver.org/) as Cargo applies it to
 0.x versions: a minor bump (0.1 → 0.2) may break things, a patch bump won't.
 Each new `laravel-rust` minor version means a new minor version here.
 
-## [0.1.0] - Unreleased
+## [Unreleased]
+
+## [0.1.0] - 2026-12-23
 
 First release: chat for Laravel for Rust apps, built on `laravel-rust` 0.5
 (beta), which needs Rust 1.99 or newer. The

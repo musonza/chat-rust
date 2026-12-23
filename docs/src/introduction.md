@@ -28,4 +28,4 @@ It is a Rust take on the PHP package [musonza/chat](https://github.com/musonza/c
 - Working with a coding agent? [Give it these docs](getting-started/coding-agents.md) and the rules on that page.
 - Looking up a setting, route or event? See the [reference](reference/configuration.md).
 
-The API docs for every type are on [docs.rs](https://docs.rs/musonza-chat) once the crate is published; until then, run `cargo doc --open --features sqlite` in the repository.
+The API docs for every type are on [docs.rs](https://docs.rs/musonza-chat).

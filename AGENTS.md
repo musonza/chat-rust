@@ -16,7 +16,7 @@
 - `CHAT_DATABASE_CONNECTION=chat cargo test` puts the chat tables on a second database (in-memory SQLite, or `TEST_CHAT_DATABASE_URL`). CI runs it with the app on SQLite and the chat tables on Postgres, and with both on MySQL.
 - `openapi.yaml` describes the routes in `src/http.rs`. Change it with any route, input or response change; `tests/openapi.rs` fails when the two list different routes.
 - Public enums are `#[non_exhaustive]`; HTTP handlers and their request and view types stay private to `src/http.rs`.
-- Record user-visible changes in CHANGELOG.md. Until 0.1.0 is released, keep its entry a description of the whole package, with no fixes or changes to versions nobody had; after that, add changes under Unreleased.
+- Record user-visible changes in CHANGELOG.md under Unreleased.
 - `laravel-rust` is a beta. Check its source in `~/.cargo/registry` rather than guessing at an API.
 
 ## Layout
@@ -33,7 +33,7 @@
 - `build.rs` and `src/tables.rs`: table names and the database connection, for every query. `build.rs` reads `CHAT_TABLE_PREFIX` and `CHAT_DATABASE_CONNECTION`; `src/tables.rs` has `prefixed!`, `with_table!`, `table`, `transaction`, `connection`, `migrate` and `Sql`.
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.
 - `src/broadcasting.rs`: channel names (including the `chat.presence.{id}` presence channel), subscription authorization, `dispatch`, which publishes straight to Reverb (the queue is for apps that name one for broadcasts, and for failures) and leaves out the requesting browser tab, `Turn`, which keeps messages in order, and `publish_now` for one-off broadcasts that skip the queue.
-- `database/migrations/`: one file per table or change, dated (`2026_12_20_00000N`, then later dates for later changes). Never edit a migration that has shipped in a release (none has yet; 0.1.0 is unreleased); add one.
+- `database/migrations/`: one file per table or change, dated (`2026_12_20_00000N`, then later dates for later changes). Never edit a migration that has shipped in a release, which every one in 0.1.0 has; add one.
 - `tests/`: one file per feature, sharing `tests/common/mod.rs`. `tests/fuzz_*.rs` draw generated input from `tests/common/fuzz.rs` (`FUZZ_SEED`, `FUZZ_CASES`); `tests/load_broadcasting.rs` runs against a stand-in Reverb (`CHAT_LOAD_SCALE`), one port per test because the framework's HTTP client pools connections across test runtimes.
 
 ## Conventions

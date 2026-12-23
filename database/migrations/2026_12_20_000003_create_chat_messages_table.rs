@@ -17,7 +17,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 tables::exact(table.string("sender_type").length(100), driver);
                 tables::exact(table.string("sender_id").length(191), driver);
                 table.string("type").default("text");
-                table.text("body");
+                // MySQL's TEXT holds 65,535 bytes. The routes allow that many
+                // characters, of up to four bytes, and encryption adds to it.
+                table.medium_text("body");
                 table.json("data").nullable();
                 table.timestamps();
 

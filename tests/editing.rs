@@ -279,3 +279,42 @@ async fn edit_and_unsend_over_http(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+/// Sends and edits a message as long as the routes allow, in characters
+/// that take four bytes each, and reads it back.
+async fn send_the_longest_message(app: &Application) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+    let path = format!("/api/chat/conversations/{}/messages", group.id);
+    let (sent, edited) = ("🎉".repeat(65_535), "🚀".repeat(65_535));
+
+    let id = app
+        .post(&path)
+        .acting_as(&User { id: 1 })
+        .json(json!({ "body": sent }))
+        .await
+        .assert_created()
+        .json()["id"]
+        .clone();
+    let page = group.messages_for(&user(2), MessagePage::latest(1)).await?;
+    assert!(page[0].body == sent);
+
+    app.patch(format!("{path}/{id}"))
+        .acting_as(&User { id: 1 })
+        .json(json!({ "body": edited }))
+        .await
+        .assert_successful();
+    let page = group.messages_for(&user(2), MessagePage::latest(1)).await?;
+    assert!(page[0].body == edited);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn the_longest_message_fits(app: Application) -> laravel::Result<()> {
+    send_the_longest_message(&app).await
+}
+
+#[laravel::test(app = encrypting)]
+async fn the_longest_message_fits_encrypted(app: Application) -> laravel::Result<()> {
+    send_the_longest_message(&app).await
+}

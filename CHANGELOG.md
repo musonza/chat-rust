@@ -97,6 +97,11 @@ Each new `laravel-rust` minor version means a new minor version here.
   message unread. Sends to one conversation now take turns.
 - A slow request that marks a conversation read, or clears it, no longer
   moves the position back past a newer one.
+- On MySQL and MariaDB, sending or editing a very long message in emoji or
+  another script than Latin, or a long one with `CHAT_ENCRYPT_MESSAGES` on,
+  failed with a 500, because the column held 65,535 bytes. It is now a
+  `MEDIUMTEXT`. Run the migrations on a fresh database to get it, or change
+  the column yourself.
 - On MySQL and MariaDB, counting unread messages read each conversation from
   its first message, so the inbox was slow for anyone in a very large group.
   It now starts at the person's read position.

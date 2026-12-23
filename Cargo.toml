@@ -3,7 +3,7 @@ name = "musonza-chat"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "Conversations, participants and messages for Laravel for Rust apps."
+description = "Chat for Laravel for Rust apps: conversations, messages, live updates, notifications, search and bots."
 license = "MIT"
 repository = "https://github.com/musonza/chat-rust"
 documentation = "https://docs.rs/musonza-chat"
@@ -25,7 +25,7 @@ uuid = ["dep:uuid"]
 laravel-search = ["laravel-rust/search"]
 
 [package.metadata.docs.rs]
-features = ["sqlite", "laravel-search"]
+features = ["sqlite", "laravel-search", "uuid"]
 
 [dependencies]
 laravel-rust = { version = "0.5", default-features = false, features = ["database"] }

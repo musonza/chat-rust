@@ -157,7 +157,7 @@ jobs:
       - run: cargo test --locked --features laravel-search --test laravel_search
 
   msrv:
-    name: minimum Rust version
+    name: minimum Rust version and each feature
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full tests')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -165,7 +165,15 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@1.99
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --all-targets --locked
+      - run: cargo check --all-targets --locked --all-features
+      # The tests turn on every driver, so only this sees code that needs one
+      # the app left out.
+      - name: Check the library with one database driver at a time
+        run: |
+          for driver in sqlite postgres mysql; do
+            cargo check --lib --locked --features "$driver"
+            cargo check --lib --locked --features "$driver,uuid,laravel-search"
+          done
 
   package:
     name: docs and package
@@ -176,7 +184,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo doc --no-deps --locked --features sqlite,laravel-search
+      - run: cargo doc --no-deps --locked --features sqlite,laravel-search,uuid
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo publish --dry-run --locked --features sqlite

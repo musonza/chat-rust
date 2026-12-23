@@ -47,5 +47,5 @@ jobs:
           # this job saves on main.
           shared-key: tests
       - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets --locked --features laravel-search -- -D warnings
+      - run: cargo clippy --all-targets --locked --all-features -- -D warnings
       - run: cargo test --locked --features laravel-search

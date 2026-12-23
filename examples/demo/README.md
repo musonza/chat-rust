@@ -6,7 +6,7 @@ A small [Laravel for Rust](https://laravel.com/rust) app that shows off [`musonz
 
 ![Bob watching Ada's reply stream in](screenshot.png)
 
-It is a web app, but the API behind it isn't only for the web: see [Use it from a mobile app](../../docs/src/getting-started/mobile-apps.md).
+It is a web app, but the API behind it isn't only for the web: [`examples/mobile`](../mobile) is a small Flutter app for the same server, and [Use it from a mobile app](../../docs/src/getting-started/mobile-apps.md) explains how.
 
 It started from the Laravel for Rust skeleton (Inertia, React, TypeScript, Tailwind) and uses the crate from this repository, so it always runs against the current code.
 
@@ -62,6 +62,8 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 | `src/app.rs` | Registering `ChatServiceProvider`, the participant details hook, and Ada, whom anyone may add to a conversation |
 | `src/routes/web.rs` | Mounting the package's JSON routes behind the session login |
 | `src/routes/channels.rs` | Authorizing the chat channels, including the presence channel |
+| `src/routes/api.rs`, `src/http/guards.rs`, `src/http/handlers/devices.rs` | The same routes and channels for the mobile app, behind a token |
+| `src/chat/push.rs` | Push notifications through Firebase, off until it is set up |
 | `src/chat/ada.rs` | A bot that streams its reply with `turn.stream()` |
 | `src/chat/claude.rs` | Ada's answers from Claude, when `ANTHROPIC_API_KEY` is set, with a tool-use loop |
 | `src/chat/tools.rs` | Ada's tools: search the conversation, catch the asker up, list pinned messages |

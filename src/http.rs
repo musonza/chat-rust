@@ -247,10 +247,10 @@ struct SearchQuery {
 #[laravel::input]
 #[validate(anyone)]
 struct SendMessage {
-    /// May be empty when files are attached.
-    #[serde(default)]
+    /// May be empty when files are attached. The framework reads an empty
+    /// field as null.
     #[validate(max_length(65535))]
-    body: String,
+    body: Option<String>,
     #[serde(rename = "type")]
     #[validate(max_length(50))]
     kind: Option<String>,
@@ -948,7 +948,7 @@ async fn send<U: Authenticatable + Messageable>(
     let me = user.participant_ref();
     let mut conversation = conversation_for(id, &me).await?;
 
-    let mut outgoing = OutgoingMessage::text(input.body);
+    let mut outgoing = OutgoingMessage::text(input.body.unwrap_or_default());
     if let Some(kind) = input.kind {
         outgoing = outgoing.kind(kind);
     } else if !input.files.is_empty() {

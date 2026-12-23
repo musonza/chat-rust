@@ -333,12 +333,22 @@ async fn the_send_route_takes_uploads(app: Application) -> laravel::Result<()> {
         .assert_created()
         .assert_json(json!({ "body": "", "type": "image" }));
 
+    // So does an empty body field, as a form sends one. `data` has a field
+    // for each key.
+    app.post(format!("{base}/messages"))
+        .acting_as(&BOB)
+        .attach("files[]", Upload::from_data(PNG.to_vec(), "again.png"))
+        .form([("body", ""), ("data[client_id]", "abc")])
+        .await
+        .assert_created()
+        .assert_json(json!({ "body": "", "type": "image", "data": { "client_id": "abc" } }));
+
     // The listing carries fresh links.
     app.get(format!("{base}/messages"))
         .acting_as(&BOB)
         .await
         .assert_ok()
-        .assert_json_count_at("1.attachments", 2);
+        .assert_json_count_at("2.attachments", 2);
 
     // Members can download through the app.
     let download = app

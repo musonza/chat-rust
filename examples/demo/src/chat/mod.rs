@@ -6,6 +6,7 @@ mod ada;
 mod claude;
 mod details;
 mod notify;
+mod push;
 pub mod tools;
 
 pub use ada::{Ada, Claude, ada};

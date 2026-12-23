@@ -5,11 +5,11 @@ A full-stack Laravel for Rust application with an Inertia + React + TypeScript +
 ## Project Layout
 
 - `src/app.rs` — Application configuration (`Application::configure()`), migrations, auth, routing, and middleware. Refuses to boot outside `local` and `testing` unless `DEMO_PUBLIC` is on, because sign-in has no password.
-- `src/routes/` — Route definitions (`web.rs`, `channels.rs`).
+- `src/routes/` — Route definitions (`web.rs`, `channels.rs`, and `api.rs` for the app in `examples/mobile`, behind the token guard in `src/http/guards.rs`).
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`, and `PublicDemo`, the `DEMO_PUBLIC` guards on the chat API: no uploads, masked profanity, rate limits).
 - `src/models/` — Database models and factories.
-- `src/chat/` — The chat setup: Ada the bot (canned, or Claude in `claude.rs` when `ANTHROPIC_API_KEY` is set) and her tools in `tools.rs`, which read as the asker, the participant details hook, and the unread notifier, which files emails as `SentEmail` rows for the mailbox page.
+- `src/chat/` — The chat setup: Ada the bot (canned, or Claude in `claude.rs` when `ANTHROPIC_API_KEY` is set) and her tools in `tools.rs`, which read as the asker, the participant details hook, and the unread notifier, which files emails as `SentEmail` rows for the mailbox page and sends push notifications (`push.rs`) when Firebase is set up. The mobile files also appear in `docs/src/getting-started/mobile-apps.md`; change both.
 - `src/config/` — Application configuration structs (`services.rs` has Ada's `ADA_*` settings, `DEMO_RESET_DAILY`, which `app.rs` schedules, and the `DEMO_PUBLIC` settings).
 - `DEPLOY.md` — Hosting steps; the app builds with both SQLite (local) and Postgres (hosted) drivers.
 - `src/console/` — Console commands.

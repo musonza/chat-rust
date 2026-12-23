@@ -41,3 +41,12 @@ pub struct Demo {
     #[env("DEMO_TYPING_PER_MINUTE", default = 30)]
     pub typing_per_minute: u32,
 }
+
+#[derive(Clone, Section)]
+pub struct Firebase {
+    #[env("FIREBASE_PROJECT", default = "")]
+    pub project: String,
+    /// The path of the service account's JSON key.
+    #[env("FIREBASE_CREDENTIALS", default = "")]
+    pub credentials: String,
+}

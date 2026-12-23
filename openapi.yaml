@@ -1143,7 +1143,7 @@ components:
         last_message_at:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         channel_version:
-          description: The last part of the names of the conversation's channels, `chat.conversations.{id}.{channel_version}` and `chat.presence.{id}.{channel_version}`. It goes up when members leave, and when they join unless new members see the history. `ParticipantsLeft` and `ParticipantsJoined` carry the new one.
+          description: The last part of the names of the conversation's channels, `chat.conversations.{id}.{channel_version}` and `chat.presence.{id}.{channel_version}`. It goes up when members leave or are anonymized, and when they join unless new members see the history. `ParticipantsLeft` and `ParticipantsJoined` carry the new one.
           type: integer
           format: int64
           example: 0

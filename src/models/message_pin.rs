@@ -88,10 +88,14 @@ impl Message {
         let who = who.participant_ref();
         self.ensure_visible_to(&who).await?;
 
-        let deleted = MessagePin::query()
-            .filter(MessagePin::message_id.eq(self.id))
-            .delete()
-            .await?;
+        let deleted = tables::transaction(async |_| {
+            Participant::lock_member(self.conversation_id, &who).await?;
+            MessagePin::query()
+                .filter(MessagePin::message_id.eq(self.id))
+                .delete()
+                .await
+        })
+        .await?;
 
         if deleted == 0 {
             return Ok(false);

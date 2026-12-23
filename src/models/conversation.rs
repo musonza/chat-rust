@@ -236,7 +236,7 @@ impl Conversation {
     /// Moves live updates to new channels, which everyone has to ask to join
     /// again. Call it on a [locked](Self::lock) conversation, in the
     /// transaction that changes who is a member.
-    async fn move_channels(&mut self) -> laravel::Result<()> {
+    pub(crate) async fn move_channels(&mut self) -> laravel::Result<()> {
         let next = self.channel_version + 1;
         update!(self {
             channel_version: next
@@ -490,14 +490,34 @@ impl Conversation {
     /// everything from then on is broadcast on channels they can't join. The
     /// members who stay have to follow, as [`ParticipantsLeft`] tells them.
     pub async fn remove_participants(&self, people: &[ParticipantRef]) -> laravel::Result<()> {
-        if self.is_direct() {
-            return Err(ChatError::DirectConversationIsFixed.into());
-        }
+        self.remove(people, None).await
+    }
 
+    /// Removes `people`, on behalf of a member when `actor` names one.
+    async fn remove(
+        &self,
+        people: &[ParticipantRef],
+        actor: Option<(&ParticipantRef, MemberRemoval)>,
+    ) -> laravel::Result<()> {
         let (removed, before, version) = tables::transaction(async |_| {
             // Messages being sent wait for this, or this for them, so each
             // one is either from before the removal or refused.
             let mut current = self.lock().await?;
+
+            if let Some((actor, rule)) = actor {
+                let member = Participant::lock_member(self.id, actor).await?;
+                let allowed = match rule {
+                    MemberRemoval::LeaveOnly => false,
+                    MemberRemoval::Admins => member.is_admin(),
+                    MemberRemoval::AnyMember => true,
+                };
+                if !allowed && people.iter().any(|who| who != actor) {
+                    return Err(ChatError::NotAllowedToRemove.into());
+                }
+            }
+            if self.is_direct() {
+                return Err(ChatError::DirectConversationIsFixed.into());
+            }
 
             let before = current.channel_version;
 
@@ -546,22 +566,10 @@ impl Conversation {
         target: &impl Messageable,
         rule: MemberRemoval,
     ) -> laravel::Result<()> {
-        let actor_participant = self.require_participation(actor).await?;
-        let target = target.participant_ref();
+        let actor = actor.participant_ref();
 
-        if actor_participant.who() != target {
-            let allowed = match rule {
-                MemberRemoval::LeaveOnly => false,
-                MemberRemoval::Admins => actor_participant.is_admin(),
-                MemberRemoval::AnyMember => true,
-            };
-
-            if !allowed {
-                return Err(ChatError::NotAllowedToRemove.into());
-            }
-        }
-
-        self.remove_participants(&[target]).await
+        self.remove(&[target.participant_ref()], Some((&actor, rule)))
+            .await
     }
 
     /// Renames the conversation or replaces its data on behalf of `actor`.
@@ -573,32 +581,55 @@ impl Conversation {
         actor: &impl Messageable,
         changes: ConversationChanges,
     ) -> laravel::Result<()> {
-        let participant = self.require_participation(actor).await?;
-
-        if !self.is_direct() && !participant.is_admin() {
-            return Err(ChatError::NotAllowedToEditConversation.into());
-        }
-
-        self.update_details(changes).await
+        self.change_details(changes, Some(&actor.participant_ref()))
+            .await
     }
 
     /// Renames the conversation or replaces its data without checking who
     /// asks. `data` larger than `CHAT_MAX_DATA_BYTES` is refused, and so is a
     /// name of more than 255 characters.
     pub async fn update_details(&mut self, changes: ConversationChanges) -> laravel::Result<()> {
-        laravel::config()
-            .section::<ChatConfig>()
-            .check_data_size(changes.data.as_ref())?;
-        let name = clean_name(changes.name)?;
+        self.change_details(changes, None).await
+    }
 
-        if name.is_none() && changes.data.is_none() {
+    /// Makes `changes`, on behalf of a member when `actor` names one.
+    async fn change_details(
+        &mut self,
+        changes: ConversationChanges,
+        actor: Option<&ParticipantRef>,
+    ) -> laravel::Result<()> {
+        let changed = tables::transaction(async |_| {
+            let mut current = self.lock().await?;
+
+            if let Some(actor) = actor {
+                let member = Participant::lock_member(self.id, actor).await?;
+                if !self.is_direct() && !member.is_admin() {
+                    return Err(ChatError::NotAllowedToEditConversation.into());
+                }
+            }
+
+            laravel::config()
+                .section::<ChatConfig>()
+                .check_data_size(changes.data.as_ref())?;
+            let name = clean_name(changes.name)?;
+
+            if name.is_none() && changes.data.is_none() {
+                return Ok(false);
+            }
+            if let Some(name) = name {
+                update!(current { name }).await?;
+            }
+            if let Some(data) = changes.data {
+                update!(current { data }).await?;
+            }
+            *self = current;
+
+            Ok(true)
+        })
+        .await?;
+
+        if !changed {
             return Ok(());
-        }
-        if let Some(name) = name {
-            update!(self { name }).await?;
-        }
-        if let Some(data) = changes.data {
-            update!(self { data }).await?;
         }
 
         dispatch(ConversationUpdated {
@@ -619,11 +650,8 @@ impl Conversation {
         target: &impl Messageable,
         role: Role,
     ) -> laravel::Result<Participant> {
-        if !self.require_participation(actor).await?.is_admin() {
-            return Err(ChatError::NotAnAdmin.into());
-        }
-
-        self.set_role_unchecked(target, role).await
+        self.change_role(target, role, Some(&actor.participant_ref()))
+            .await
     }
 
     /// Changes `target`'s role without checking who asks.
@@ -632,12 +660,36 @@ impl Conversation {
         target: &impl Messageable,
         role: Role,
     ) -> laravel::Result<Participant> {
-        if self.is_direct() {
-            return Err(ChatError::DirectConversationIsFixed.into());
-        }
+        self.change_role(target, role, None).await
+    }
 
-        let before = self.require_participation(target).await?.role;
-        let participant = self.write_role(target, role).await?;
+    /// Changes `target`'s role, on behalf of a member when `actor` names one.
+    async fn change_role(
+        &self,
+        target: &impl Messageable,
+        role: Role,
+        actor: Option<&ParticipantRef>,
+    ) -> laravel::Result<Participant> {
+        let (before, participant) = tables::transaction(async |_| {
+            // Two admins who demote each other at once don't both succeed.
+            self.lock().await?;
+
+            if let Some(actor) = actor
+                && !Participant::lock_member(self.id, actor).await?.is_admin()
+            {
+                return Err(ChatError::NotAnAdmin.into());
+            }
+            if self.is_direct() {
+                return Err(ChatError::DirectConversationIsFixed.into());
+            }
+
+            let before = Participant::lock_member(self.id, &target.participant_ref())
+                .await?
+                .role;
+
+            Ok((before, self.write_role(target, role).await?))
+        })
+        .await?;
 
         if before != participant.role {
             dispatch(ParticipantRoleChanged {

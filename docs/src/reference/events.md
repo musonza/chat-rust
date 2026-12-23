@@ -27,7 +27,7 @@ Every payload carries `conversation_id`. Participants are `{ kind, id }` objects
 | --- | --- | --- |
 | `ConversationStarted` | `conversation_id` | Not broadcast. New members hear `ParticipantsJoined` on their own channel |
 | `ParticipantsJoined` | `participants`, `channel_version` (for the channels from now on; see [When members change](../guides/live-updates.md#when-members-change)) | The conversation, on the channel it had before, and each added participant's own channel |
-| `ParticipantsLeft` | `participants`, `channel_version` (as above) | The conversation, on the channel it had before, and each removed participant's own channel |
+| `ParticipantsLeft` | `participants` (empty when a member was [anonymized](../guides/participant-details.md)), `channel_version` (as above) | The conversation, on the channel it had before, and each removed participant's own channel |
 | `ConversationUpdated` | `name`, `data` | The conversation |
 | `ParticipantRoleChanged` | `participant`, `role` | The conversation |
 | `MessageSent` | `message_id`, `sender`, `message`, `attachments` | The conversation |

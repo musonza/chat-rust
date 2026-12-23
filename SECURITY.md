@@ -24,9 +24,15 @@ Only the latest 0.x minor version gets security fixes.
 - With `CHAT_ENCRYPT_MESSAGES` on, only message bodies are encrypted.
   Message `data`, conversation names and data, reactions and flag reasons
   are stored as sent.
-- Someone who leaves or is removed gets no more live updates, because the
-  conversation moves to new channels that they can't join. This depends on
-  removing them with the package's methods or routes. Code that deletes
-  their row, `participants::anonymize`, and ending their session don't move
-  it, so a page they still have open goes on listening. Remove them from
-  their groups first.
+- Someone who leaves, is removed or is anonymized
+  (`participants::anonymize`) gets nothing that is sent afterwards, because
+  the conversation moves to new channels that they can't join. This depends
+  on doing it with the package's methods, routes or commands. Code of your
+  own that deletes or changes their row doesn't move the conversation, and
+  neither does ending their session, so a page they still have open goes on
+  listening.
+- A message sent while they were a member can still arrive on a channel they
+  hold after they left, if its broadcast waited in a queue.
+- People who are added don't get what was sent before, unless
+  `CHAT_NEW_MEMBERS_SEE_HISTORY` is on. Events about older messages, such as
+  an edit or a reaction, still tell them the ids, but not the text.

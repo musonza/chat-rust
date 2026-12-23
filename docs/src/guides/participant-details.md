@@ -149,7 +149,7 @@ laravel chat:clean-up-participants --anonymize
 
 Both show who it is about and ask first. `--force` skips the question, for a scheduled run. When more than 100 people would be cleaned up, nothing changes, because that many can also mean that a resolver is wrong; `--max 500` raises the limit. `--kind` and `--batch-size` work as above, and people whose resolver failed are left alone. The command exits with status 1 when it changed nothing because of the question or the limit, and when a resolver failed.
 
-Someone anonymized becomes a participant of the kind `anonymized` with a random id, the same one everywhere, so a conversation still reads as one between the same people. They have no details, so show a label of your own for that kind, or register a resolver that names them all:
+Someone anonymized becomes a participant of the kind `anonymized` with a random id, the same one everywhere, so a conversation still reads as one between the same people. Live updates stop reaching whoever it was, even on a page they still have open. They have no details, so show a label of your own for that kind, or register a resolver that names them all:
 
 ```rust
 app.chat_participants().kind("anonymized", |ids: Vec<ParticipantId>| async move {

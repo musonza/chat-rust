@@ -95,7 +95,9 @@ impl Broadcast for ParticipantsJoined {
 pub struct ParticipantsLeft {
     /// The conversation it happened in.
     pub conversation_id: i64,
-    /// Who left or was removed.
+    /// Who left or was removed. Empty when a member was
+    /// [anonymized](crate::participants::anonymize): the conversation still
+    /// moves, so whoever that was hears nothing more.
     pub participants: Vec<ParticipantRef>,
     /// The version of the conversation's channels from now on; see
     /// [`Conversation::channel_version`](crate::Conversation::channel_version).

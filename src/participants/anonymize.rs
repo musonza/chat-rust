@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use laravel::db::{self, Values, values};
 
 use crate::ParticipantRef;
+use crate::broadcasting::dispatch_move;
+use crate::events::ParticipantsLeft;
 use crate::models::{Conversation, Participant, Presence, SavedFrom};
 use crate::search::{RegisteredEngine, messages_changed};
 use crate::tables::{self, prefixed};
@@ -39,8 +41,13 @@ type Aliases = HashMap<ParticipantRef, ParticipantRef>;
 /// The `chat:clean-up-participants --anonymize` command does this for members
 /// the app can no longer find. Call it yourself when someone deletes their
 /// account, once they can no longer use the chat. Unlike the command, that
-/// also covers people who left all their conversations before. It dispatches
-/// no events, so pages that are open show the old name until they reload.
+/// also covers people who left all their conversations before.
+///
+/// Live updates stop reaching them, in direct conversations too, whatever
+/// their client does: every conversation they are in moves to new channels
+/// (see [`broadcasting`](crate::broadcasting)). Its members hear
+/// [`ParticipantsLeft`] with nobody in `participants`, which tells them to
+/// follow and doesn't repeat who it was. No other events are dispatched.
 ///
 /// It reads the whole messages table once per 500 people, without locking it,
 /// so in a large chat call it from a queued job. Rows change a few hundred at
@@ -244,7 +251,21 @@ async fn rename_members(people: &[&ParticipantRef], aliases: &Aliases) -> larave
             return Ok(());
         }
 
-        tables::transaction(async |_| {
+        // In the order of their ids, so two of these don't wait for each other.
+        let ids: Vec<i64> = page.iter().map(|member| member.conversation_id).collect();
+        let moved = tables::transaction(async |_| {
+            // Nothing is sent to them until this is done, and what is sent
+            // after goes to the new channels.
+            let mut moved = Conversation::query()
+                .filter(Conversation::id.is_in(ids))
+                .order_by(Conversation::id)
+                .lock_for_update()
+                .get()
+                .await?;
+            for conversation in &mut moved {
+                conversation.move_channels().await?;
+            }
+
             rename_direct_keys(&page, aliases).await?;
 
             let mut by_alias: HashMap<&ParticipantRef, Vec<i64>> = HashMap::new();
@@ -265,9 +286,23 @@ async fn rename_members(people: &[&ParticipantRef], aliases: &Aliases) -> larave
                     .await?;
             }
 
-            Ok(())
+            Ok(moved)
         })
         .await?;
+
+        for conversation in moved {
+            let told = dispatch_move(&[], |participants| ParticipantsLeft {
+                conversation_id: conversation.id,
+                participants,
+                channel_version: conversation.channel_version,
+                previous_channel_version: conversation.channel_version - 1,
+            })
+            .await;
+            // A listener failed. The others still have to hear of theirs.
+            if let Err(error) = told {
+                laravel::report(error);
+            }
+        }
     }
 }
 

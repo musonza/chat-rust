@@ -145,15 +145,14 @@ where
 /// Whether `who` may subscribe to this version of a conversation's channels:
 /// it is the current one, and they are a member.
 async fn may_join(who: &impl Messageable, id: i64, version: i64) -> laravel::Result<bool> {
-    // The version first. Someone removed after this was read could at most
-    // join the channels everyone is leaving. The other way around, they
-    // could pass as a member and then get the new version.
-    if Conversation::current_channel_version(id).await? != Some(version) {
-        return Ok(false);
-    }
+    // In one query, so both are from the same moment. With two, someone who
+    // joins in between could pass for the version from before.
+    let current = crate::tables::table(crate::tables::prefixed!("conversations"))
+        .select(["id"])
+        .filter(laravel::db::col("id").eq(id) & laravel::db::col("channel_version").eq(version));
 
     Participant::query()
-        .filter(Participant::conversation_id.eq(id) & Participant::of(who))
+        .filter(laravel::db::col("conversation_id").eq(current) & Participant::of(who))
         .use_write_connection()
         .exists()
         .await

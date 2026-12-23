@@ -10,14 +10,15 @@ use std::time::Duration;
 use common::{HeaderGuard, User, create_jobs_table, user};
 use laravel::auth::Authenticate;
 use laravel::broadcast::{self, Channels};
+use laravel::db::{AssertSqlSafe, Driver};
 use laravel::storage;
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 use musonza_chat::events::MessageEdited;
 use musonza_chat::{
-    Bot, BotTurn, ChatError, Incoming, MemberRemoval, Message, NewAttachment, NewConversation,
-    OutgoingMessage, ParticipantId, ParticipantRef, RegistersBots, RegistersParticipantKinds,
-    Resolved, Role,
+    Bot, BotTurn, ChatError, Conversation, ConversationChanges, Incoming, MemberRemoval, Message,
+    NewAttachment, NewConversation, OutgoingMessage, Participant, ParticipantId, ParticipantRef,
+    RegistersBots, RegistersParticipantKinds, Resolved, Role, TABLE_PREFIX,
 };
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -56,6 +57,345 @@ fn encrypting() -> Application {
     configure()
         .with_env("CHAT_ENCRYPT_MESSAGES", "true")
         .create()
+}
+
+/// Runs `action` while `change`, which changes who is in `group` or their
+/// roles, is already under way but not committed. So what `action` reads
+/// first is from before, and what it writes comes after.
+///
+/// Only on MySQL and MariaDB. A test has one connection to the others (see
+/// `common`), where `action` starts once `change` is done.
+async fn during<T>(
+    group: &Conversation,
+    change: impl AsyncFnOnce() -> laravel::Result<()>,
+    action: impl Future<Output = laravel::Result<T>>,
+) -> laravel::Result<laravel::Result<T>> {
+    let changed = Notify::new();
+    let connection = common::chat_connection()?;
+    let (committed, outcome) = tokio::join!(
+        connection.transaction(async |_| {
+            change().await?;
+            // Hold the rows that `action` writes, so it can't finish early.
+            Conversation::query()
+                .filter(Conversation::id.eq(group.id))
+                .lock_for_update()
+                .first()
+                .await?;
+            Participant::query()
+                .filter(Participant::conversation_id.eq(group.id))
+                .lock_for_update()
+                .get()
+                .await?;
+            changed.notify_one();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(())
+        }),
+        async {
+            changed.notified().await;
+            action.await
+        }
+    );
+    committed?;
+
+    Ok(outcome)
+}
+
+/// Alice (1) and Bob (2), who are admins, and Carol (3), a member.
+async fn with_two_admins() -> laravel::Result<Conversation> {
+    let group = NewConversation::group([user(1), user(2), user(3)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+    group.set_role_unchecked(&user(2), Role::Admin).await?;
+
+    Ok(group)
+}
+
+/// How Bob stops being an admin of a group.
+#[derive(Clone, Copy, Debug)]
+enum Loses {
+    Role,
+    Membership,
+}
+
+impl Loses {
+    async fn apply(self, group: &Conversation) -> laravel::Result<()> {
+        match self {
+            Self::Role => {
+                group.set_role_unchecked(&user(2), Role::Member).await?;
+            }
+            Self::Membership => group.remove_participants(&[user(2)]).await?,
+        }
+
+        Ok(())
+    }
+}
+
+/// What went wrong, for comparing.
+fn refusal<T>(outcome: laravel::Result<T>) -> String {
+    outcome.map_or_else(|error| error.to_string(), |_| "nothing".into())
+}
+
+#[laravel::test(app = create)]
+async fn a_former_admin_removes_nobody(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let (bob, carol) = (user(2), user(3));
+    let mut refusals = Vec::new();
+    let mut stayed = Vec::new();
+
+    for loses in [Loses::Role, Loses::Membership] {
+        let group = with_two_admins().await?;
+        let removal = group.remove_participant_as(&bob, &carol, MemberRemoval::Admins);
+        refusals.push(refusal(
+            during(&group, async || loses.apply(&group).await, removal).await?,
+        ));
+        stayed.push(group.has_participant(&carol).await?);
+    }
+
+    assert_eq!(
+        refusals,
+        [
+            ChatError::NotAllowedToRemove.to_string(),
+            ChatError::NotAParticipant(bob.key()).to_string(),
+        ]
+    );
+    assert_eq!(stayed, [true, true]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_former_admin_renames_nothing(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let bob = user(2);
+    let mut refusals = Vec::new();
+    let mut names = Vec::new();
+
+    for loses in [Loses::Role, Loses::Membership] {
+        let group = with_two_admins().await?;
+        let mut copy = group.clone();
+        let rename = copy.update_details_as(&bob, ConversationChanges::new().name("Bob's"));
+        refusals.push(refusal(
+            during(&group, async || loses.apply(&group).await, rename).await?,
+        ));
+        names.push(Conversation::find_or_fail(group.id).await?.name);
+    }
+
+    assert_eq!(
+        refusals,
+        [
+            ChatError::NotAllowedToEditConversation.to_string(),
+            ChatError::NotAParticipant(bob.key()).to_string(),
+        ]
+    );
+    assert_eq!(names, [None, None]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_former_admin_changes_no_roles(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let (bob, carol) = (user(2), user(3));
+    let mut refusals = Vec::new();
+    let mut promoted = Vec::new();
+
+    for loses in [Loses::Role, Loses::Membership] {
+        let group = with_two_admins().await?;
+        let promotion = group.set_role_as(&bob, &carol, Role::Admin);
+        refusals.push(refusal(
+            during(&group, async || loses.apply(&group).await, promotion).await?,
+        ));
+        let carol = group.participation(&carol).await?.expect("a member");
+        promoted.push(carol.is_admin());
+    }
+
+    assert_eq!(
+        refusals,
+        [
+            ChatError::NotAnAdmin.to_string(),
+            ChatError::NotAParticipant(bob.key()).to_string(),
+        ]
+    );
+    assert_eq!(promoted, [false, false]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_former_member_unpins_and_unsends_nothing(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let bob = user(2);
+    let mut refusals = Vec::new();
+
+    let mut group = with_two_admins().await?;
+    let message = group.send(&bob, "Mine").await?;
+    message.pin(&user(1)).await?;
+    let removed = async || {
+        // Hold the message and its pin too.
+        Message::query()
+            .filter(Message::id.eq(message.id))
+            .lock_for_update()
+            .first()
+            .await?;
+        message.unpin(&user(1)).await?;
+        message.pin(&user(1)).await?;
+        Loses::Membership.apply(&group).await
+    };
+    refusals.push(refusal(during(&group, removed, message.unpin(&bob)).await?));
+    assert!(message.is_pinned().await?);
+
+    group.add_participants(&[user(2)]).await?;
+    let mut copy = message.clone();
+    refusals.push(refusal(during(&group, removed, copy.unsend(&bob)).await?));
+    assert_eq!(Message::find_or_fail(message.id).await?.body, "Mine");
+
+    let expected = ChatError::NotAParticipant(bob.key()).to_string();
+    assert_eq!(refusals, [expected.clone(), expected]);
+
+    Ok(())
+}
+
+/// Carol (3) joins `group` while `action` is under way, right when that
+/// first reads who the members are. Like [`during`], only on MySQL and
+/// MariaDB. An `alter table` that waits for her transaction makes everyone
+/// who reads the members wait too, until she is in and the channels have
+/// moved. Reading only the conversation doesn't wait.
+async fn while_carol_joins<T>(
+    group: &Conversation,
+    action: impl Future<Output = T>,
+) -> laravel::Result<T> {
+    let connection = common::chat_connection()?;
+    if !matches!(connection.driver(), Driver::MySql | Driver::MariaDb) {
+        group.add_participants(&[user(3)]).await?;
+        return Ok(action.await);
+    }
+
+    let pause = || tokio::time::sleep(Duration::from_millis(300));
+    let (joining, altering) = (Notify::new(), Notify::new());
+    let (joined, altered, outcome) = tokio::join!(
+        connection.transaction(async |_| {
+            group.add_participants(&[user(3)]).await?;
+            joining.notify_one();
+            // Until the others wait.
+            pause().await;
+            pause().await;
+            Ok(())
+        }),
+        async {
+            joining.notified().await;
+            altering.notify_one();
+            let sql = format!("alter table {TABLE_PREFIX}participants comment 'Changed'");
+            connection.query(AssertSqlSafe(sql)).statement().await
+        },
+        async {
+            altering.notified().await;
+            pause().await;
+            action.await
+        }
+    );
+    joined?;
+    altered?;
+
+    Ok(outcome)
+}
+
+#[laravel::test(app = create)]
+async fn someone_joining_does_not_get_the_channels_from_before(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let carol = User { id: 3 };
+    let mut allowed = Vec::new();
+
+    for which in 0..2 {
+        let group = NewConversation::group([user(1), user(2)]).start().await?;
+        let before = channels(&app, group.id).await[which].clone();
+        allowed.push(while_carol_joins(&group, may_subscribe(&app, &carol, &before)).await?);
+
+        let now = &channels(&app, group.id).await[which];
+        assert_ne!(*now, before);
+        assert!(may_subscribe(&app, &carol, now).await);
+    }
+    assert_eq!(allowed, [false, false]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn nothing_reaches_the_channels_an_anonymized_person_was_on(
+    app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+    let direct = Conversation::find_or_start_direct(&user(1), &user(2)).await?;
+    let apart = NewConversation::group([user(1), user(3)]).start().await?;
+    let mut old = Vec::new();
+    for conversation in [&group, &direct] {
+        for channel in channels(&app, conversation.id).await {
+            assert!(may_subscribe(&app, &BOB, &channel).await);
+            old.push(channel);
+        }
+    }
+
+    musonza_chat::participants::anonymize(&[user(2)]).await?;
+
+    // The others are told where to go on, without a word on who it was.
+    let told: Vec<_> = broadcasts
+        .broadcast_named("ParticipantsLeft")
+        .into_iter()
+        .filter(|told| told.connection == "reverb")
+        .collect();
+    assert_eq!(told.len(), 2);
+    for (told, conversation) in told.iter().zip([&group, &direct]) {
+        assert_eq!(
+            told.channels,
+            [format!("private-chat.conversations.{}.0", conversation.id)]
+        );
+        assert_eq!(
+            told.payload,
+            json!({
+                "conversation_id": conversation.id,
+                "participants": [],
+                "channel_version": 1,
+            })
+        );
+    }
+
+    let later = broadcast::fake();
+    for mut conversation in [group, direct, apart.clone()] {
+        let mut message = conversation.send(&user(1), "Now that Bob is gone").await?;
+        message.edit(&user(1), "He was all right").await?;
+        conversation.typing(&user(1), true).await?;
+        musonza_chat::presence::heartbeat(&user(1)).await?;
+
+        let now = channels(&app, conversation.id).await;
+        for name in [
+            "MessageSent",
+            "MessageEdited",
+            "ParticipantTyping",
+            "PresenceChanged",
+        ] {
+            for sent in later.broadcast_named(name) {
+                assert!(sent.channels.iter().all(|channel| !old.contains(channel)));
+            }
+        }
+        for channel in &now {
+            assert!(may_subscribe(&app, &ALICE, channel).await);
+            assert!(!may_subscribe(&app, &BOB, channel).await);
+        }
+    }
+    for channel in &old {
+        assert!(!may_subscribe(&app, &ALICE, channel).await);
+        assert!(!may_subscribe(&app, &BOB, channel).await);
+    }
+    // Conversations they were not in stay where they are.
+    assert_eq!(
+        Conversation::find_or_fail(apart.id).await?.channel_version,
+        0
+    );
+
+    Ok(())
 }
 
 const ALICE: User = User { id: 1 };

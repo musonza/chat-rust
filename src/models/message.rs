@@ -672,7 +672,7 @@ impl Message {
         let who = who.participant_ref();
         self.ensure_can_change(&who).await?;
 
-        if !self.empty(false).await? {
+        if !self.empty(Some(&who)).await? {
             return Err(ChatError::MessageUnsent.into());
         }
 
@@ -697,7 +697,7 @@ impl Message {
     /// leaves [`most_flagged`](Self::most_flagged). Broadcasts
     /// [`MessageRemoved`], which doesn't say who removed it.
     pub async fn remove(&mut self) -> laravel::Result<bool> {
-        if !self.empty(true).await? {
+        if !self.empty(None).await? {
             return Ok(false);
         }
 
@@ -713,16 +713,22 @@ impl Message {
 
     /// Empties the message for everyone, keeping its row: body, data, where
     /// it was saved from, reactions, attachments (and their files), pins and mentions go.
-    /// `removed` also stamps `removed_at`. Returns whether there was anything
+    /// `sender` unsends it, and must still be a member. With `None` it is
+    /// removed, which also stamps `removed_at`. Returns whether there was anything
     /// to do: a removed message can't be unsent or removed again, and an
     /// unsent one can only be removed.
-    async fn empty(&mut self, removed: bool) -> laravel::Result<bool> {
+    async fn empty(&mut self, sender: Option<&ParticipantRef>) -> laravel::Result<bool> {
+        let removed = sender.is_none();
         let now = laravel::now().timestamp();
         let removed_at = removed.then_some(now);
 
         let emptied = tables::transaction(async |_| {
             // This copy may be older than another request's change.
-            *self = self.lock().await?;
+            let current = self.lock().await?;
+            if let Some(sender) = sender {
+                Participant::lock_member(self.conversation_id, sender).await?;
+            }
+            *self = current;
             if self.removed_at.is_some() || (self.is_unsent() && !removed) {
                 return Ok(None);
             }

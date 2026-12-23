@@ -40,7 +40,7 @@ useEcho(`chat.conversations.${id}.${channelVersion}`, ['MessageSent', 'MessagesR
 
 Reverb checks who may join a channel once, when they subscribe, and can't take one subscription away later. A page (or a client someone wrote themselves) could go on listening after its user was removed. So the conversation moves instead: `channel_version` goes up, everything from then on is broadcast on the new channels, and only its members may join them. Nothing depends on the removed person's client doing the right thing.
 
-It moves when someone leaves or is removed. It also moves when people are added, so a message sent before they joined, but still waiting to be published, doesn't reach them. With [`CHAT_NEW_MEMBERS_SEE_HISTORY`](../reference/configuration.md) on they may read it anyway, so adding people doesn't move the conversation.
+It moves when someone leaves, is removed or is anonymized. It also moves when people are added, so a message sent before they joined, but still waiting to be published, doesn't reach them. With [`CHAT_NEW_MEMBERS_SEE_HISTORY`](../reference/configuration.md) on they may read it anyway, so adding people doesn't move the conversation.
 
 The members have to follow. `ParticipantsLeft` or `ParticipantsJoined` is the last event on the old channel, and carries the new `channel_version`. When it differs from the one you have:
 
@@ -64,7 +64,11 @@ useEffect(() => {
 }, [id, channelVersion]);
 ```
 
-In a group with thousands of people online, each change makes every one of them subscribe again. Adding or removing many people in one call moves the conversation once. Direct conversations never move, since their two members are fixed.
+Anonymizing someone moves every conversation they are in, direct ones too. The others hear `ParticipantsLeft` with an empty `participants`, and follow in the same way.
+
+A broadcast that waited in a queue still goes to the channels from when its message was sent. So someone who was removed can get a message from before that late, but none from after.
+
+In a group with thousands of people online, each change makes every one of them subscribe again. Adding or removing many people in one call moves the conversation once. A direct conversation only moves when one of its two members is anonymized.
 
 ## Typing and online status
 

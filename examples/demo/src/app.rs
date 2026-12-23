@@ -1,3 +1,5 @@
+use laravel::config::Config;
+use laravel::config::app::Environment;
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 use musonza_chat::participants::by_anyone;
@@ -32,6 +34,7 @@ pub fn configure() -> ApplicationBuilder {
             app.chat_bots().add(ada);
             app.chat_notify_unread(chat::notify);
         })
+        .booted(|app| async move { refuse_unguarded_hosting(app.config()) })
         .with_schedule(|schedule, config| {
             // Keep the names and avatars stored with each membership fresh.
             schedule.job(RefreshParticipantMeta::default()).daily();
@@ -57,6 +60,24 @@ pub fn configure() -> ApplicationBuilder {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })
+}
+
+/// Anyone can sign in as anyone here, so the demo runs only on a developer's
+/// machine, or with the guards for strangers on.
+fn refuse_unguarded_hosting(config: &Config) -> laravel::Result<()> {
+    let env = &config.app.env;
+    if matches!(env, Environment::Local | Environment::Testing) || config.section::<Demo>().public {
+        return Ok(());
+    }
+
+    Err(laravel::abort_with(
+        500,
+        format!(
+            "This is a demo: anyone can sign in as anyone, without a password. It won't start with APP_ENV={env} \
+             unless DEMO_PUBLIC=true. On your own machine, copy .env.example to .env, which sets APP_ENV=local. To \
+             host it, see DEPLOY.md."
+        ),
+    ))
 }
 
 pub fn create() -> Application {

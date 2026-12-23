@@ -15,6 +15,10 @@ export default function Login({ users }: Props) {
                         Pick someone to be. Open a second browser (or a private window) as someone else to see messages,
                         typing and read receipts arrive live.
                     </p>
+                    <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
+                        Demo only: there is no password, so anyone can be anyone. Don&apos;t copy this sign-in into a
+                        real app.
+                    </p>
                     <ul className="mt-8 space-y-2">
                         {users.map((user) => (
                             <li key={user.id}>

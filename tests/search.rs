@@ -337,6 +337,9 @@ async fn rare_words_are_found_behind_many_newer_messages(_app: Application) -> l
 async fn common_words_are_found_behind_many_newer_messages(
     _app: Application,
 ) -> laravel::Result<()> {
+    let mut other = NewConversation::group([user(4), user(5)]).start().await?;
+    other.send(&user(4), "harbour lights").await?;
+    other.send(&user(4), "harbour zebra").await?;
     let group = NewConversation::group([user(1), user(2)]).start().await?;
     // Enough matches for the search on PostgreSQL to take the word as
     // common, then more messages without it than its first two steps cover.
@@ -366,9 +369,110 @@ async fn common_words_are_found_behind_many_newer_messages(
     .await?;
     assert_eq!(bodies(&next), ["harbour 10097"]);
 
-    // Someone outside the group finds nothing.
+    // Someone outside the group finds nothing in it.
     let hits = search_messages(&user(3), MessageSearch::new("harbour")).await?;
     assert!(hits.is_empty());
+    let hits = search_messages(&user(4), MessageSearch::new("harbour")).await?;
+    assert_eq!(bodies(&hits), ["harbour zebra", "harbour lights"]);
+    // A rare word next to a common one, in either order.
+    for terms in ["harbour zebra", "zebra harbour"] {
+        let hits = search_messages(&user(4), MessageSearch::new(terms)).await?;
+        assert_eq!(bodies(&hits), ["harbour zebra"]);
+        let hits = search_messages(&user(1), MessageSearch::new(terms)).await?;
+        assert!(hits.is_empty());
+    }
+
+    Ok(())
+}
+
+/// Searches read the newest messages one by one, and find older ones with the
+/// database's full-text index. Both must find the same messages.
+#[laravel::test(app = create)]
+async fn words_match_the_same_in_new_and_old_messages(_app: Application) -> laravel::Result<()> {
+    let long = "A long answer. ".repeat(300);
+    let texts = [
+        "Hello!",
+        "say \"hello\", world",
+        "othello",
+        "hello_there",
+        "Meet at the café",
+        "meet at the CAFE",
+        "die Straße",
+        "die Strasse",
+        "a message",
+        "ancient æther and aether",
+        "I don't know",
+        "don t panic",
+        "open app.js now",
+        "state-of-the-art",
+        "state of the union",
+        "привет, мир",
+        "नमस्ते हिन्दी",
+        "100% sure",
+        "foo_bar",
+        "fooxbar",
+        "re: numbers",
+        &format!("{long} the ending"),
+    ];
+    let searches = [
+        "hello",
+        "HELLO world",
+        "\"hello\"",
+        "hello_there",
+        "café",
+        "cafe",
+        "strasse",
+        "Straße",
+        "message",
+        "aether",
+        "æther",
+        "don't",
+        "don't know",
+        "app.js",
+        "state-of-the-art",
+        "state of",
+        "привет",
+        "हिन्दी",
+        "100%",
+        "foo_bar",
+        "re:numbers",
+        "the ending",
+        "answer",
+        "missing",
+        "hello missing",
+    ];
+
+    let mut group = NewConversation::group([user(1), user(2)]).start().await?;
+    for text in texts {
+        group.send(&user(1), text).await?;
+    }
+    let mut new = Vec::new();
+    for terms in searches {
+        let hits = search_messages(&user(1), MessageSearch::new(terms)).await?;
+        new.push((terms, bodies(&hits).join(" | ")));
+    }
+    if matches!(
+        common::chat_connection()?.driver(),
+        Driver::MySql | Driver::MariaDb
+    ) {
+        assert_eq!(new[0].1, "say \"hello\", world | Hello!");
+    }
+
+    Message::insert((0..2_100).map(|n| {
+        row!(Message {
+            conversation_id: group.id,
+            sender_type: "user",
+            sender_id: "2",
+            body: format!("filler n{n}"),
+        })
+    }))
+    .await?;
+    write_search_index().await?;
+
+    for (terms, found) in new {
+        let hits = search_messages(&user(1), MessageSearch::new(terms)).await?;
+        assert_eq!(bodies(&hits).join(" | "), found, "{terms}");
+    }
 
     Ok(())
 }

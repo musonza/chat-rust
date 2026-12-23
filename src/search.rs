@@ -19,6 +19,7 @@ mod engine;
 #[cfg(feature = "laravel-search")]
 mod framework;
 mod indexing;
+mod mysql;
 
 use laravel::db::{self, Condition, Driver};
 
@@ -42,18 +43,6 @@ pub(crate) use indexing::{
 /// The most words a search matches on MySQL and SQLite; later words are
 /// ignored.
 const MAX_WORDS: usize = 16;
-
-/// How long a word is in InnoDB's full-text index, in characters. These are
-/// the defaults of `innodb_ft_min_token_size` and `innodb_ft_max_token_size`.
-const INNODB_WORD: std::ops::RangeInclusive<usize> = 3..=84;
-
-/// The words InnoDB leaves out of a full-text index by default, from
-/// `information_schema.innodb_ft_default_stopword`.
-const INNODB_STOPWORDS: [&str; 35] = [
-    "a", "about", "an", "are", "as", "at", "be", "by", "com", "de", "en", "for", "from", "how",
-    "i", "in", "is", "it", "la", "of", "on", "or", "that", "the", "this", "to", "was", "what",
-    "when", "where", "who", "will", "with", "und", "www",
-];
 
 /// What to search for, and where: every conversation the person is in, or
 /// one. Results come newest first; pass the last id to
@@ -129,7 +118,7 @@ pub async fn search_messages(
         & Message::is_encrypted.eq(false)
         & Message::id.is_not_in(Message::deleted_ids_for(&me));
 
-    condition &= match search.conversation_id {
+    let member = match search.conversation_id {
         Some(conversation_id) => {
             let participant = Participant::query()
                 .filter(Participant::conversation_id.eq(conversation_id) & Participant::of(&me))
@@ -141,6 +130,7 @@ pub async fn search_messages(
         }
         None => visible_everywhere(who).await?,
     };
+    condition &= member.clone();
 
     if let Some(found) = search_with_engine(&me, terms, &search, &condition).await? {
         return Ok(found);
@@ -150,12 +140,24 @@ pub async fn search_messages(
         condition &= Message::id.lt(before);
     }
 
-    condition &= matching(terms)?;
-
     let found = Message::query().filter(condition).limit(search.limit);
     let mut messages = match tables::connection()?.driver() {
-        Driver::Postgres => newest_first_postgres(found, matching(terms)?, &search).await?,
-        _ => found.order_by(Message::id.desc()).get().await?,
+        Driver::Postgres => {
+            let matching = matching_postgres(terms)?;
+            newest_first_postgres(found.filter(matching.clone()), matching, &search).await?
+        }
+        Driver::MySql | Driver::MariaDb => {
+            mysql::newest_first(found, member, terms, &search).await?
+        }
+        _ => {
+            let column = db::col(prefixed!("messages.body"));
+            let words = terms.split_whitespace().take(MAX_WORDS);
+            found
+                .filter(db::all(words.map(|word| column.clone().contains(word))))
+                .order_by(Message::id.desc())
+                .get()
+                .await?
+        }
     };
 
     // Encrypted messages are left out above, but decrypting keeps this
@@ -204,8 +206,8 @@ async fn search_with_engine(
     }
 }
 
-/// How many of the newest messages PostgreSQL looks through, step by step.
-/// Only a common word gets past the first step.
+/// How many of the newest messages PostgreSQL, MySQL and MariaDB look through,
+/// step by step. Only a common word gets past the first step.
 const RECENT_WINDOWS: [u64; 3] = [2_000, 20_000, 200_000];
 
 /// A word in at least this many messages is common.
@@ -339,171 +341,23 @@ async fn visible_everywhere(who: &impl Messageable) -> laravel::Result<Condition
     Ok(db::any(visible))
 }
 
-/// The condition that matches `terms` on the default connection's database.
-fn matching(terms: &str) -> laravel::Result<Condition> {
-    let column = db::col(prefixed!("messages.body"));
+/// The condition that matches `terms` on PostgreSQL.
+fn matching_postgres(terms: &str) -> laravel::Result<Condition> {
+    let config = laravel::config().section::<ChatConfig>().clone();
+    let language = config.search_language()?;
 
-    Ok(match tables::connection()?.driver() {
-        Driver::Postgres => {
-            let config = laravel::config().section::<ChatConfig>().clone();
-            let language = config.search_language()?;
-
-            // `<` and `>` read as spaces, since PostgreSQL's parser drops
-            // the words after `<script>` or `<style>`. The index the
-            // migrations build uses this same expression.
-            db::search(
-                [db::raw!(concat!(
-                    "translate(",
-                    prefixed!("messages.body"),
-                    ", '<>', '  ')"
-                ))],
-                terms,
-            )
-            .language(language)
-            .websearch()
-            .into()
-        }
-        Driver::MySql | Driver::MariaDb => {
-            let words = MySqlWords::of(terms);
-            let contained = words
-                .contained
-                .into_iter()
-                .map(|word| column.clone().contains(word));
-            let mut matching: Vec<Condition> = contained.collect();
-            if !words.indexed.is_empty() {
-                matching.push(db::search([column], words.indexed).boolean().into());
-            }
-
-            db::all(matching)
-        }
-        _ => db::all(
-            terms
-                .split_whitespace()
-                .take(MAX_WORDS)
-                .map(|word| column.clone().contains(word)),
-        ),
-    })
-}
-
-/// How to find every word of a search on MySQL and MariaDB.
-///
-/// In natural language mode one matching word is enough. Boolean mode can
-/// require them all, but then a word that isn't in the index, because it is
-/// too short or a stopword, matches nothing. So those words stay out of the
-/// index search.
-#[derive(Debug, PartialEq, Eq)]
-struct MySqlWords<'a> {
-    /// The words the index has, as a search in boolean mode. Each is a quoted
-    /// phrase, so MySQL splits `app.js` as it did for the index, and reads no
-    /// operators in it.
-    indexed: String,
-    /// The words to look for in the body itself.
-    contained: Vec<&'a str>,
-}
-
-impl<'a> MySqlWords<'a> {
-    fn of(terms: &'a str) -> Self {
-        let words: Vec<&str> = terms
-            .split(|c: char| c.is_whitespace() || c == '"')
-            .filter(|word| !word.is_empty())
-            .take(MAX_WORDS)
-            .collect();
-        let mut indexed = String::new();
-        let mut contained = Vec::new();
-
-        for word in &words {
-            // Punctuation alone has no parts, and is skipped like a stopword.
-            let mut parts = word
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .filter(|part| !part.is_empty() && !is_innodb_stopword(part))
-                .peekable();
-            if parts.peek().is_none() {
-                continue;
-            }
-            if parts.any(|part| INNODB_WORD.contains(&part.chars().count())) {
-                if !indexed.is_empty() {
-                    indexed.push(' ');
-                }
-                indexed.push_str("+\"");
-                indexed.extend(word.chars().map(lowercase));
-                indexed.push('"');
-            } else {
-                contained.push(*word);
-            }
-        }
-
-        // Nothing but stopwords and punctuation: look for those after all.
-        if indexed.is_empty() && contained.is_empty() {
-            contained = words;
-        }
-        // Nothing but quotes.
-        if indexed.is_empty() && contained.is_empty() {
-            contained.push(terms);
-        }
-
-        Self { indexed, contained }
-    }
-}
-
-/// MySQL lowercases a search itself, but cuts it to the bytes it had before.
-/// `Ⱥ` takes one more in lowercase, so the last quote would be lost, which is
-/// a syntax error. Letters that would become two characters stay as they are.
-fn lowercase(c: char) -> char {
-    let mut lower = c.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(lower), None) => lower,
-        _ => c,
-    }
-}
-
-fn is_innodb_stopword(word: &str) -> bool {
-    INNODB_STOPWORDS
-        .iter()
-        .any(|stopword| word.eq_ignore_ascii_case(stopword))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(terms: &str) -> (String, Vec<&str>) {
-        let MySqlWords { indexed, contained } = MySqlWords::of(terms);
-        (indexed, contained)
-    }
-
-    #[test]
-    fn mysql_requires_every_word_its_index_has() {
-        assert_eq!(
-            words("FRIDAY dinner"),
-            (r#"+"friday" +"dinner""#.into(), vec![])
-        );
-        // The index has `app` of `app.js`, and MySQL checks the rest.
-        assert_eq!(words("app.js"), (r#"+"app.js""#.into(), vec![]));
-        // In lowercase, which MySQL can't cut short.
-        assert_eq!(words("-ȺBC"), (r#"+"-ⱥbc""#.into(), vec![]));
-        // Operators and quotes are plain text.
-        assert_eq!(
-            words(r#"-team "next* week" +("#),
-            (r#"+"-team" +"next*" +"week""#.into(), vec![])
-        );
-    }
-
-    #[test]
-    fn mysql_looks_elsewhere_for_words_its_index_lacks() {
-        // Stopwords don't count, unless there is nothing else.
-        assert_eq!(
-            words("When is THE dinner?"),
-            (r#"+"dinner?""#.into(), vec![])
-        );
-        assert_eq!(words("who is"), (String::new(), vec!["who", "is"]));
-        // Short words do.
-        assert_eq!(words("js bundle"), (r#"+"bundle""#.into(), vec!["js"]));
-        assert_eq!(words("ok"), (String::new(), vec!["ok"]));
-        let long = "x".repeat(85);
-        assert_eq!(words(&long), (String::new(), vec![long.as_str()]));
-        // Punctuation doesn't, unless there is nothing else.
-        assert_eq!(words("50% %"), (String::new(), vec!["50%"]));
-        assert_eq!(words("%"), (String::new(), vec!["%"]));
-        assert_eq!(words("\""), (String::new(), vec!["\""]));
-    }
+    // `<` and `>` read as spaces, since PostgreSQL's parser drops the words
+    // after `<script>` or `<style>`. The index the migrations build uses this
+    // same expression.
+    Ok(db::search(
+        [db::raw!(concat!(
+            "translate(",
+            prefixed!("messages.body"),
+            ", '<>', '  ')"
+        ))],
+        terms,
+    )
+    .language(language)
+    .websearch()
+    .into())
 }

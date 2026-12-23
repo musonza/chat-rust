@@ -146,6 +146,10 @@ Each new `laravel-rust` minor version means a new minor version here.
     reading every message to look for them.
   - Search on PostgreSQL looks further back for a common word that the newest
     messages don't have, instead of sorting every match.
+  - Search on MySQL and MariaDB finds common words by reading the newest
+    messages, instead of collecting every match on the site first: from 2 to
+    4 seconds down to about 20 ms with 2 million messages. Searches for
+    several very common words, which could fail with a 500, now work.
   - Message pages, unread counts and `NotifyUnread` stay quick on PostgreSQL
     in conversations with hundreds of thousands of messages.
   - Message pages load only the senders' memberships and count reactions in

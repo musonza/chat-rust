@@ -21,11 +21,15 @@ How terms match depends on the database:
 | MySQL / MariaDB | The `FULLTEXT` index the migrations add: messages that contain every word, ignoring case. That index leaves out common English words such as `the`, so they are ignored, and words of one or two letters, which are looked for in the messages themselves |
 | SQLite | No full-text index: messages that contain every word, ignoring ASCII case. It reads every message the person can see, so it suits small apps, development and tests |
 
-On PostgreSQL, a search looks through the newest 2,000 messages first, in one conversation or across all of them. When those hold less than a page of matches, a rare word is found through the index, and a common one (in 10,000 messages or more) by looking further back, up to 200,000 messages, before turning to the index. So both common and rare words are quick to find.
+A search looks through the newest 2,000 messages first, in one conversation or across all of them. On PostgreSQL, when those hold less than a page of matches, a rare word is found through the index, and a common one (in 10,000 messages or more) by looking further back, up to 200,000 messages, before turning to the index. So both common and rare words are quick to find.
+
+MySQL and MariaDB do the same, with two differences. A word is common when about 1 in 100 messages has it, going by 2,000 messages from all over the table. And someone who can see at most 20,000 messages has them all read for a common word, without the index. One case stays slow, at about a second with 2 million messages: a word that is common elsewhere, but rare in the conversations of someone who can see more messages than that.
+
+In messages over 4,000 bytes, MySQL and MariaDB may also find a common word inside a longer one, such as `art` in `start`.
 
 On MySQL and MariaDB, the database's collation decides which letters count as the same. MariaDB before 11.5 usually defaults to `utf8mb4_general_ci`, where a search for one emoji finds them all; create the database with `utf8mb4_unicode_520_ci` to avoid that.
 
-MySQL writes new messages to its index in batches, every few thousand messages. A search at the moment it does so can find nothing, and the same search right after finds everything.
+MySQL writes new messages to its index in batches, every few thousand messages. A search that uses the index at the moment it does so can find nothing, and the same search right after finds everything.
 
 The PostgreSQL index is built with the `CHAT_SEARCH_LANGUAGE` set when the migration runs. If you change it later, rebuild the index in a migration of your own, or search falls back to reading every row:
 

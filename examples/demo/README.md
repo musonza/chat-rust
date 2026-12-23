@@ -12,7 +12,9 @@ It started from the Laravel for Rust skeleton (Inertia, React, TypeScript, Tailw
 
 ## Run it
 
-You need Rust 1.99 or newer and Node.js 22 or newer. Everything else (SQLite, the Reverb WebSocket server) comes with the app.
+You need Rust 1.99 or newer and Node.js 22.18+, 24.11+ or 26+ (not 23 or 25). Everything else (SQLite, the Reverb WebSocket server) comes with the app.
+
+The demo uses ports 8000 (the app), 8080 (Reverb) and 5173 (Vite). If something won't start because its port is in use, look for a demo you started earlier and stop it first.
 
 ```shell
 cd examples/demo

@@ -5,7 +5,8 @@
 //! any out, which takes seconds with a million messages, and fails outright
 //! when a few very common words together outgrow
 //! `innodb_ft_result_cache_limit`. So a search reads the newest messages
-//! first, and asks the index only for the words that are rare.
+//! first, then older ones that the person can see, and asks the index only for
+//! words that are rare, or when it has fewer messages to go through.
 
 use std::iter;
 
@@ -35,9 +36,13 @@ const SAMPLE_RUNS: i64 = 10;
 /// A word in at least this many messages of the sample, 1 in 100, is common.
 const COMMON_IN_SAMPLE: u64 = 20;
 
-/// Up to this many messages are read one by one, instead of looking for a
-/// common word with the index.
+/// Up to this many messages are read all at once for a common word.
 const FEW_MESSAGES: u64 = 20_000;
+
+/// Looking further back for a common word goes over this many ids first, and
+/// with each step over up to so many times more.
+const FIRST_STEP: u64 = 20_000;
+const STEP_GROWTH: u64 = 3;
 
 /// Letters that the database's collations take as equal to two others, but
 /// `like` doesn't.
@@ -68,15 +73,14 @@ pub(super) async fn newest_first(
         scope = scope.filter(Message::id.lt(before));
     }
 
-    let [first, further @ ..] = RECENT_WINDOWS;
-    if let Some(page) = in_newest(&in_text, &scope, first, search.limit).await? {
+    if let Some(page) = in_newest(&in_text, &scope, search.limit).await? {
         return Ok(page);
     }
 
-    let sample = sample().await?;
+    let sample = Sample::take().await?;
     let mut counted = Vec::new();
     for word in &words.indexed {
-        let with_word = sample.clone().filter(contains_word(word));
+        let with_word = sample.messages.clone().filter(contains_word(word));
         counted.push((with_word.count().await?, *word));
     }
     // The rarest first.
@@ -84,13 +88,8 @@ pub(super) async fn newest_first(
     let mut rare = counted.partition_point(|(count, _)| *count < COMMON_IN_SAMPLE);
 
     if rare == 0 {
-        let theirs = scope.clone().filter(member);
-        let more = theirs
-            .offset(FEW_MESSAGES)
-            .limit(1)
-            .pluck(Message::id)
-            .await?;
-        if more.is_empty() {
+        let theirs = scope.filter(member.clone());
+        if !has_more_than(&theirs, FEW_MESSAGES).await? {
             // Ordering by an expression keeps the primary key from being
             // walked for the order, past everyone else's messages.
             return in_text
@@ -99,10 +98,18 @@ pub(super) async fn newest_first(
                 .await;
         }
 
-        for window in further {
-            if let Some(page) = in_newest(&in_text, &scope, window, search.limit).await? {
-                return Ok(page);
-            }
+        let indexed = sample.estimate(counted[0].0);
+        // Reading one of their messages takes about as long as the index takes
+        // for one match, of anyone's.
+        let affordable = if has_more_than(&theirs, indexed).await? {
+            let visible = sample.messages.clone().filter(member).count().await?;
+            // The ids that hold as many of theirs as the index has matches.
+            Some(indexed.saturating_mul(SAMPLE.unsigned_abs()) / visible.max(1))
+        } else {
+            None
+        };
+        if let Some(page) = further_back(&in_text, &sample, affordable, search).await? {
+            return Ok(page);
         }
 
         // The index has to find one of them after all.
@@ -123,18 +130,17 @@ pub(super) async fn newest_first(
     newest(found.filter(matching)).get().await
 }
 
-/// A page of what `found` has among the newest `window` messages of `scope`,
-/// or `None` when they don't fill it and there are older ones.
+/// A page of what `found` has among the newest messages of `scope`, or `None`
+/// when they don't fill it and there are older ones.
 async fn in_newest(
     found: &db::Builder<Message>,
     scope: &db::Builder<Message>,
-    window: u64,
     limit: u64,
 ) -> laravel::Result<Option<Vec<Message>>> {
     let oldest: Option<i64> = scope
         .clone()
         .order_by(Message::id.desc())
-        .offset(window)
+        .offset(RECENT_WINDOWS[0])
         .limit(1)
         .pluck(Message::id)
         .await?
@@ -150,16 +156,93 @@ async fn in_newest(
     Ok((oldest.is_none() || recent.len() as u64 >= limit).then_some(recent))
 }
 
-/// Messages from all over the table, newest to oldest.
-async fn sample() -> laravel::Result<db::Builder<Message>> {
-    let newest = Message::query().max(Message::id).await?.unwrap_or(0);
-    let oldest = Message::query().min(Message::id).await?.unwrap_or(0);
-    let runs = (0..SAMPLE_RUNS).map(|run| {
-        let end = newest - (newest - oldest) / SAMPLE_RUNS * run;
-        Message::id.gt(end - SAMPLE / SAMPLE_RUNS) & Message::id.le(end)
-    });
+/// A page of what `found` has, by reading the messages the person can see
+/// from the newest back, a range of ids at a time.
+///
+/// `None` when it looks like filling the page takes going over more than
+/// `affordable` ids, and the index should do better.
+async fn further_back(
+    found: &db::Builder<Message>,
+    sample: &Sample,
+    affordable: Option<u64>,
+    search: &MessageSearch,
+) -> laravel::Result<Option<Vec<Message>>> {
+    let newest = match search.before {
+        Some(before) => sample.newest.min(before.saturating_sub(1)),
+        None => sample.newest,
+    };
 
-    Ok(Message::query().filter(db::any(runs)))
+    let mut page: Vec<Message> = Vec::new();
+    let mut read_to = None;
+    let mut ids = FIRST_STEP;
+    loop {
+        let from = newest.saturating_sub_unsigned(ids);
+        let mut older = found.clone().filter(Message::id.gt(from));
+        if let Some(read_to) = read_to {
+            older = older.filter(Message::id.le(read_to));
+        }
+        let older = older
+            .order_by(Message::id.desc())
+            .limit(search.limit - page.len() as u64);
+        page.extend(older.get().await?);
+        let count = page.len() as u64;
+        if count >= search.limit || from < sample.oldest {
+            return Ok(Some(page));
+        }
+
+        // At this rate, how many ids it takes to fill the page.
+        let to_fill = ids.saturating_mul(search.limit) / count.max(1);
+        if affordable.is_some_and(|affordable| to_fill > affordable) {
+            return Ok(None);
+        }
+        read_to = Some(from);
+        // Not much further than needed: MySQL may read a whole range before
+        // it sorts it.
+        ids = ids
+            .saturating_mul(STEP_GROWTH)
+            .min(to_fill.saturating_add(to_fill / 4));
+    }
+}
+
+async fn has_more_than(messages: &db::Builder<Message>, count: u64) -> laravel::Result<bool> {
+    let more = messages
+        .clone()
+        .offset(count)
+        .limit(1)
+        .pluck(Message::id)
+        .await?;
+
+    Ok(!more.is_empty())
+}
+
+/// Messages from all over the table, to tell how common a word is.
+struct Sample {
+    messages: db::Builder<Message>,
+    newest: i64,
+    oldest: i64,
+}
+
+impl Sample {
+    async fn take() -> laravel::Result<Self> {
+        let newest = Message::query().max(Message::id).await?.unwrap_or(0);
+        let oldest = Message::query().min(Message::id).await?.unwrap_or(0);
+        let runs = (0..SAMPLE_RUNS).map(|run| {
+            let end = newest - (newest - oldest) / SAMPLE_RUNS * run;
+            Message::id.gt(end - SAMPLE / SAMPLE_RUNS) & Message::id.le(end)
+        });
+
+        Ok(Self {
+            messages: Message::query().filter(db::any(runs)),
+            newest,
+            oldest,
+        })
+    }
+
+    /// How many messages in the table have what `count` in the sample have.
+    fn estimate(&self, count: u64) -> u64 {
+        let ids = (self.newest - self.oldest).unsigned_abs();
+        count.saturating_mul(ids) / SAMPLE.unsigned_abs()
+    }
 }
 
 /// Finds a word in the body itself, as the full-text index would: whole, with

@@ -150,6 +150,10 @@ Each new `laravel-rust` minor version means a new minor version here.
     messages, instead of collecting every match on the site first: from 2 to
     4 seconds down to about 20 ms with 2 million messages. Searches for
     several very common words, which could fail with a 500, now work.
+  - Search on MySQL and MariaDB also stays quick for a word that is common on
+    the site but rare in the conversations of someone who can see over 20,000
+    messages. It reads their messages back step by step, and uses the index
+    only when that should be faster.
   - Message pages, unread counts and `NotifyUnread` stay quick on PostgreSQL
     in conversations with hundreds of thousands of messages.
   - Message pages load only the senders' memberships and count reactions in

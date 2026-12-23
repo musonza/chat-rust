@@ -385,6 +385,48 @@ async fn common_words_are_found_behind_many_newer_messages(
     Ok(())
 }
 
+/// On MySQL and MariaDB, a word that is common on the site but rare in a long
+/// history is found by reading that history back step by step.
+#[laravel::test(app = create)]
+async fn words_common_elsewhere_are_found_in_a_long_history(
+    _app: Application,
+) -> laravel::Result<()> {
+    let mut mine = NewConversation::group([user(1), user(2)]).start().await?;
+    let others = NewConversation::group([user(3), user(4)]).start().await?;
+    mine.send(&user(1), "lantern one").await?;
+    mine.send(&user(1), "lantern two").await?;
+    for (conversation_id, word, count) in [
+        (others.id, "lantern", 22_000),
+        (mine.id, "filler", 10_000),
+        (mine.id, "lantern", 1),
+        (mine.id, "filler", 10_100),
+    ] {
+        for start in (0..count).step_by(1_000) {
+            Message::insert((start..count.min(start + 1_000)).map(|n| {
+                row!(Message {
+                    conversation_id: conversation_id,
+                    sender_type: "user",
+                    sender_id: "2",
+                    body: format!("{word} {n}"),
+                })
+            }))
+            .await?;
+        }
+    }
+    write_search_index().await?;
+
+    let hits = search_messages(&user(1), MessageSearch::new("lantern")).await?;
+    assert_eq!(bodies(&hits), ["lantern 0", "lantern two", "lantern one"]);
+    let page = search_messages(&user(1), MessageSearch::new("lantern").limit(2)).await?;
+    assert_eq!(bodies(&page), ["lantern 0", "lantern two"]);
+    let next = mine
+        .search_messages(&user(1), "lantern", MessagePage::before(page[1].id, 2))
+        .await?;
+    assert_eq!(bodies(&next), ["lantern one"]);
+
+    Ok(())
+}
+
 /// Searches read the newest messages one by one, and find older ones with the
 /// database's full-text index. Both must find the same messages.
 #[laravel::test(app = create)]

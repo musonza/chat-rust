@@ -23,7 +23,7 @@ How terms match depends on the database:
 
 A search looks through the newest 2,000 messages first, in one conversation or across all of them. On PostgreSQL, when those hold less than a page of matches, a rare word is found through the index, and a common one (in 10,000 messages or more) by looking further back, up to 200,000 messages, before turning to the index. So both common and rare words are quick to find.
 
-MySQL and MariaDB do the same, with two differences. A word is common when about 1 in 100 messages has it, going by 2,000 messages from all over the table. And someone who can see at most 20,000 messages has them all read for a common word, without the index. One case stays slow, at about a second with 2 million messages: a word that is common elsewhere, but rare in the conversations of someone who can see more messages than that.
+MySQL and MariaDB do the same, with two differences. A word is common when about 1 in 100 messages has it, going by 2,000 messages from all over the table. And a common word that the newest messages don't have is looked for in the person's own messages, from the newest back, unless going through the index should be faster. The slowest case is a word that is common elsewhere, but rare for someone who can see hundreds of thousands of messages: with 2 million messages in all, it took about a fifth of a second to a second for someone who can see 40,000 to 200,000, and up to about 2 seconds for someone who can see a million.
 
 In messages over 4,000 bytes, MySQL and MariaDB may also find a common word inside a longer one, such as `art` in `start`.
 

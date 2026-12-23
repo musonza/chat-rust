@@ -25,7 +25,7 @@ ABOUT = {
     'guides/notifications.md': 'telling people about unread messages by email, SMS or Slack',
     'guides/live-updates.md': 'every channel, typing, online status and last seen, presence channels, `X-Socket-ID`',
     'guides/bots.md': 'the `Bot` trait, when a bot is addressed, and streaming replies',
-    'guides/participant-details.md': 'participant ids, resolvers that check who exists and give names and avatars, snapshots',
+    'guides/participant-details.md': 'participant ids, resolvers that check who exists and give names and avatars, snapshots, listing people who no longer exist',
     'guides/encryption.md': 'encrypting message bodies at rest, and what stays unencrypted',
     'recipes/live-inbox.md': 'a conversation list that stays current, with unread badges (React)',
     'recipes/infinite-scroll.md': 'cursor paging backwards without jumps or repeats (React)',

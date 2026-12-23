@@ -79,6 +79,28 @@ use musonza_chat::RefreshParticipantMeta;
 
 It pages through memberships whose snapshot is older than the given age, asks each kind's resolver about a page's participants in one call (through `cached` where you used it), and updates every membership of the people it finds. Participants a resolver no longer finds, or has no details for, keep their snapshot and are asked about again once the age has passed; kinds whose resolver fails are tried again next run. A job that has worked for about 20 seconds queues another for the rest, so a large table doesn't hit the queue worker's timeout. Nothing runs unless you schedule it; `musonza_chat::participants::refresh_stale_meta(age, batch_size)` does the same work inline. Set `CHAT_PARTICIPANT_META=false` to keep no snapshots and always ask the resolvers.
 
+## People the app can no longer find
+
+Someone can disappear from your app after they joined a conversation, such as a deleted user. Their memberships and messages stay. This command lists the members of conversations whose resolver no longer finds them:
+
+```sh
+laravel chat:missing-participants
+```
+
+```text
+┌──────┬────┬────────────┬───────────────┐
+│ Kind ┆ Id ┆ Name       ┆ Conversations │
+╞══════╪════╪════════════╪═══════════════╡
+│ user ┆ 42 ┆ Bob Moyo   ┆ 3             │
+│ user ┆ 57 ┆ Carol Dube ┆ 1             │
+└──────┴────┴────────────┴───────────────┘
+Participants checked: 3. Not found: 2.
+```
+
+The name comes from their snapshot. The command only lists people; what to do about them is up to you. `--kind user` checks one kind, `--json` writes the list as JSON (with the whole snapshot as `meta`), and `--batch-size` sets how many ids a resolver gets at a time (500 unless you say otherwise, 1,000 at most).
+
+It asks the resolvers past `cached(..)`, so someone deleted a minute ago is listed too. A resolver of your own that keeps a cache can do the same by implementing `ParticipantResolver::resolve_uncached`. When a resolver fails, nobody it was asked about is listed, also with `fail_open`; the command says so, goes on with the other kinds and exits with status 1. Kinds without a resolver are counted but not checked, and registered bots are left out. People who are no longer in any conversation, but whose messages remain, aren't checked.
+
 ## The details hook
 
 Kinds without a resolver get details from the `ParticipantDetails` hook, if you bind one. It predates resolvers and doesn't check that anyone exists:

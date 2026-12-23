@@ -43,6 +43,12 @@
 //! with `CHAT_PARTICIPANT_META=false`, and refresh it after someone changes
 //! their name with [`refresh_meta`], or keep them fresh in the background
 //! by scheduling the [`RefreshParticipantMeta`] job.
+//!
+//! People can disappear from the app after they joined. The
+//! `chat:missing-participants` console command lists the members of
+//! conversations their resolver no longer finds.
+
+mod missing;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
@@ -57,6 +63,8 @@ use crate::details::DetailsMap;
 use crate::models::Participant;
 use crate::tables::{self, prefixed};
 use crate::{Bots, ChatConfig, ChatError, ParticipantId, ParticipantRef};
+
+pub(crate) use missing::MissingParticipants;
 
 /// What a resolver found: each id that exists, with its details, such as
 /// `{ "name": "Ada" }`, or `null` for none.
@@ -73,6 +81,19 @@ pub trait ParticipantResolver: Send + Sync + 'static {
     /// The ids among `ids`, all of kind `kind`, that exist, with their
     /// details. The list has no duplicates.
     fn resolve<'a>(&'a self, kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a>;
+
+    /// [`resolve`](Self::resolve), without answers remembered from before.
+    /// The `chat:missing-participants` command asks this way, so that someone
+    /// just deleted isn't taken as still there. The same as `resolve` by
+    /// default; implement it on a resolver that keeps a cache of its own, or
+    /// that wraps another resolver.
+    fn resolve_uncached<'a>(
+        &'a self,
+        kind: &'a str,
+        ids: &'a [ParticipantId],
+    ) -> ResolveFuture<'a> {
+        self.resolve(kind, ids)
+    }
 
     /// What to do when [`resolve`](Self::resolve) fails, such as when the
     /// service behind it is down. [`OnError::Refuse`] by default.
@@ -234,6 +255,14 @@ impl<R: ParticipantResolver> ParticipantResolver for Cached<R> {
         })
     }
 
+    fn resolve_uncached<'a>(
+        &'a self,
+        kind: &'a str,
+        ids: &'a [ParticipantId],
+    ) -> ResolveFuture<'a> {
+        self.resolver.resolve_uncached(kind, ids)
+    }
+
     fn on_error(&self) -> OnError {
         self.resolver.on_error()
     }
@@ -264,6 +293,14 @@ pub struct FailOpen<R>(R);
 impl<R: ParticipantResolver> ParticipantResolver for FailOpen<R> {
     fn resolve<'a>(&'a self, kind: &'a str, ids: &'a [ParticipantId]) -> ResolveFuture<'a> {
         self.0.resolve(kind, ids)
+    }
+
+    fn resolve_uncached<'a>(
+        &'a self,
+        kind: &'a str,
+        ids: &'a [ParticipantId],
+    ) -> ResolveFuture<'a> {
+        self.0.resolve_uncached(kind, ids)
     }
 
     fn on_error(&self) -> OnError {

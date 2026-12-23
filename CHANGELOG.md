@@ -45,6 +45,10 @@ Each new `laravel-rust` minor version means a new minor version here.
   for apps to schedule: it refreshes snapshots older than a given age, in
   pages, one resolver call per kind per page. New `meta_refreshed_at`
   column on `chat_participants`.
+- The `chat:missing-participants` console command lists members of
+  conversations that their kind's resolver no longer finds, such as deleted
+  users. It changes nothing. It asks past `cached(..)`, through the new
+  `ParticipantResolver::resolve_uncached`.
 - `broadcasting::channel_segment`, which writes a kind or id in the
   characters channel names allow.
 - Apps can search messages with an engine of their own: implement

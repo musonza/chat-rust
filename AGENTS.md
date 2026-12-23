@@ -7,7 +7,8 @@
 - Needs Rust 1.99 or newer (`laravel-rust` 0.4 requires it).
 - Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres, or `mysql://...` or `mariadb://...`, where each test gets a new database and commits (`tests/common/mysql.rs` says why). Tests use SQLite by default with `refresh_database`, each in its own in-memory database (a shared file makes them fail now and then with "database is locked"), and the `sync` queue, so queued work (such as bot replies) runs inline.
 - `LaravelSearch` and its tests need `--features laravel-search`. `TEST_MEILISEARCH_HOST` and `TEST_TYPESENSE_HOST` (with `TYPESENSE_API_KEY`) point them at real servers, as CI does; without them those two tests pass without checking anything.
-- CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite, Postgres, MySQL and MariaDB. Run fmt and clippy before pushing.
+- Each push runs only quick checks (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and the tests on SQLite. Run fmt and clippy before pushing.
+- Everything else (Postgres, MySQL, MariaDB, the search engines, Rust 1.99, the package and the demo) is in `full-tests.yml`, which runs once a pull request has the `full tests` label. Add the label when the pull request is ready to merge, not before, because each later push runs it all again, and merge only once it passes. Changes to nothing but Markdown and `docs/` need no label.
 - `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
 - `cargo publish` needs `--features sqlite` so its verify build has a driver. CI runs `cargo publish --dry-run --features sqlite`.
 - `#![warn(missing_docs)]` is on, and CI turns warnings into errors: document every public item.

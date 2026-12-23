@@ -1,0 +1,247 @@
+name: Full tests
+
+# Everything the quick checks in ci.yml leave out: the other databases, the
+# search engines, the oldest Rust, the package and the demo. It takes many
+# times the minutes, so a pull request gets it once it has the "full tests"
+# label. Add the label last, when the pull request is ready to merge: each push
+# after that runs it again.
+on:
+  pull_request:
+    types: [labeled, synchronize]
+    paths-ignore: ["**.md", "docs/**", LICENSE]
+  workflow_dispatch:
+  schedule:
+    # Mondays, on main, with the longer fuzz and load runs.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  # Each test file links into a binary of about 450 MB with full debug
+  # info, and two dozen of them fill the runner's disk (the linker dies
+  # with a bus error). Line tables keep file and line in backtraces at
+  # about a third of the size.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  test:
+    name: test (${{ matrix.database }}${{ matrix.prefix && ', other table prefix' }}${{ matrix.connection && ', chat on its own database' }})
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full tests')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The prefix and the connection are compiled in, so testing another
+        # one takes a build of its own. SQLite with neither is in ci.yml.
+        include:
+          - database: postgres
+          - database: postgres
+            prefix: support_chat_
+          # The app on SQLite and the chat tables on Postgres: a query on the
+          # wrong one finds no table, or the wrong kind of SQL.
+          - database: sqlite
+            connection: chat
+          - database: mysql
+          - database: mysql
+            prefix: support_chat_
+            connection: chat
+          - database: mariadb
+    # A service with an empty image doesn't start, so each job waits only for
+    # the database it uses.
+    services:
+      postgres:
+        image: ${{ (matrix.database == 'postgres' || matrix.database == 'sqlite') && 'postgres:17' || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: chat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: ${{ matrix.database == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: chat_test
+        ports:
+          - 3306:3306
+        # In memory: each test creates a database, which is slow on disk.
+        options: >-
+          --tmpfs /var/lib/mysql
+          --health-cmd "mysqladmin ping --host=127.0.0.1 --password=secret"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      mariadb:
+        image: ${{ matrix.database == 'mariadb' && 'mariadb:11.8' || '' }}
+        env:
+          MARIADB_ROOT_PASSWORD: secret
+          MARIADB_DATABASE: chat_test
+        ports:
+          - 3307:3306
+        options: >-
+          --tmpfs /var/lib/mysql
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+      - name: Use Postgres
+        if: matrix.database == 'postgres'
+        run: echo "TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/chat_test" >> "$GITHUB_ENV"
+      - name: Use MySQL
+        if: matrix.database == 'mysql'
+        run: echo "TEST_DATABASE_URL=mysql://root:secret@127.0.0.1:3306/chat_test" >> "$GITHUB_ENV"
+      - name: Use MariaDB
+        if: matrix.database == 'mariadb'
+        run: echo "TEST_DATABASE_URL=mariadb://root:secret@127.0.0.1:3307/chat_test" >> "$GITHUB_ENV"
+      - name: Use another table prefix
+        if: matrix.prefix
+        run: echo "CHAT_TABLE_PREFIX=${{ matrix.prefix }}" >> "$GITHUB_ENV"
+      - name: Put the chat tables on a database of their own
+        if: matrix.connection
+        run: |
+          echo "CHAT_DATABASE_CONNECTION=${{ matrix.connection }}" >> "$GITHUB_ENV"
+          echo "TEST_CHAT_DATABASE_URL=${{ matrix.database == 'mysql' && 'mysql://root:secret@127.0.0.1:3306/chat_test' || 'postgres://postgres:postgres@127.0.0.1:5432/chat_test' }}" >> "$GITHUB_ENV"
+      - run: cargo test --locked --features laravel-search
+
+  search:
+    name: search engines
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full tests')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      meilisearch:
+        image: getmeili/meilisearch:v1.60.2
+        ports:
+          - 7700:7700
+      typesense:
+        image: typesense/typesense:29.0
+        env:
+          TYPESENSE_DATA_DIR: /tmp
+          TYPESENSE_API_KEY: test
+        ports:
+          - 8108:8108
+    env:
+      TEST_MEILISEARCH_HOST: http://127.0.0.1:7700
+      TEST_TYPESENSE_HOST: 127.0.0.1
+      TYPESENSE_API_KEY: test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+      - name: Wait for the servers
+        run: |
+          for url in http://127.0.0.1:7700/health http://127.0.0.1:8108/health; do
+            curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors "$url"
+          done
+      - run: cargo test --locked --features laravel-search --test laravel_search
+
+  msrv:
+    name: minimum Rust version
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full tests')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --all-targets --locked
+
+  package:
+    name: docs and package
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full tests')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --no-deps --locked --features sqlite,laravel-search
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo publish --dry-run --locked --features sqlite
+
+  demo:
+    name: demo app
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full tests')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: examples/demo
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/demo
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/demo/package-lock.json
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+
+  stress:
+    name: fuzz and load (weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: chat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Use Postgres
+        if: matrix.database == 'postgres'
+        run: echo "TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/chat_test" >> "$GITHUB_ENV"
+      - name: Fuzz with a fresh seed
+        run: |
+          echo "FUZZ_SEED=$GITHUB_RUN_ID" | tee -a "$GITHUB_ENV"
+          FUZZ_SEED=$GITHUB_RUN_ID FUZZ_CASES=5000 cargo test --locked --test fuzz_search --test fuzz_attachments
+      - name: Load at ten times the CI size
+        run: CHAT_LOAD_SCALE=10 cargo test --locked --test load_broadcasting -- --nocapture

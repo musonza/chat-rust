@@ -2,24 +2,27 @@ name: Docs site
 
 # Publishes docs/ to GitHub Pages. Needs Settings > Pages > Source set to
 # "GitHub Actions" once. Until then the site is built but not deployed.
+# Pull requests only build it and check its links.
 on:
   push:
     branches: [main]
+    paths: [docs/**, openapi.yaml, .github/workflows/docs.yml]
+  pull_request:
     paths: [docs/**, openapi.yaml, .github/workflows/docs.yml]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pages: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       pages: ${{ steps.pages.outputs.enabled }}
     steps:
@@ -31,9 +34,11 @@ jobs:
       - run: python3 docs/llms.py docs/book
       - run: python3 docs/check-links.py docs/book
       - uses: actions/upload-pages-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           path: docs/book
       - name: Check whether GitHub Pages is on
+        if: github.event_name != 'pull_request'
         id: pages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,6 +55,10 @@ jobs:
     needs: build
     if: needs.build.outputs.pages == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

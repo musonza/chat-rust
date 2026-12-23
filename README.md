@@ -701,7 +701,7 @@ FUZZ_CASES=5000 FUZZ_SEED=42 cargo test --test fuzz_search --test fuzz_attachmen
 CHAT_LOAD_SCALE=10 cargo test --test load_broadcasting -- --nocapture
 ```
 
-CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite, Postgres, MySQL and MariaDB, checks that the crate builds on Rust 1.99, and packages it with `cargo publish --dry-run --features sqlite`. Every Monday it also runs the fuzz tests with a fresh seed and the load tests at ten times their size.
+On each push, CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and the tests on SQLite. Once a pull request has the `full tests` label, it also runs the tests on Postgres, MySQL and MariaDB, checks that the crate builds on Rust 1.99, packages it with `cargo publish --dry-run --features sqlite`, and tests the demo. Every Monday it runs all of that on `main`, plus the fuzz tests with a fresh seed and the load tests at ten times their size.
 
 To build the crate on its own, pick a driver: `cargo build --features sqlite`. `laravel-rust`'s `database` feature doesn't compile without one.
 

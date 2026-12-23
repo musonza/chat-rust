@@ -232,9 +232,9 @@ async fn any_upload_is_stored_safely(app: Application) -> laravel::Result<()> {
             .await;
 
         // The framework keeps only the last segment of a part's file name.
-        // A part whose name is then empty, such as `a\\`, may be refused or
-        // read as an empty file input.
-        let blank_name = name.ends_with(['/', '\\']);
+        // A part whose name is empty, or is then empty, such as `a\\`, may be
+        // refused or read as an empty file input, as browsers send one.
+        let blank_name = name.is_empty() || name.ends_with(['/', '\\']);
         if blank_name && response.status().as_u16() == 422 {
             continue;
         }

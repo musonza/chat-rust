@@ -45,6 +45,14 @@ pub struct ChatConfig {
     #[env("CHAT_BROADCAST", default = true)]
     pub broadcast: bool,
 
+    /// The largest request, in bytes, that chat events send to the broadcast
+    /// connection. Reverb and other Pusher-protocol servers refuse larger
+    /// ones, so a longer message goes out shortened, marked `truncated`, and
+    /// a long list of members in several events. The default, 10000, is
+    /// Reverb's own (`REVERB_MAX_REQUEST_SIZE`). `0` means no limit.
+    #[env("CHAT_BROADCAST_MAX_BYTES", default = 10000)]
+    pub broadcast_max_bytes: u64,
+
     /// How many minutes after sending a sender may still edit or unsend a
     /// message. `0`, the default, means no limit.
     #[env("CHAT_EDIT_WINDOW_MINUTES", default = 0)]

@@ -235,7 +235,8 @@ export default function ConversationPane({
                           m.id === message.reply_to_id ? { ...m, reply_count: (m.reply_count ?? 0) + 1 } : m,
                       )
                     : current;
-                return [...withCount, { reactions: [], ...message }];
+                // Messages sent at almost the same moment can arrive in either order.
+                return [...withCount, { reactions: [], ...message }].sort((a, b) => a.id - b.id);
             }
             const next = [...current];
             const old = next[index];
@@ -300,13 +301,28 @@ export default function ConversationPane({
         const channel = echo().private(`chat.conversations.${id}`);
         const reload = () => void api<Conversation>('GET', base).then(withMembers).then(setConversation);
 
+        // A message too long to broadcast arrives shortened.
+        const loadWhole = (messageId: number) =>
+            void api<Message[]>('GET', `${base}/messages?before=${messageId + 1}&limit=1`).then(([message]) => {
+                if (message?.id === messageId) upsert(message);
+            });
+
         const handlers: Record<string, (event: any) => void> = {
-            MessageSent: (e: { message: Message; sender: Ref; attachments: Message['attachments'] }) => {
+            MessageSent: (e: {
+                message: Message;
+                sender: Ref;
+                attachments: Message['attachments'];
+                truncated?: boolean;
+            }) => {
                 upsert(fromBroadcastRef.current(e.message, e.attachments));
+                if (e.truncated) loadWhole(e.message.id);
                 setReadPosition(key(e.sender), e.message.id);
                 if (key(e.sender) !== meKey && document.hasFocus()) void api('POST', `${base}/read`);
             },
-            MessageEdited: (e: { message: Message }) => upsert(e.message),
+            MessageEdited: (e: { message: Message; truncated?: boolean }) => {
+                upsert(e.message);
+                if (e.truncated) loadWhole(e.message.id);
+            },
             MessageUnsent: (e: { message_id: number }) => {
                 setMessages((current) =>
                     current.map((m) =>
@@ -386,8 +402,9 @@ export default function ConversationPane({
                           }
                         : s,
                 ),
-            BotReplyEnded: (e: { stream_id: string; message: Message | null }) => {
+            BotReplyEnded: (e: { stream_id: string; message: Message | null; truncated?: boolean }) => {
                 if (e.message) upsert(fromBroadcastRef.current(e.message, []));
+                if (e.message && e.truncated) loadWhole(e.message.id);
                 setStreams((s) => {
                     const { [e.stream_id]: _, ...rest } = s;
                     return rest;

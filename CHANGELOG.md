@@ -82,6 +82,16 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Fixed
 
+- Long messages (from about 9,900 characters) never reached open pages,
+  because Reverb refuses requests over 10,000 bytes. They are now broadcast
+  shortened, with `truncated: true`, and clients load the rest. The same goes
+  for `BotReplyEnded` after a long reply and `ConversationUpdated` with a lot
+  of `data`, and long pieces of a bot's
+  streamed reply go out in several deltas. `CHAT_BROADCAST_MAX_BYTES` sets the
+  limit.
+- When about 200 people or more joined, left or were mentioned at once,
+  nobody heard about it, for the same reason. The event is now broadcast in
+  several parts, each naming some of them; listeners still get it once.
 - People who send at the same moment no longer leave `last_message_id` on
   the older message, which showed the wrong inbox preview and kept a
   message unread. Sends to one conversation now take turns.

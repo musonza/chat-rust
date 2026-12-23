@@ -446,3 +446,30 @@ async fn members_join_the_presence_channel_with_their_details(
 
     Ok(())
 }
+
+#[laravel::test(app = create)]
+async fn a_very_large_group_hears_in_parts(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let everyone: Vec<_> = (1..=500).map(user).collect();
+    let conversation = NewConversation::group(everyone.clone()).start().await?;
+    conversation.remove_participants(&everyone[1..]).await?;
+
+    for (name, people) in [
+        ("ParticipantsJoined", &everyone[..]),
+        ("ParticipantsLeft", &everyone[1..]),
+    ] {
+        let parts = broadcasts.broadcast_named(name);
+        assert!(parts.len() > 1, "{name}: {}", parts.len());
+        assert!(parts.iter().all(|part| part.queued));
+
+        let named: Vec<&str> = parts
+            .iter()
+            .flat_map(|part| part.payload["participants"].as_array().unwrap())
+            .map(|who| who["id"].as_str().unwrap())
+            .collect();
+        let expected: Vec<&str> = people.iter().map(|who| who.id.as_str()).collect();
+        assert_eq!(named, expected);
+    }
+
+    Ok(())
+}

@@ -22,7 +22,7 @@ That endpoint, `POST /broadcasting/auth`, needs a session. Clients that sign in 
 
 Then set `BROADCAST_CONNECTION=reverb` and the `REVERB_*` variables as in the [broadcasting guide](https://github.com/laravel/rust-framework/blob/0.x/docs/broadcasting.md). Until then broadcasts go to `discard`, the framework's default. Set `CHAT_BROADCAST=false` to keep chat events off a connection the app uses for its own broadcasts.
 
-A queue worker delivers broadcasts by default. With `BROADCAST_QUEUE_CONNECTION=sync` they are published by the request that causes them. If that fails (say Reverb is down), the error is reported and the change still succeeds; clients catch up when they next load the conversation.
+A queue worker delivers broadcasts by default. With `BROADCAST_QUEUE_CONNECTION=sync` they are published by the request that causes them. If that fails (say Reverb is down), the error is reported and the change still succeeds; clients catch up when they next load the conversation. In a busy app a single worker can fall seconds behind, on MySQL above all, since each queued broadcast is a job to store, claim and delete; use `sync`, or give broadcasts a queue (`BROADCAST_QUEUE`) and workers of their own.
 
 In the browser, with Echo configured with `namespace: false`:
 
@@ -73,6 +73,10 @@ useEffect(() => {
 Members on it can also whisper to each other without a round trip to your app, such as a cheaper typing indicator for very large groups. Whispers come from the browser, so treat them as hints: trust the sender's id from the presence member list, not from the whisper.
 
 Requests to the HTTP routes that carry an `X-Socket-ID` header leave that browser tab out of the broadcast, since it already has the change from the response. A malformed header is refused with a 400 before anything changes.
+
+Reverb refuses requests over 10,000 bytes, so a `MessageSent`, `MessageEdited` or `BotReplyEnded` for a longer message (about 9,000 characters, fewer with many quotes, line breaks or emoji) goes out shortened: `truncated: true` in the event, the first 1,000 characters in `message.body`, `null` in `message.data`, and an empty `attachments` if they don't fit either. Load the whole message with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`. A `ConversationUpdated` with too much `data` leaves it out and says `truncated` too. When too many people join, leave or are mentioned at once for one event, several go out, each with some of them. If your server accepts more (`REVERB_MAX_REQUEST_SIZE`), raise `CHAT_BROADCAST_MAX_BYTES` with it.
+
+Messages sent at almost the same moment can arrive in either order, since each is published on its own. Keep them sorted by `id`, rather than adding each new one at the end.
 
 A `MessagesRead` receipt goes out when someone's read position moves (`POST /read`); sending a message moves the sender's read position without a separate receipt. Members who are removed stay subscribed until their page leaves the channel, so clients should leave `chat.conversations.{id}` when a `ParticipantsLeft` names their own user. A participant whose `kind` has characters a channel name can't hold (anything other than ASCII letters, digits, `_` and `-`) gets no personal channel.
 

@@ -6,7 +6,7 @@ use laravel::model::{create, model, row, update};
 use laravel::time::Timestamp;
 
 use crate::attachments::StoredFile;
-use crate::broadcasting::dispatch;
+use crate::broadcasting::{dispatch, dispatch_people};
 use crate::events::{
     ConversationUpdated, MessageSent, MessagesRead, ParticipantRoleChanged, ParticipantsJoined,
     ParticipantsLeft, ParticipantsMentioned,
@@ -319,9 +319,9 @@ impl Conversation {
             tables::transaction(async |_| self.insert_participants(people, &found).await).await?;
 
         if !added.is_empty() {
-            dispatch(ParticipantsJoined {
+            dispatch_people(&added, |participants| ParticipantsJoined {
                 conversation_id: self.id,
-                participants: added,
+                participants,
             })
             .await?;
         }
@@ -399,9 +399,9 @@ impl Conversation {
         }
 
         if !removed.is_empty() {
-            dispatch(ParticipantsLeft {
+            dispatch_people(&removed, |participants| ParticipantsLeft {
                 conversation_id: self.id,
-                participants: removed,
+                participants,
             })
             .await?;
         }
@@ -691,11 +691,11 @@ impl Conversation {
         dispatch(event).await?;
 
         if !mentioned.is_empty() {
-            dispatch(ParticipantsMentioned {
+            dispatch_people(&mentioned, |participants| ParticipantsMentioned {
                 conversation_id: self.id,
                 message_id: sent.id,
-                by: sender,
-                participants: mentioned,
+                by: sender.clone(),
+                participants,
             })
             .await?;
         }

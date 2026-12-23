@@ -40,6 +40,7 @@ The package reads these from the environment (your `.env`) when the app starts, 
 | Variable | Default | Does |
 | --- | --- | --- |
 | `CHAT_BROADCAST` | `true` | Whether chat events go out over the app's broadcast connection at all |
+| `CHAT_BROADCAST_MAX_BYTES` | `10000` | The largest request to send to the broadcast connection. Longer messages go out shortened, marked `truncated`, and long lists of people in several events. The default is Reverb's own limit; raise it together with `REVERB_MAX_REQUEST_SIZE`. `0` means no limit. See [Live updates](../guides/live-updates.md) |
 | `CHAT_ONLINE_SECONDS` | `60` | How long someone counts as online after a heartbeat; clients send one about every half of this. See [Typing and online status](../guides/live-updates.md#typing-and-online-status) |
 
 The connection itself is the framework's `BROADCAST_CONNECTION` (`discard` until you set it to `reverb`). `BROADCAST_QUEUE_CONNECTION=sync` publishes broadcasts from the request instead of a queue worker, which keeps live updates from waiting behind bot replies. See [Live updates](../guides/live-updates.md).

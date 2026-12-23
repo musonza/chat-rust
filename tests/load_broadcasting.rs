@@ -4,7 +4,8 @@
 //! are published by the request that causes them.
 //!
 //! A small stand-in for Reverb's HTTP API runs in the test process. It
-//! records every publish and can answer slowly. Set `CHAT_LOAD_SCALE` (say
+//! records every publish, refuses requests over 10,000 bytes as Reverb does,
+//! and can answer slowly. Set `CHAT_LOAD_SCALE` (say
 //! 10) for a heavier run; the default keeps CI quick. Each test prints its
 //! timings, which `cargo test -- --nocapture` shows.
 
@@ -22,6 +23,9 @@ use musonza_chat::NewConversation;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+
+/// Reverb's default `REVERB_MAX_REQUEST_SIZE`.
+const MAX_REQUEST_BYTES: usize = 10_000;
 
 /// One request to `POST /apps/{app}/events`.
 #[derive(Clone, Debug)]
@@ -143,6 +147,14 @@ async fn serve(stream: tokio::net::TcpStream, reverb: Arc<Reverb>) {
             return;
         }
 
+        if length > MAX_REQUEST_BYTES {
+            let refusal = "HTTP/1.1 413 Payload Too Large\r\ncontent-length: 0\r\n\r\n";
+            if write.write_all(refusal.as_bytes()).await.is_err() {
+                return;
+            }
+            continue;
+        }
+
         // POST /apps/{app}/events?auth_key=...
         let app = request_line
             .split_whitespace()
@@ -250,6 +262,128 @@ fn reverb_down_app() -> Application {
         .create()
 }
 
+fn long_app() -> Application {
+    configure("load-long", None).create()
+}
+
+fn long_encrypted_app() -> Application {
+    configure("load-long-encrypted", None)
+        .with_env("CHAT_ENCRYPT_MESSAGES", "true")
+        .create()
+}
+
+fn no_limit_app() -> Application {
+    configure("load-no-limit", None)
+        .with_env("CHAT_BROADCAST_MAX_BYTES", "0")
+        .create()
+}
+
+/// Sends messages around and over what Reverb accepts, and checks that each
+/// is heard, whole or marked `truncated`.
+async fn send_long_messages(app: &Application, reverb_app: &str) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+    let path = format!("/api/chat/conversations/{}/messages", group.id);
+    // Quotes, line breaks and `\u{1}` grow when they are written as JSON.
+    let bodies = [
+        ("x".repeat(9_000), false),
+        ("x".repeat(9_900), true),
+        ("x".repeat(30_000), true),
+        ("\"\n.".repeat(400), false),
+        ("\"\n.".repeat(5_000), true),
+        ("\u{1}".repeat(5_000), true),
+        ("é🎉".repeat(5_000), true),
+    ];
+
+    for (body, truncated) in bodies {
+        let id = app
+            .post(&path)
+            .acting_as(&User { id: 1 })
+            .json(json!({ "body": body, "data": { "kept": true } }))
+            .await
+            .assert_created()
+            .assert_nothing_reported()
+            .json()["id"]
+            .clone();
+
+        let sent = reverb().named(reverb_app, "MessageSent");
+        let event = &sent.last().expect("a publish").data;
+        assert_eq!(event["message_id"], id);
+        assert_eq!(event["message"]["id"], id);
+        let heard = event["message"]["body"].as_str().expect("a body");
+        if truncated {
+            assert_eq!(event["truncated"], true);
+            assert_eq!(event["message"]["data"], Value::Null);
+            assert!(heard == body.chars().take(1_000).collect::<String>());
+        } else {
+            assert_eq!(event.get("truncated"), None);
+            assert_eq!(event["message"]["data"], json!({ "kept": true }));
+            assert!(heard == body);
+        }
+    }
+
+    // An edit that makes a message long is heard too.
+    let id = reverb().named(reverb_app, "MessageSent")[0].data["message_id"].clone();
+    app.patch(format!("{path}/{id}"))
+        .acting_as(&User { id: 1 })
+        .json(json!({ "body": "y".repeat(20_000) }))
+        .await
+        .assert_successful()
+        .assert_nothing_reported();
+    let edited = reverb().named(reverb_app, "MessageEdited");
+    assert_eq!(edited.len(), 1);
+    assert_eq!(edited[0].data["truncated"], true);
+
+    Ok(())
+}
+
+#[laravel::test(app = long_app)]
+async fn long_messages_are_heard_shortened(app: Application) -> laravel::Result<()> {
+    send_long_messages(&app, "load-long").await
+}
+
+#[laravel::test(app = long_encrypted_app)]
+async fn long_encrypted_messages_are_heard_shortened(app: Application) -> laravel::Result<()> {
+    send_long_messages(&app, "load-long-encrypted").await
+}
+
+#[laravel::test(app = long_app)]
+async fn large_conversation_data_is_left_out(app: Application) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1)])
+        .created_by(&user(1))
+        .start()
+        .await?;
+
+    app.patch(format!("/api/chat/conversations/{}", group.id))
+        .acting_as(&User { id: 1 })
+        .json(json!({ "name": "Renamed", "data": { "notes": "x".repeat(12_000) } }))
+        .await
+        .assert_successful()
+        .assert_nothing_reported();
+
+    let updated = reverb().named("load-long", "ConversationUpdated");
+    let event = &updated.last().expect("a publish").data;
+    assert_eq!(event["name"], "Renamed");
+    assert_eq!(event["data"], Value::Null);
+    assert_eq!(event["truncated"], true);
+
+    Ok(())
+}
+
+#[laravel::test(app = no_limit_app)]
+async fn without_a_limit_nothing_is_shortened(app: Application) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+
+    // The stand-in has a limit of its own, so this one is refused.
+    app.post(format!("/api/chat/conversations/{}/messages", group.id))
+        .acting_as(&User { id: 1 })
+        .json(json!({ "body": "x".repeat(20_000) }))
+        .await
+        .assert_created()
+        .assert_reported::<laravel::http::client::Error>();
+
+    Ok(())
+}
+
 #[laravel::test(app = burst_app)]
 async fn a_burst_of_messages_publishes_each_once(app: Application) -> laravel::Result<()> {
     let (members, messages, at_once) = (50i64, 200 * scale(), 20);
@@ -341,16 +475,33 @@ async fn adding_hundreds_of_members_takes_a_few_publishes(app: Application) -> l
         joined.len()
     );
 
-    // The conversation's channel and each new member's own channel, every
-    // one exactly once, at most 100 to a request as Reverb allows.
+    // The conversation's channel hears each part. Each new member's own
+    // channel hears once, from the part that names them, at most 100
+    // channels to a request as Reverb allows.
     assert_eq!(channels.len(), added as usize + 1);
     assert_eq!(
         joined
             .iter()
             .map(|publish| publish.channels.len())
             .sum::<usize>(),
-        added as usize + 1
+        added as usize + joined.len()
     );
+    let named: HashSet<String> = joined
+        .iter()
+        .flat_map(|publish| {
+            let people = publish.data["participants"].as_array().expect("people");
+            assert_eq!(people.len() + 1, publish.channels.len());
+            people.iter().map(|who| {
+                let channel = format!(
+                    "private-chat.participants.user.{}",
+                    who["id"].as_str().unwrap()
+                );
+                assert!(publish.channels.contains(&channel));
+                channel
+            })
+        })
+        .collect();
+    assert_eq!(named.len(), added as usize);
     assert!(joined.iter().all(|publish| publish.channels.len() <= 100));
     assert!(
         joined.len() <= (added as usize + 1).div_ceil(100),

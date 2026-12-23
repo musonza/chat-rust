@@ -226,17 +226,19 @@ impl BotTurn {
             return;
         }
 
-        crate::broadcasting::publish_now(
-            self.conversation.id,
-            "BotReplyEnded",
-            serde_json::json!({
-                "conversation_id": self.conversation.id,
-                "stream_id": self.stream_id,
-                "bot": self.bot,
-                "message": message,
-            }),
-        )
-        .await;
+        let ended = serde_json::json!({
+            "conversation_id": self.conversation.id,
+            "stream_id": self.stream_id,
+            "bot": self.bot,
+            "message": message,
+        });
+        match crate::events::message_payload(&ended) {
+            Ok(payload) => {
+                crate::broadcasting::publish_now(self.conversation.id, "BotReplyEnded", payload)
+                    .await;
+            }
+            Err(error) => laravel::report(error),
+        }
     }
 
     /// The history and then the message, oldest first, ready to map onto a
@@ -276,6 +278,10 @@ pub struct ReplyStream {
     last_flush: Option<Instant>,
     every: Duration,
 }
+
+/// The most text one `BotReplyDelta` carries, to stay under the size of
+/// request Reverb accepts. Text pushed in one long piece goes out in several.
+const MAX_DELTA_CHARS: usize = 1_000;
 
 impl ReplyStream {
     /// The id that ties the stream's events together.
@@ -319,22 +325,25 @@ impl ReplyStream {
             return;
         }
 
-        self.seq += 1;
         self.last_flush = Some(Instant::now());
-        let delta = std::mem::take(&mut self.pending);
+        let pending: Vec<char> = std::mem::take(&mut self.pending).chars().collect();
 
-        crate::broadcasting::publish_now(
-            self.conversation_id,
-            "BotReplyDelta",
-            serde_json::json!({
-                "conversation_id": self.conversation_id,
-                "stream_id": self.stream_id,
-                "bot": self.bot,
-                "seq": self.seq,
-                "delta": delta,
-            }),
-        )
-        .await;
+        for delta in pending.chunks(MAX_DELTA_CHARS) {
+            self.seq += 1;
+
+            crate::broadcasting::publish_now(
+                self.conversation_id,
+                "BotReplyDelta",
+                serde_json::json!({
+                    "conversation_id": self.conversation_id,
+                    "stream_id": self.stream_id,
+                    "bot": self.bot,
+                    "seq": self.seq,
+                    "delta": delta.iter().collect::<String>(),
+                }),
+            )
+            .await;
+        }
     }
 
     /// Shows what the bot is doing, such as "Searching the docs…", as a

@@ -38,7 +38,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::models::Participant;
-use crate::{Messageable, ParticipantRef};
+use crate::{ChatConfig, Messageable, ParticipantRef};
 
 /// The pattern of a conversation's channel, without its `private-` prefix.
 pub const CONVERSATION_CHANNEL: &str = "chat.conversations.{conversation}";
@@ -180,24 +180,121 @@ pub(crate) async fn dispatch<E: Broadcast>(event: E) -> laravel::Result<()> {
     };
 
     if event.broadcast_when() {
-        let channels = event.broadcast_on()?;
-        let name = event.broadcast_as().to_owned();
-        let payload = event.broadcast_with()?;
-
-        laravel::db::after_commit(move || async move {
-            if let Err(error) = publish_to_others(channels, name, payload).await {
-                laravel::report(error);
-            }
-
-            Ok(())
-        })
-        .await?;
+        publish_after_commit(vec![Relay::of(&event)?]).await?;
     }
 
     laravel::broadcast::event(event)
         .to_others()
         .via(discard)
         .await
+}
+
+/// [`dispatch`] for the event `with` makes, which lists `people` and goes to
+/// each one's own channel. When they don't fit in one request to Reverb, it
+/// is broadcast several times, each time with some of them, so everyone still hears about themselves. Listeners get
+/// the whole event once: it says itself, by [`fits_people`], that it isn't
+/// to be broadcast as it is.
+pub(crate) async fn dispatch_people<E: Broadcast>(
+    people: &[ParticipantRef],
+    with: impl Fn(Vec<ParticipantRef>) -> E,
+) -> laravel::Result<()> {
+    let max = max_request_bytes();
+
+    if crate::events::broadcasting_enabled() && !fit(people, max) {
+        let relays = parts(people, max)
+            .into_iter()
+            .map(|people| Relay::of(&with(people.to_vec())))
+            .collect::<laravel::Result<Vec<_>>>()?;
+
+        if inline_reverb().is_some() {
+            publish_after_commit(relays).await?;
+        } else {
+            for relay in relays {
+                laravel::broadcast::event(relay).to_others().await?;
+            }
+        }
+    }
+
+    dispatch(with(people.to_vec())).await
+}
+
+/// The largest request to send to the broadcast connection, from
+/// `CHAT_BROADCAST_MAX_BYTES`.
+fn max_request_bytes() -> usize {
+    let max = laravel::config()
+        .get::<ChatConfig>()
+        .map_or(10_000, |config| config.broadcast_max_bytes);
+
+    match usize::try_from(max) {
+        Ok(0) | Err(_) => usize::MAX,
+        Ok(max) => max,
+    }
+}
+
+/// Room for what else a request holds: the event's name, a conversation's
+/// channel and id, and the socket id to leave out (at most 200 characters).
+const REQUEST_OVERHEAD: usize = 500;
+
+/// How long `value` is in a request to Reverb, which carries the payload as
+/// a JSON string inside JSON, so its quotes and line breaks are escaped
+/// twice.
+fn encoded_len(value: &impl Serialize) -> usize {
+    serde_json::to_string(value)
+        .and_then(|json| serde_json::to_string(&json))
+        .map_or(usize::MAX, |json| json.len())
+}
+
+/// Whether an event with this payload, on a conversation's channel, is small
+/// enough for the broadcast connection to accept.
+pub(crate) fn fits(payload: &serde_json::Value) -> bool {
+    encoded_len(payload) <= max_request_bytes().saturating_sub(REQUEST_OVERHEAD)
+}
+
+/// Whether an event that lists `people`, and goes to each one's own channel,
+/// is small enough for the broadcast connection to accept.
+pub(crate) fn fits_people(people: &[ParticipantRef]) -> bool {
+    fit(people, max_request_bytes())
+}
+
+fn fit(people: &[ParticipantRef], max: usize) -> bool {
+    let size: usize = people.iter().map(person_len).sum();
+
+    people.len() <= 1 || size <= max.saturating_sub(REQUEST_OVERHEAD)
+}
+
+/// What one person adds to a request: their entry in the payload, and the
+/// name of their channel.
+fn person_len(who: &ParticipantRef) -> usize {
+    let channel = "\"private-chat.participants..\",".len()
+        + channel_segment(&who.kind).len()
+        + channel_segment(who.id.as_str()).len();
+
+    encoded_len(who) + channel
+}
+
+/// The most people in one part of an event that is split. With the
+/// conversation's channel, that makes the 100 channels Reverb takes at once.
+const PART: usize = 99;
+
+/// Splits `people` into groups that each fit in one request.
+fn parts(people: &[ParticipantRef], max: usize) -> Vec<&[ParticipantRef]> {
+    let room = max.saturating_sub(REQUEST_OVERHEAD);
+    let mut parts = Vec::new();
+    let (mut start, mut size) = (0, 0);
+
+    for (index, who) in people.iter().enumerate() {
+        let len = person_len(who);
+        if index > start && (size + len > room || index - start == PART) {
+            parts.push(&people[start..index]);
+            (start, size) = (index, 0);
+        }
+        size += len;
+    }
+    if start < people.len() {
+        parts.push(&people[start..]);
+    }
+
+    parts
 }
 
 /// When broadcasts go to Reverb from the code that causes them, because
@@ -229,20 +326,21 @@ fn inline_reverb() -> Option<String> {
         .map(|(name, _)| name.clone())
 }
 
-/// Publishes one event's payload to all of its channels in as few requests
-/// as Reverb allows (100 channels each), rather than one per channel, so
-/// adding hundreds of members costs a handful of round trips.
-async fn publish_to_others(
-    channels: Vec<Channel>,
-    name: String,
-    payload: serde_json::Value,
-) -> laravel::Result<()> {
-    laravel::broadcast::event(Relay {
-        channels,
-        name,
-        payload,
+/// Publishes these once the current transaction commits, each in as few
+/// requests as Reverb allows (100 channels each), rather than one per
+/// channel, so adding hundreds of members costs a handful of round trips. A
+/// failure is reported, and the rest are left out: Reverb is likely down.
+async fn publish_after_commit(relays: Vec<Relay>) -> laravel::Result<()> {
+    laravel::db::after_commit(move || async move {
+        for relay in relays {
+            if let Err(error) = laravel::broadcast::event(relay).to_others().await {
+                laravel::report(error);
+                break;
+            }
+        }
+
+        Ok(())
     })
-    .to_others()
     .await
 }
 
@@ -257,6 +355,16 @@ struct Relay {
     name: String,
     #[event(skip)]
     payload: serde_json::Value,
+}
+
+impl Relay {
+    fn of(event: &impl Broadcast) -> laravel::Result<Self> {
+        Ok(Self {
+            channels: event.broadcast_on()?,
+            name: event.broadcast_as().to_owned(),
+            payload: event.broadcast_with()?,
+        })
+    }
 }
 
 impl Broadcast for Relay {
@@ -302,5 +410,71 @@ pub(crate) async fn publish_now(conversation_id: i64, name: &str, payload: impl 
 
     if let Err(error) = sent {
         laravel::report(error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The size of the request that would tell `people` about an event.
+    fn request_len(people: &[ParticipantRef]) -> usize {
+        let channels: Vec<String> =
+            std::iter::once(format!("private-chat.conversations.{}", i64::MAX))
+                .chain(people.iter().map(|who| {
+                    format!(
+                        "private-chat.participants.{}.{}",
+                        channel_segment(&who.kind),
+                        channel_segment(who.id.as_str())
+                    )
+                }))
+                .collect();
+        let payload = serde_json::json!({ "conversation_id": i64::MAX, "participants": people });
+
+        serde_json::json!({
+            "name": "ParticipantsMentioned",
+            "channels": channels,
+            "data": payload.to_string(),
+            "socket_id": "1".repeat(200),
+        })
+        .to_string()
+        .len()
+    }
+
+    #[test]
+    fn parts_hold_everyone_once_and_fit_in_a_request() {
+        let ids: [fn(usize) -> String; 4] = [
+            |n| n.to_string(),
+            |n| format!("0195f3a2-7c1e-7d5b-9b1a-{n:012}"),
+            |n| format!("\"quoted\\{n}\"@example.com"),
+            |n| format!("{n}{}", "é".repeat(180)),
+        ];
+
+        for id in ids {
+            for count in [1, 2, 99, 100, 150, 500] {
+                let people: Vec<ParticipantRef> = (0..count)
+                    .map(|n| ParticipantRef::new("user", id(n)))
+                    .collect();
+                let parts = parts(&people, 10_000);
+
+                assert_eq!(parts.concat(), people);
+                for part in &parts {
+                    assert!(part.len() <= PART);
+                    assert!(request_len(part) <= 10_000, "{}", request_len(part));
+                }
+                if fit(&people, 10_000) {
+                    assert!(request_len(&people) <= 10_000);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_limit_everyone_fits() {
+        let people: Vec<ParticipantRef> =
+            (0..5_000).map(|n| ParticipantRef::new("user", n)).collect();
+
+        assert!(fit(&people, usize::MAX));
+        assert!(!fit(&people, 10_000));
     }
 }

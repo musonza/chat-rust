@@ -7,8 +7,9 @@ use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
 use laravel::time::Timestamp;
 use serde::Serialize;
+use serde_json::Value;
 
-use crate::broadcasting::{conversation_channel, participant_channel};
+use crate::broadcasting::{conversation_channel, fits, fits_people, participant_channel};
 use crate::models::{Attachment, Message};
 use crate::{ChatConfig, ParticipantRef};
 
@@ -60,8 +61,10 @@ impl Broadcast for ParticipantsJoined {
         conversation_and_people(self.conversation_id, &self.participants)
     }
 
+    /// Off when there are too many people for one request to Reverb: it is
+    /// then broadcast in parts, by `dispatch_people`.
     fn broadcast_when(&self) -> bool {
-        broadcasting_enabled()
+        broadcasting_enabled() && fits_people(&self.participants)
     }
 }
 
@@ -82,15 +85,17 @@ impl Broadcast for ParticipantsLeft {
         conversation_and_people(self.conversation_id, &self.participants)
     }
 
+    /// Off when there are too many people for one request to Reverb: it is
+    /// then broadcast in parts, by `dispatch_people`.
     fn broadcast_when(&self) -> bool {
-        broadcasting_enabled()
+        broadcasting_enabled() && fits_people(&self.participants)
     }
 }
 
 /// The conversation was renamed or its data replaced. Broadcast on the
 /// conversation's channel, with the conversation as it now is, so open pages
 /// and inboxes can show the new name.
-#[derive(Debug, Clone, Event)]
+#[derive(Debug, Clone, Event, Serialize)]
 #[event(broadcast)]
 pub struct ConversationUpdated {
     /// The conversation it happened in.
@@ -98,7 +103,7 @@ pub struct ConversationUpdated {
     /// The conversation's name now.
     pub name: Option<String>,
     /// The conversation's data now.
-    pub data: Option<serde_json::Value>,
+    pub data: Option<Value>,
 }
 
 impl Broadcast for ConversationUpdated {
@@ -108,6 +113,19 @@ impl Broadcast for ConversationUpdated {
 
     fn broadcast_when(&self) -> bool {
         broadcasting_enabled()
+    }
+
+    /// Without `data`, and with `truncated: true`, when that makes it too
+    /// large for the broadcast connection.
+    fn broadcast_with(&self) -> laravel::Result<Value> {
+        let mut payload = serde_json::to_value(self)?;
+
+        if !fits(&payload) {
+            payload["data"] = Value::Null;
+            payload["truncated"] = Value::Bool(true);
+        }
+
+        Ok(payload)
     }
 }
 
@@ -134,7 +152,9 @@ impl Broadcast for ParticipantRoleChanged {
 }
 
 /// Broadcast on the conversation's channel, with the whole message so pages
-/// can show it without fetching it.
+/// can show it without fetching it. Reverb refuses requests over 10,000
+/// bytes, so a message too long for that goes out shortened, with
+/// `truncated: true`; see `CHAT_BROADCAST_MAX_BYTES`.
 ///
 /// Broadcasts normally go through the queue. With `CHAT_ENCRYPT_MESSAGES`
 /// on, this one is published straight to the broadcast connection instead,
@@ -166,6 +186,12 @@ impl Broadcast for MessageSent {
     fn broadcast_when(&self) -> bool {
         broadcasting_enabled() && !encrypting()
     }
+
+    /// Shortened, with `truncated: true`, when the message is too long for
+    /// the broadcast connection.
+    fn broadcast_with(&self) -> laravel::Result<Value> {
+        message_payload(self)
+    }
 }
 
 impl MessageSent {
@@ -173,8 +199,35 @@ impl MessageSent {
     /// rest. A failed publish is reported rather than returned, since the
     /// message is already saved.
     pub(crate) async fn publish_now(&self) {
-        publish_plaintext_now(self.conversation_id, self.broadcast_as(), self).await;
+        publish_plaintext_now(self.conversation_id, self).await;
     }
+}
+
+/// How much of a message that is too long to broadcast is sent anyway, in
+/// characters, for clients to show until they have loaded the rest.
+const PREVIEW_CHARS: usize = 1_000;
+
+/// The payload of an event that carries a whole `message`. When that is more
+/// than the broadcast connection accepts, it has the start of the body, no
+/// `data`, no `attachments` unless they fit, and `truncated: true`, so
+/// clients know to load the message.
+pub(crate) fn message_payload(event: &impl Serialize) -> laravel::Result<Value> {
+    let mut payload = serde_json::to_value(event)?;
+    if fits(&payload) {
+        return Ok(payload);
+    }
+
+    let body = payload["message"]["body"].as_str().unwrap_or_default();
+    let preview: String = body.chars().take(PREVIEW_CHARS).collect();
+    payload["message"]["body"] = preview.into();
+    payload["message"]["data"] = Value::Null;
+    payload["truncated"] = Value::Bool(true);
+
+    if !fits(&payload) && payload.get("attachments").is_some() {
+        payload["attachments"] = Value::Array(Vec::new());
+    }
+
+    Ok(payload)
 }
 
 /// With `CHAT_ENCRYPT_MESSAGES` on, publishes an event that carries a
@@ -182,17 +235,19 @@ impl MessageSent {
 /// never lands in the jobs table. Does nothing otherwise, since the event
 /// then goes through the queue as usual. A failed publish is reported
 /// rather than returned, since the change is already saved.
-async fn publish_plaintext_now(conversation_id: i64, name: &str, event: &(impl Serialize + Sync)) {
+async fn publish_plaintext_now(conversation_id: i64, event: &impl Broadcast) {
     if !broadcasting_enabled() || !encrypting() {
         return;
     }
 
-    let sent = laravel::broadcast::private(format!("chat.conversations.{conversation_id}"))
-        .send_now(name.to_owned(), event)
-        .to_others()
-        .await;
+    let sent = async {
+        laravel::broadcast::private(format!("chat.conversations.{conversation_id}"))
+            .send_now(event.broadcast_as().to_owned(), event.broadcast_with()?)
+            .to_others()
+            .await
+    };
 
-    if let Err(error) = sent {
+    if let Err(error) = sent.await {
         laravel::report(error);
     }
 }
@@ -219,11 +274,17 @@ impl Broadcast for MessageEdited {
     fn broadcast_when(&self) -> bool {
         broadcasting_enabled() && !encrypting()
     }
+
+    /// Shortened, with `truncated: true`, when the message is too long for
+    /// the broadcast connection.
+    fn broadcast_with(&self) -> laravel::Result<Value> {
+        message_payload(self)
+    }
 }
 
 impl MessageEdited {
     pub(crate) async fn publish_now(&self) {
-        publish_plaintext_now(self.conversation_id, self.broadcast_as(), self).await;
+        publish_plaintext_now(self.conversation_id, self).await;
     }
 }
 
@@ -488,8 +549,10 @@ impl Broadcast for ParticipantsMentioned {
             .collect())
     }
 
+    /// Off when there are too many people for one request to Reverb: it is
+    /// then broadcast in parts, by `dispatch_people`.
     fn broadcast_when(&self) -> bool {
-        broadcasting_enabled() && !self.participants.is_empty()
+        broadcasting_enabled() && !self.participants.is_empty() && fits_people(&self.participants)
     }
 }
 

@@ -59,6 +59,7 @@
 - A `MessageSearchEngine` only suggests ids. Load them through the visibility conditions in `search_messages`, never straight from the engine's answer. `IndexMessages` holds ids, not text, and reads each message again after writing it; keep both. Code that changes whether or how a message can be found must queue it.
 - Never mark `Message` as `searchable`: the framework would send every message to the app's `SEARCH_ENGINE`, including for apps that set it for other models. `LaravelSearch` uses a read-only model of its own.
 - Return `ChatError` variants (each has an HTTP status) for expected failures.
-- Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast.
+- Dispatch events after the transaction that made the change. Use `broadcasting::dispatch` for events that broadcast, and `broadcasting::dispatch_people` for those that list people and go to each one's channel.
+- Reverb refuses requests over 10,000 bytes. An event that carries text or JSON of any length must shorten itself in `broadcast_with` when `broadcasting::fits` says no, and mark that with `truncated`.
 - Anything that shows a message to someone who joined later (previews, downloads) must respect `cleared_through_message_id`; see `Conversation::can_see`.
 - Keep the README in step with public API changes, including the "What changed" table, and the docs site in `docs/` too (guides, recipes, `reference/`). CI builds it with mdBook and checks its links. The rules for apps in `docs/src/getting-started/coding-agents.md` are pasted into other repositories, so correct them there when behavior changes.

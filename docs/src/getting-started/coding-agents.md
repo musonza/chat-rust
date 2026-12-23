@@ -57,7 +57,8 @@ Chat uses `musonza-chat` on `laravel-rust`. Both are new, and their APIs differ 
 - In requests, a plain participant id is of the logged-in user's kind. Name anyone else as `{ kind, id }`, and in a path add `?kind=`. Users can't add other kinds until the app allows it with `app.chat_participants().addable(kind, rule)`; use `by_anyone()` only when every user may see that kind's details.
 - A message's kind is `type` in JSON and `kind` in Rust.
 - Configure Echo with `namespace: false`, and listen for plain event names such as `MessageSent`.
-- Send the `X-Socket-ID` header with every change, so the tab that made it doesn't hear it back. De-duplicate messages by id anyway.
+- Send the `X-Socket-ID` header with every change, so the tab that made it doesn't hear it back. De-duplicate messages by id anyway, and keep them sorted by id: they can arrive out of order.
+- When `MessageSent`, `MessageEdited` or `BotReplyEnded` has `truncated: true`, the message was too long to broadcast whole. Load it with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`.
 - Unread counts stop at 100: show 100 as "99+".
 - Unsent and removed messages stay in the list with an empty `body`. Check `removed_at`, then `unsent_at`, and show a placeholder.
 - Attachment `url`s expire. Don't store them; load the message again for a new one.

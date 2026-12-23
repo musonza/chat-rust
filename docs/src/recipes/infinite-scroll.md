@@ -87,7 +87,16 @@ export function MessageList({ conversationId }: { conversationId: number }) {
 }
 ```
 
-New messages from `MessageSent` go on the end of the array; de-duplicate by id, since a page you just fetched may already hold one.
+Add new messages from `MessageSent` by id, not at the end of the array: two sent at almost the same moment can arrive in either order, and a page you just fetched may already hold one.
+
+```ts
+const add = (message: Message) =>
+    setMessages((current) =>
+        [...current.filter((m) => m.id !== message.id), message].sort((a, b) => a.id - b.id),
+    );
+```
+
+When the event says `truncated`, the message was too long to broadcast whole; load it with `GET /conversations/{id}/messages?before={message id + 1}&limit=1` and pass that to `add`.
 
 ## Jumping to a message
 

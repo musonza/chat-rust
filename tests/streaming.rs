@@ -6,7 +6,7 @@ use laravel::foundation::Application;
 use musonza_chat::{
     Bot, BotTurn, Conversation, MessagePage, OutgoingMessage, ParticipantRef, RegistersBots,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn writer_ref() -> ParticipantRef {
     ParticipantRef::new("bot", 10)
@@ -18,6 +18,14 @@ fn shy_ref() -> ParticipantRef {
 
 fn broken_ref() -> ParticipantRef {
     ParticipantRef::new("bot", 12)
+}
+
+fn rambler_ref() -> ParticipantRef {
+    ParticipantRef::new("bot", 13)
+}
+
+fn long_answer() -> String {
+    "naïve \"quotes\"\n".repeat(1_500) + "."
 }
 
 /// Streams its answer a word at a time, with a status line in between.
@@ -36,6 +44,22 @@ impl Bot for Writer {
             stream.push(word).await;
         }
         assert_eq!(stream.text(), "Hello, world!");
+
+        Ok(Some(stream.finish().await))
+    }
+}
+
+/// Streams a long answer in one piece.
+struct Rambler;
+
+impl Bot for Rambler {
+    fn participant(&self) -> ParticipantRef {
+        rambler_ref()
+    }
+
+    async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+        let mut stream = turn.stream().await;
+        stream.push(long_answer()).await;
 
         Ok(Some(stream.finish().await))
     }
@@ -76,7 +100,11 @@ impl Bot for Broken {
 fn app() -> Application {
     common::configure()
         .with_services(|app| {
-            app.chat_bots().add(Writer).add(Shy).add(Broken);
+            app.chat_bots()
+                .add(Writer)
+                .add(Rambler)
+                .add(Shy)
+                .add(Broken);
         })
         .create()
 }
@@ -202,4 +230,35 @@ fn app_without_broadcasting() -> Application {
             app.chat_bots().add(Writer);
         })
         .create()
+}
+
+#[laravel::test(app = app)]
+async fn a_long_reply_is_streamed_in_pieces_reverb_accepts(
+    _app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let mut dm = Conversation::find_or_start_direct(&user(1), &rambler_ref()).await?;
+    dm.send(&user(1), "Tell me everything").await?;
+
+    let deltas = payloads(&broadcasts, "BotReplyDelta");
+    let text: String = deltas
+        .iter()
+        .map(|d| d["delta"].as_str().unwrap())
+        .collect();
+    assert!(text == long_answer());
+    let seqs: Vec<u64> = deltas.iter().map(|d| d["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, (1..=deltas.len() as u64).collect::<Vec<_>>());
+
+    let ended = payloads(&broadcasts, "BotReplyEnded");
+    assert_eq!(ended[0]["truncated"], true);
+    let start = ended[0]["message"]["body"].as_str().unwrap();
+    assert!(!start.is_empty() && long_answer().starts_with(start));
+
+    // Each payload is a JSON string inside the request to Reverb.
+    for payload in deltas.iter().chain(&ended) {
+        let request = json!({ "data": payload.to_string() }).to_string();
+        assert!(request.len() < 9_500, "{}", request.len());
+    }
+
+    Ok(())
 }

@@ -182,9 +182,9 @@ impl NewConversation {
         }
         .dispatch()
         .await?;
-        crate::broadcasting::dispatch(ParticipantsJoined {
+        crate::broadcasting::dispatch_people(&added, |participants| ParticipantsJoined {
             conversation_id: conversation.id,
-            participants: added,
+            participants,
         })
         .await?;
 

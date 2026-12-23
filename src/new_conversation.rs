@@ -1,3 +1,4 @@
+use crate::models::conversation::clean_name;
 use crate::tables;
 use laravel::db;
 use laravel::model::create;
@@ -96,7 +97,8 @@ impl NewConversation {
     ///
     /// [`ChatError::NoParticipants`] with nobody to add,
     /// [`ChatError::InvalidDirectParticipants`] for a direct conversation
-    /// [created by](Self::created_by) someone who isn't in it, and
+    /// [created by](Self::created_by) someone who isn't in it,
+    /// [`ChatError::NameTooLong`] for a name of more than 255 characters, and
     /// [`ChatError::DirectConversationExists`] when that pair already has one.
     pub async fn start(self) -> laravel::Result<Conversation> {
         let mut people = self.participants.clone();
@@ -110,6 +112,7 @@ impl NewConversation {
         laravel::config()
             .section::<ChatConfig>()
             .check_data_size(self.data.as_ref())?;
+        let name = clean_name(self.name)?;
 
         let found = crate::participants::check(&people).await?;
 
@@ -139,7 +142,7 @@ impl NewConversation {
 
         let result = tables::transaction(async |_| {
             let conversation = create!(Conversation {
-                name: self.name.clone(),
+                name: name.clone(),
                 private: self.private,
                 direct_key: direct_key.clone(),
                 data: self.data.clone(),

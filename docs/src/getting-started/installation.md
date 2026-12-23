@@ -1,6 +1,6 @@
 # Installation
 
-You need a Laravel for Rust app (`laravel-rust` 0.4) and Rust 1.99 or newer. If you don't have an app yet, start one from the Laravel for Rust skeleton first.
+You need a Laravel for Rust app (`laravel-rust` 0.5) and Rust 1.99 or newer. If you don't have an app yet, start one from the Laravel for Rust skeleton first.
 
 ## Add the crate
 

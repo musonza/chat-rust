@@ -2,7 +2,7 @@
 //! and the reactions, per-participant deletions flags and attachments on messages.
 
 pub(crate) mod attachment;
-mod conversation;
+pub(crate) mod conversation;
 mod mention;
 mod message;
 mod message_deletion;

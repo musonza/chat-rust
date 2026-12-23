@@ -95,7 +95,7 @@ ADA_MODEL=claude-opus-5-5
 
 She then sends Claude the conversation's recent history (each group message with its sender's name), streams the answer into the chat as it arrives, and saves it as an ordinary message. Claude also gets three tools: `search_conversation`, `catch_up` (what others wrote since the asker last wrote) and `pinned_messages`. While one runs, the chat shows what Ada is doing ("Searching for “checklist”…"), and the results go back to Claude for the answer. Each tool reads as the person who asked, through the package's own `search_messages`, `messages_for` and `pinned_messages`, so it respects when they joined, what they cleared and what they deleted.
 
-Without a key, the canned Ada uses the same tools for "find …", "what did I miss?" and "what's pinned?", and answers with a plain list instead of a summary. If the call fails, she says so in the chat and the error goes to the log. `src/chat/claude.rs` has the whole integration, using Anthropic's [Rust SDK](https://crates.io/crates/anthropic). Laravel for Rust has no AI SDK of its own yet, so any other provider's client works the same way: push its text to the `ReplyStream` and return the finished message.
+Without a key, the canned Ada uses the same tools for "find …", "what did I miss?" and "what's pinned?", and answers with a plain list instead of a summary. If the call fails, she says so in the chat and the error goes to the log. `src/chat/claude.rs` has the whole integration, using Anthropic's [Rust SDK](https://crates.io/crates/anthropic). Any other provider's client works the same way, and so does the AI SDK that Laravel for Rust has since 0.5 (its `ai` feature): push the text to the `ReplyStream` and return the finished message.
 
 ## Host it
 

@@ -17,8 +17,8 @@ Expected failures are `musonza_chat::ChatError` values. Each has an HTTP status 
 | `EmptyMessage` | 422 | A message had neither a body nor an attachment |
 | `InvalidReaction` | 422 | A reaction was empty or longer than 50 characters |
 | `NotYourMessage` | 403 | Only the sender can edit or unsend a message |
-| `MessageUnsent` | 422 | The message was unsent, so it can't be edited, replied to or saved |
-| `MessageNotFound` | 404 | The message to save doesn't exist, or the person can't see it |
+| `MessageUnsent` | 422 | The message was unsent, so it can't be edited, replied to, reacted to, pinned or saved |
+| `MessageNotFound` | 404 | The message to save, react to, pin or flag doesn't exist, or the person can't see it |
 | `AlreadyInNotes` | 422 | The message to save is in the person's own notes to begin with |
 | `EditWindowClosed` | 403 | The message is older than `CHAT_EDIT_WINDOW_MINUTES` |
 | `CannotFlagOwnMessage` | 422 | Nobody can flag their own message |
@@ -30,6 +30,8 @@ Expected failures are `musonza_chat::ChatError` values. Each has an HTTP status 
 | `UnknownParticipant(key)` | 422 | The resolver for the participant's kind didn't find them, or their kind has no resolver while others do |
 | `ParticipantLookupFailed(kind)` | 503 | That kind's resolver failed, and it refuses changes while it can't check |
 | `DataTooLarge { max_bytes }` | 422 | `data` was larger than `CHAT_MAX_DATA_BYTES` |
+| `NameTooLong` | 422 | A conversation's name was longer than 255 characters |
+| `MessageTypeTooLong` | 422 | A message's type was longer than 255 characters |
 | `EmptySearch` | 422 | Search terms were blank |
 | `SearchUnavailable` | 503 | The app's own search engine failed, and it doesn't leave searches to the database then |
 

@@ -4,19 +4,19 @@
 
 ## Build and test
 
-- Needs Rust 1.99 or newer (`laravel-rust` 0.4 requires it).
+- Needs Rust 1.99 or newer (`laravel-rust` 0.5 requires it).
 - Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres, or `mysql://...` or `mariadb://...`, where each test gets a new database and commits (`tests/common/mysql.rs` says why). Tests use SQLite by default with `refresh_database`, each in its own in-memory database (a shared file makes them fail now and then with "database is locked"), and the `sync` queue, so queued work (such as bot replies) runs inline.
 - `LaravelSearch` and its tests need `--features laravel-search`. `TEST_MEILISEARCH_HOST` and `TEST_TYPESENSE_HOST` (with `TYPESENSE_API_KEY`) point them at real servers, as CI does; without them those two tests pass without checking anything.
 - Each push runs only quick checks (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and the tests on SQLite. Run fmt and clippy before pushing.
 - Everything else (Postgres, MySQL, MariaDB, the search engines, Rust 1.99, the package and the demo) is in `full-tests.yml`, which runs once a pull request has the `full tests` label. Add the label when the pull request is ready to merge, not before, because each later push runs it all again, and merge only once it passes. Changes to nothing but Markdown and `docs/` need no label.
-- `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
+- `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.5 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
 - `cargo publish` needs `--features sqlite` so its verify build has a driver. CI runs `cargo publish --dry-run --features sqlite`.
 - `#![warn(missing_docs)]` is on, and CI turns warnings into errors: document every public item.
 - `CHAT_TABLE_PREFIX=support_ cargo test` runs the tests with other table names, as CI does. The prefix is compiled in, so this rebuilds the crate.
 - `CHAT_DATABASE_CONNECTION=chat cargo test` puts the chat tables on a second database (in-memory SQLite, or `TEST_CHAT_DATABASE_URL`). CI runs it with the app on SQLite and the chat tables on Postgres, and with both on MySQL.
 - `openapi.yaml` describes the routes in `src/http.rs`. Change it with any route, input or response change; `tests/openapi.rs` fails when the two list different routes.
 - Public enums are `#[non_exhaustive]`; HTTP handlers and their request and view types stay private to `src/http.rs`.
-- Record user-visible changes in CHANGELOG.md under Unreleased.
+- Record user-visible changes in CHANGELOG.md. Until 0.1.0 is released, keep its entry a description of the whole package, with no fixes or changes to versions nobody had; after that, add changes under Unreleased.
 - `laravel-rust` is a beta. Check its source in `~/.cargo/registry` rather than guessing at an API.
 
 ## Layout
@@ -51,6 +51,8 @@
 - Unsent messages stay as rows with `unsent_at` set and an empty body. Leave them out of anything counted as unread or shown to bots. Messages a moderator removed (`Message::remove`) also have `unsent_at`, plus `removed_at`, so the same filters cover them.
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.
+- A `Message` or `Conversation` the caller holds may be older than the database. Anything that decides from its state (unsent, removed, `last_message_id`) must read it again with a lock, inside the transaction that writes; see `Message::lock_sent`.
+- Something a member does to a message (react, pin, flag) must check `Message::ensure_visible_to`, not only that they are a member.
 - Drop NUL characters from text that is stored or searched (`crate::text::without_nul`); PostgreSQL refuses them.
 - Unread counts stop at `MAX_UNREAD_COUNT` everywhere. `unread_counts` in `src/inbox.rs` explains why its query is written the way it is; time any change to it on Postgres with long backlogs. MySQL and MariaDB have a version of their own, `unread_counts_mysql`: they use an index range only for a bound given as a value, not one from an outer query.
 - Every list that can grow has a limit and a way to the next page. Page by id where the order is the id, and by a cursor from `src/cursor.rs` where it isn't: rows move, so a cursor holds the sort values, not just an id.

@@ -4,7 +4,7 @@ Conversations, participants and messages for [Laravel for Rust](https://laravel.
 
 It runs on your server and works with any client: a web page, or an iOS, Android, Flutter or React Native app, through JSON routes and live updates over WebSockets. See [Use it from a mobile app](docs/src/getting-started/mobile-apps.md), and [`examples/mobile`](examples/mobile) for a small Flutter app that does.
 
-> Status: early. Built against `laravel-rust` 0.4 (beta), whose APIs may still change. This crate's public API uses `laravel-rust` types, so each new `laravel-rust` minor version means a new minor version of this crate (0.1 → 0.2), and you upgrade the two together.
+> Status: early. Built against `laravel-rust` 0.5 (beta), whose APIs may still change. This crate's public API uses `laravel-rust` types, so each new `laravel-rust` minor version means a new minor version of this crate (0.1 → 0.2), and you upgrade the two together.
 
 Needs Rust 1.99 or newer.
 
@@ -174,7 +174,7 @@ Listen for `MessageFlagged` to alert moderators. There is no moderation route, s
 
 Mentions are stored as data, not parsed from the text: only the app knows its usernames, so it resolves `@bob` to a participant and passes it with `OutgoingMessage::mention` (or `mentions` on the send route, with ids or `{ kind, id }` values). Mentions of people outside the conversation, and of the sender, are dropped. Each mentioned member gets a `ParticipantsMentioned` broadcast on their own channel, an unread mention count in their inbox, and an entry in `mentions_of` (`GET /mentions`); mentions also get through a mute. Editing a message leaves its mentions as they were; unsending removes them.
 
-Any member can pin or unpin a message, for everyone (`MessagePinned`, `MessageUnpinned`). Unsending a message unpins it. Pinning a conversation is personal: it moves that conversation to the top of the member's own inbox and nobody else's. Pinned conversations count towards the inbox `limit`.
+Any member who can see a message can pin or unpin it, for everyone (`MessagePinned`, `MessageUnpinned`). Unsending a message unpins it. Pinning a conversation is personal: it moves that conversation to the top of the member's own inbox and nobody else's. Pinned conversations count towards the inbox `limit`.
 
 ## Unread notifications
 
@@ -233,7 +233,7 @@ Only admins can rename a group or replace its `data`: `conversation.update_detai
 
 The `data` of a conversation or message may be at most `CHAT_MAX_DATA_BYTES` as JSON (default 16384, 16 KiB; `0` for no limit). Larger values are refused with `ChatError::DataTooLarge` (a 422 from the routes), whether they come through the routes or your own code.
 
-The routes don't check that a participant id belongs to a real user, or that someone wants to be added. If that matters for your app, check it in your own route or middleware before calling these, and rate-limit conversation creation.
+Without a [resolver](#resolvers-who-exists-and-who-they-are) for a participant's kind, the routes accept any id of that kind, whether or not it belongs to someone. Register one to refuse unknown ids. By default users can add anyone of their own kind and nobody of another; [`addable`](#who-users-may-add) rules change both. Nobody is asked whether they want to be added, so rate-limit conversation creation.
 
 ## Searching messages
 
@@ -684,9 +684,9 @@ Requests to the HTTP routes that carry an `X-Socket-ID` header leave that browse
 
 Reverb refuses requests over 10,000 bytes, so a `MessageSent`, `MessageEdited` or `BotReplyEnded` for a longer message (about 9,000 characters, fewer with many quotes, line breaks or emoji) goes out shortened: `truncated: true` in the event, the first 1,000 characters in `message.body`, `null` in `message.data`, and an empty `attachments` if they don't fit either. Load the whole message with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`. A `ConversationUpdated` with too much `data` leaves it out and says `truncated` too. When too many people join, leave or are mentioned at once for one event, several go out, each with some of them. If your server accepts more (`REVERB_MAX_REQUEST_SIZE`), raise `CHAT_BROADCAST_MAX_BYTES` with it.
 
-Messages sent at almost the same moment can arrive in either order, since each is published on its own. Keep them sorted by `id`, rather than adding each new one at the end.
+One server process publishes a conversation's messages in the order of their ids. With several processes, or when Reverb was down and an event went out later from the queue, messages can arrive in another order. Keep them sorted by `id`, rather than adding each new one at the end.
 
-A `MessagesRead` receipt goes out when someone's read position moves (`POST /read`); sending a message moves the sender's read position without a separate receipt. Members who are removed stay subscribed until their page leaves the channel, so clients should leave `chat.conversations.{id}` when a `ParticipantsLeft` names their own user. A participant whose `kind` has characters a channel name can't hold (anything other than ASCII letters, digits, `_` and `-`) gets no personal channel.
+A `MessagesRead` receipt goes out when someone's read position moves (`POST /read`); sending a message moves the sender's read position without a separate receipt. Members who are removed stay subscribed until their page leaves the channel, so clients should leave `chat.conversations.{id}` when a `ParticipantsLeft` names their own user.
 
 ## What changed from the PHP package
 

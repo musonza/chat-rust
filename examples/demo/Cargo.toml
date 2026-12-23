@@ -21,7 +21,7 @@ anthropic = { version = "0.3", default-features = false, features = ["rustls", "
 # Signs in to Firebase for push notifications.
 gcp_auth = "0.13"
 hex = "0.4"
-laravel-rust = { version = "0.4", features = ["database-sqlite", "database-postgres", "reverb"] }
+laravel-rust = { version = "0.5", features = ["database-sqlite", "database-postgres", "reverb"] }
 musonza-chat = { path = "../.." }
 mimalloc = "0.1"
 schemars = "1.2"

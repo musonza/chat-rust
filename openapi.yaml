@@ -660,7 +660,7 @@ paths:
       tags: [Reactions]
       operationId: addReaction
       summary: React to a message
-      description: Reacting twice with the same reaction keeps one and returns `added false`.
+      description: Reacting twice with the same reaction keeps one and returns `added false`. An unsent message can't be reacted to (`422`).
       requestBody:
         required: true
         content:
@@ -869,7 +869,7 @@ paths:
       tags: [Pins and mentions]
       operationId: pinMessage
       summary: Pin a message for everyone
-      description: Any member may pin. Pinning twice is a no-op. Broadcasts `MessagePinned`.
+      description: Any member who can see the message may pin it. Pinning twice is a no-op. Broadcasts `MessagePinned`.
       responses:
         '204': { description: Pinned. }
         '400': { $ref: '#/components/responses/BadSocketId' }

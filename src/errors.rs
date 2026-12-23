@@ -89,14 +89,14 @@ pub enum ChatError {
     #[status(403)]
     NotYourMessage,
 
-    /// The message was unsent, so it can't be edited, replied to or saved.
-    /// Status 422.
+    /// The message was unsent, so it can't be edited, replied to, reacted
+    /// to, pinned or saved. Status 422.
     #[error("This message was unsent.")]
     #[status(422)]
     MessageUnsent,
 
-    /// The message to save doesn't exist, or the person can't see it: they
-    /// deleted or cleared it, or joined later. Status 404.
+    /// The message to save, react to, pin or flag doesn't exist, or the person
+    /// can't see it: they deleted or cleared it, or joined later. Status 404.
     #[error("This message can't be found.")]
     #[status(404)]
     MessageNotFound,
@@ -124,6 +124,16 @@ pub enum ChatError {
         /// The configured limit, in bytes of JSON.
         max_bytes: u64,
     },
+
+    /// A conversation's name was longer than 255 characters. Status 422.
+    #[error("A conversation's name can be at most 255 characters.")]
+    #[status(422)]
+    NameTooLong,
+
+    /// A message's type was longer than 255 characters. Status 422.
+    #[error("A message's type can be at most 255 characters.")]
+    #[status(422)]
+    MessageTypeTooLong,
 
     /// A message search was given blank terms.
     #[error("Search terms can't be empty.")]

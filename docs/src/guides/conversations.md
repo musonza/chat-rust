@@ -89,7 +89,7 @@ Only admins can rename a group or replace its `data`: `conversation.update_detai
 
 The `data` of a conversation or message may be at most `CHAT_MAX_DATA_BYTES` as JSON (default 16384, 16 KiB; `0` for no limit). Larger values are refused with `ChatError::DataTooLarge` (a 422 from the routes), whether they come through the routes or your own code.
 
-The routes don't check that a participant id belongs to a real user, or that someone wants to be added. If that matters for your app, check it in your own route or middleware before calling these, and rate-limit conversation creation.
+Without a [resolver](participant-details.md#resolvers-who-exists-and-who-they-are) for a participant's kind, the routes accept any id of that kind, whether or not it belongs to someone. Register one to refuse unknown ids. By default users can add anyone of their own kind and nobody of another; [`addable`](participant-details.md#who-users-may-add) rules change both. Nobody is asked whether they want to be added, so rate-limit conversation creation.
 
 To apply the configured rule in your own handlers, read it from the config:
 

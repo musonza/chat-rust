@@ -381,7 +381,8 @@ async fn removing_an_unsent_message_keeps_when_it_was_unsent(
     let mut conversation = NewConversation::direct(&user(1), &user(2)).start().await?;
     let mut message = conversation.send(&user(1), "Oops").await?;
     message.unsend(&user(1)).await?;
-    let unsent_at = message.unsent_at;
+    // As stored, which can be less precise than the clock.
+    let unsent_at = Message::find_or_fail(message.id).await?.unsent_at;
 
     app.travel(1.hours());
     assert!(message.remove().await?);

@@ -20,4 +20,4 @@ let pinned = team.pinned_messages(&carol, MessagePage::latest(25)).await?;   // 
 team.pin_for(&bob).await?;                          // to the top of Bob's inbox only
 ```
 
-Any member can pin or unpin a message, for everyone (`MessagePinned`, `MessageUnpinned`). Unsending a message unpins it. Pinning a conversation is personal: it moves that conversation to the top of the member's own inbox and nobody else's. Pinned conversations count towards the inbox `limit`.
+Any member who can see a message can pin or unpin it, for everyone (`MessagePinned`, `MessageUnpinned`). Unsending a message unpins it. Pinning a conversation is personal: it moves that conversation to the top of the member's own inbox and nobody else's. Pinned conversations count towards the inbox `limit`.

@@ -15,6 +15,7 @@ use crate::models::{
     Attachment, Mention, MessageDeletion, MessageFlag, MessagePin, Participant, Reaction,
 };
 use crate::tables::{self, Sql, prefixed, with_table};
+use crate::text::without_nul;
 use crate::{
     ChatConfig, ChatError, Conversation, FlaggedCursor, Messageable, OutgoingMessage,
     ParticipantRef,
@@ -320,10 +321,53 @@ impl Message {
             return Err(ChatError::InvalidReaction.into());
         }
 
-        self.ensure_participant(who).await
+        self.ensure_visible_to(who).await
     }
 
-    pub(crate) async fn ensure_participant(&self, who: &ParticipantRef) -> laravel::Result<()> {
+    /// Checks that `who` is in the conversation and can see this message: it
+    /// isn't from before they joined or cleared the conversation, and they
+    /// didn't delete it for themselves.
+    pub(crate) async fn ensure_visible_to(&self, who: &ParticipantRef) -> laravel::Result<()> {
+        let participant = Participant::query()
+            .filter(Participant::conversation_id.eq(self.conversation_id) & Participant::of(who))
+            .first()
+            .await?;
+
+        let Some(participant) = participant else {
+            return Err(ChatError::NotAParticipant(who.key()).into());
+        };
+
+        if !Conversation::can_see(&participant, self).await? {
+            return Err(ChatError::MessageNotFound.into());
+        }
+
+        Ok(())
+    }
+
+    /// The message as it is now, with its body as stored. Until the
+    /// transaction this runs in ends, other changes to the message wait, so
+    /// what is decided from it still holds when it is written.
+    pub(crate) async fn lock(&self) -> laravel::Result<Message> {
+        Message::query()
+            .filter(Message::id.eq(self.id))
+            .lock_for_update()
+            .first_or_fail()
+            .await
+    }
+
+    /// [`lock`](Self::lock), refusing a message that was unsent since this
+    /// copy was loaded.
+    pub(crate) async fn lock_sent(&self) -> laravel::Result<Message> {
+        let current = self.lock().await?;
+
+        if current.is_unsent() {
+            return Err(ChatError::MessageUnsent.into());
+        }
+
+        Ok(current)
+    }
+
+    async fn ensure_participant(&self, who: &ParticipantRef) -> laravel::Result<()> {
         let member = Participant::query()
             .filter(Participant::conversation_id.eq(self.conversation_id) & Participant::of(who))
             .exists()
@@ -342,8 +386,16 @@ impl Message {
 
     /// Adds `who`'s reaction. Reacting twice with the same reaction is a no-op.
     /// Returns whether a reaction was added.
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::InvalidReaction`] for an empty or long reaction,
+    /// [`ChatError::NotAParticipant`] for someone outside the conversation,
+    /// [`ChatError::MessageNotFound`] when they can't see the message, and
+    /// [`ChatError::MessageUnsent`] when it was unsent.
     pub async fn react(&self, who: &impl Messageable, reaction: &str) -> laravel::Result<bool> {
         let who = who.participant_ref();
+        let reaction = &without_nul(reaction.to_owned());
         self.ensure_can_react(&who, reaction).await?;
 
         if Reaction::query()
@@ -354,11 +406,15 @@ impl Message {
             return Ok(false);
         }
 
-        let created = create!(Reaction {
-            message_id: self.id,
-            messageable_type: who.kind.as_str(),
-            messageable_id: who.id.to_string(),
-            reaction,
+        let created = tables::transaction(async |_| {
+            self.lock_sent().await?;
+            create!(Reaction {
+                message_id: self.id,
+                messageable_type: who.kind.as_str(),
+                messageable_id: who.id.to_string(),
+                reaction,
+            })
+            .await
         })
         .await;
 
@@ -383,6 +439,7 @@ impl Message {
     /// Removes `who`'s reaction. Returns whether there was one to remove.
     pub async fn unreact(&self, who: &impl Messageable, reaction: &str) -> laravel::Result<bool> {
         let who = who.participant_ref();
+        let reaction = &without_nul(reaction.to_owned());
 
         let deleted = Reaction::query()
             .filter(self.reaction_condition(&who, reaction))
@@ -427,7 +484,7 @@ impl Message {
         let mut condition = Reaction::message_id.eq(self.id) & Reaction::by(who);
 
         if let Some(reaction) = reaction {
-            condition &= Reaction::reaction.eq(reaction);
+            condition &= Reaction::reaction.eq(without_nul(reaction.to_owned()));
         }
 
         Reaction::query().filter(condition).exists().await
@@ -535,25 +592,23 @@ impl Message {
     /// limit how long after sending. Returns whether the text changed: the
     /// same text again is a no-op. Broadcasts [`MessageEdited`].
     ///
-    /// The message must hold plain text, as everything the crate returns
-    /// does; call [`decrypt`](Self::decrypt) first on one you loaded yourself.
+    /// This works from the message as it is in the database, not as it was
+    /// when this copy was loaded, and updates this copy to match. A message
+    /// that was unsent or removed in between stays that way
+    /// ([`ChatError::MessageUnsent`]).
     pub async fn edit(
         &mut self,
         who: &impl Messageable,
         body: impl Into<String>,
     ) -> laravel::Result<bool> {
         let who = who.participant_ref();
-        let body = crate::text::without_nul(body.into());
+        let body = without_nul(body.into());
 
         if body.trim().is_empty() {
             return Err(ChatError::EmptyMessage.into());
         }
 
         self.ensure_can_change(&who).await?;
-
-        if body == self.body {
-            return Ok(false);
-        }
 
         let encrypt = laravel::config()
             .get::<ChatConfig>()
@@ -564,12 +619,29 @@ impl Message {
             body.clone()
         };
 
-        update!(self {
-            body: stored_body,
-            is_encrypted: encrypt,
-            edited_at: laravel::now().timestamp(),
+        let changed = tables::transaction(async |_| {
+            let mut current = self.lock_sent().await?;
+            current.decrypt()?;
+            *self = current;
+
+            if body == self.body {
+                return Ok(false);
+            }
+
+            update!(self {
+                body: stored_body,
+                is_encrypted: encrypt,
+                edited_at: laravel::now().timestamp(),
+            })
+            .await?;
+
+            Ok(true)
         })
         .await?;
+
+        if !changed {
+            return Ok(false);
+        }
         self.body = body;
 
         let event = MessageEdited {
@@ -596,7 +668,9 @@ impl Message {
         let who = who.participant_ref();
         self.ensure_can_change(&who).await?;
 
-        self.empty(false).await?;
+        if !self.empty(false).await? {
+            return Err(ChatError::MessageUnsent.into());
+        }
 
         dispatch(MessageUnsent {
             conversation_id: self.conversation_id,
@@ -618,11 +692,9 @@ impl Message {
     /// leaves [`most_flagged`](Self::most_flagged). Broadcasts
     /// [`MessageRemoved`], which doesn't say who removed it.
     pub async fn remove(&mut self) -> laravel::Result<bool> {
-        if self.removed_at.is_some() {
+        if !self.empty(true).await? {
             return Ok(false);
         }
-
-        self.empty(true).await?;
 
         dispatch(MessageRemoved {
             conversation_id: self.conversation_id,
@@ -635,14 +707,23 @@ impl Message {
 
     /// Empties the message for everyone, keeping its row: body, data, where
     /// it was saved from, reactions, attachments (and their files), pins and mentions go.
-    /// `removed` also stamps `removed_at`.
-    async fn empty(&mut self, removed: bool) -> laravel::Result<()> {
-        let attachments = self.attachments().await?;
+    /// `removed` also stamps `removed_at`. Returns whether there was anything
+    /// to do: a removed message can't be unsent or removed again, and an
+    /// unsent one can only be removed.
+    async fn empty(&mut self, removed: bool) -> laravel::Result<bool> {
         let now = laravel::now().timestamp();
-        let unsent_at = self.unsent_at.unwrap_or(now);
         let removed_at = removed.then_some(now);
 
-        tables::transaction(async |_| {
+        let emptied = tables::transaction(async |_| {
+            // This copy may be older than another request's change.
+            *self = self.lock().await?;
+            if self.removed_at.is_some() || (self.is_unsent() && !removed) {
+                return Ok(None);
+            }
+
+            let attachments = self.attachments().await?;
+            let unsent_at = self.unsent_at.unwrap_or(now);
+
             update!(self {
                 body: "",
                 is_encrypted: false,
@@ -673,13 +754,16 @@ impl Message {
                 .delete()
                 .await?;
 
-            Ok(())
+            Ok(Some(attachments))
         })
         .await?;
 
+        let Some(attachments) = emptied else {
+            return Ok(false);
+        };
         Attachment::delete_files(&attachments).await;
 
-        Ok(())
+        Ok(true)
     }
 
     // ------------------------------------------------------------ delete for me
@@ -817,14 +901,17 @@ impl Message {
 
     /// Reports the message on behalf of `who`, with an optional reason of up
     /// to 500 characters. People can't flag their own messages, and flagging
-    /// twice keeps the first report. Returns whether a flag was added.
+    /// twice keeps the first report. They must be able to see the message
+    /// ([`ChatError::MessageNotFound`] otherwise). Returns whether a flag was
+    /// added.
     pub async fn flag(
         &self,
         who: &impl Messageable,
         reason: Option<&str>,
     ) -> laravel::Result<bool> {
         let who = who.participant_ref();
-        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        let reason = reason.map(|reason| without_nul(reason.to_owned()));
+        let reason = reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
 
         if reason.is_some_and(|r| r.chars().count() > 500) {
             return Err(ChatError::InvalidFlagReason.into());
@@ -834,14 +921,14 @@ impl Message {
             return Err(ChatError::CannotFlagOwnMessage.into());
         }
 
-        self.ensure_participant(&who).await?;
+        self.ensure_visible_to(&who).await?;
 
         if self.is_flagged_by(&who).await? {
             return Ok(false);
         }
 
         let created = tables::transaction(async |_| {
-            self.lock_flags().await?;
+            self.lock().await?;
             create!(MessageFlag {
                 message_id: self.id,
                 messageable_type: who.kind.as_str(),
@@ -871,18 +958,6 @@ impl Message {
         Ok(true)
     }
 
-    /// Makes changes to this message's flags wait for each other, so the
-    /// count each one stores includes the one before.
-    async fn lock_flags(&self) -> laravel::Result<()> {
-        Message::query()
-            .filter(Message::id.eq(self.id))
-            .lock_for_update()
-            .first()
-            .await?;
-
-        Ok(())
-    }
-
     /// Stores how many flags the message has and which is the newest, for
     /// [`most_flagged`](Self::most_flagged). `updated_at` stays, since the
     /// message itself didn't change.
@@ -907,7 +982,7 @@ impl Message {
         let who = who.participant_ref();
 
         let deleted = tables::transaction(async |_| {
-            self.lock_flags().await?;
+            self.lock().await?;
             let deleted = MessageFlag::query()
                 .filter(MessageFlag::message_id.eq(self.id) & MessageFlag::by(&who))
                 .delete()

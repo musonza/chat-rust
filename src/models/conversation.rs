@@ -181,6 +181,25 @@ impl ConversationChanges {
 /// under the databases' limits on bound values.
 const INSERT_CHUNK: usize = 1_000;
 
+/// The most characters a conversation's name or a message's type can have,
+/// which is what their columns hold.
+pub(crate) const MAX_NAME_CHARS: usize = 255;
+
+/// A conversation's name as it can be stored, or an error when it is longer
+/// than its column.
+pub(crate) fn clean_name(name: Option<String>) -> Result<Option<String>, ChatError> {
+    let name = name.map(crate::text::without_nul);
+
+    if name
+        .as_ref()
+        .is_some_and(|name| name.chars().count() > MAX_NAME_CHARS)
+    {
+        return Err(ChatError::NameTooLong);
+    }
+
+    Ok(name)
+}
+
 impl Conversation {
     /// Whether this is a direct conversation, between two participants or
     /// one participant and themselves.
@@ -315,8 +334,19 @@ impl Conversation {
         }
 
         let found = crate::participants::check(people).await?;
-        let added =
-            tables::transaction(async |_| self.insert_participants(people, &found).await).await?;
+        let added = tables::transaction(async |_| {
+            // Read now, not from this copy, which may be older than the
+            // newest message. The lock makes sends wait until the new
+            // members are in.
+            let current = Conversation::query()
+                .filter(Conversation::id.eq(self.id))
+                .lock_for_update()
+                .first_or_fail()
+                .await?;
+
+            current.insert_participants(people, &found).await
+        })
+        .await?;
 
         if !added.is_empty() {
             dispatch_people(&added, |participants| ParticipantsJoined {
@@ -332,7 +362,8 @@ impl Conversation {
     /// Inserts the given participants that are not already members, and
     /// returns the ones it inserted. New members start with everything
     /// sent so far marked as read and, unless `CHAT_NEW_MEMBERS_SEE_HISTORY`
-    /// is on, hidden from them.
+    /// is on, hidden from them. That goes by `last_message_id`, so call this
+    /// on a conversation that was just created or locked.
     /// `found` is what [`participants::check`](crate::participants::check)
     /// returned for them, kept as each new member's `meta`.
     pub(crate) async fn insert_participants(
@@ -456,16 +487,18 @@ impl Conversation {
     }
 
     /// Renames the conversation or replaces its data without checking who
-    /// asks. `data` larger than `CHAT_MAX_DATA_BYTES` is refused.
+    /// asks. `data` larger than `CHAT_MAX_DATA_BYTES` is refused, and so is a
+    /// name of more than 255 characters.
     pub async fn update_details(&mut self, changes: ConversationChanges) -> laravel::Result<()> {
         laravel::config()
             .section::<ChatConfig>()
             .check_data_size(changes.data.as_ref())?;
+        let name = clean_name(changes.name)?;
 
-        if changes.name.is_none() && changes.data.is_none() {
+        if name.is_none() && changes.data.is_none() {
             return Ok(());
         }
-        if let Some(name) = changes.name {
+        if let Some(name) = name {
             update!(self { name }).await?;
         }
         if let Some(data) = changes.data {
@@ -574,6 +607,7 @@ impl Conversation {
     ) -> laravel::Result<Message> {
         let mut message = message.into();
         message.body = crate::text::without_nul(message.body);
+        message.kind = crate::text::without_nul(message.kind);
 
         if message.body.trim().is_empty() && message.attachments.is_empty() {
             return Err(ChatError::EmptyMessage.into());
@@ -581,6 +615,9 @@ impl Conversation {
 
         let config = laravel::config().section::<ChatConfig>().clone();
         config.check_data_size(message.data.as_ref())?;
+        if message.kind.chars().count() > MAX_NAME_CHARS {
+            return Err(ChatError::MessageTypeTooLong.into());
+        }
         crate::attachments::check(&message.attachments)?;
 
         let sender = from.participant_ref();
@@ -737,7 +774,10 @@ impl Conversation {
     /// Whether `participant` can see `message`: it isn't from before they
     /// cleared the conversation (or joined, when new members don't see
     /// history), and they didn't delete it for themselves.
-    async fn can_see(participant: &Participant, message: &Message) -> laravel::Result<bool> {
+    pub(crate) async fn can_see(
+        participant: &Participant,
+        message: &Message,
+    ) -> laravel::Result<bool> {
         if message.id <= participant.cleared_through_message_id.unwrap_or(0) {
             return Ok(false);
         }

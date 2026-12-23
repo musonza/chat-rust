@@ -8,7 +8,7 @@ It runs on your server and works with any client: a web page, or an iOS, Android
 
 It is a Rust take on the PHP package [musonza/chat](https://github.com/musonza/chat), not a line-by-line port. If you know that package, [Coming from the PHP package](reference/php-package.md) lists what changed.
 
-> **Status: early.** Built against `laravel-rust` 0.4 (beta), whose APIs may still change. The crate's public API uses `laravel-rust` types, so each new `laravel-rust` minor version means a new minor version of this crate, and you upgrade the two together. Needs Rust 1.99 or newer.
+> **Status: early.** Built against `laravel-rust` 0.5 (beta), whose APIs may still change. The crate's public API uses `laravel-rust` types, so each new `laravel-rust` minor version means a new minor version of this crate, and you upgrade the two together. Needs Rust 1.99 or newer.
 
 ## What you get
 

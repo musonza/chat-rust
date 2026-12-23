@@ -6,8 +6,8 @@ use laravel::time::Timestamp;
 use crate::broadcasting::dispatch;
 use crate::events::{MessagePinned, MessageUnpinned};
 use crate::models::{Conversation, Message};
-use crate::tables::with_table;
-use crate::{ChatError, MessagePage, Messageable, ParticipantRef};
+use crate::tables::{self, with_table};
+use crate::{MessagePage, Messageable, ParticipantRef};
 
 macro_rules! message_pin {
     ($($options:tt)*) => {
@@ -41,26 +41,26 @@ impl MessagePin {
 }
 
 impl Message {
-    /// Pins the message for everyone in the conversation. Any member may
-    /// pin; an unsent message can't be pinned. Returns whether it was newly
-    /// pinned. Broadcasts [`MessagePinned`].
+    /// Pins the message for everyone in the conversation. Any member who
+    /// can see it may pin it; an unsent message can't be pinned. Returns
+    /// whether it was newly pinned. Broadcasts [`MessagePinned`].
     pub async fn pin(&self, who: &impl Messageable) -> laravel::Result<bool> {
         let who = who.participant_ref();
-        self.ensure_participant(&who).await?;
-
-        if self.is_unsent() {
-            return Err(ChatError::MessageUnsent.into());
-        }
+        self.ensure_visible_to(&who).await?;
 
         if self.is_pinned().await? {
             return Ok(false);
         }
 
-        let created = create!(MessagePin {
-            conversation_id: self.conversation_id,
-            message_id: self.id,
-            pinned_by_type: who.kind.as_str(),
-            pinned_by_id: who.id.to_string(),
+        let created = tables::transaction(async |_| {
+            self.lock_sent().await?;
+            create!(MessagePin {
+                conversation_id: self.conversation_id,
+                message_id: self.id,
+                pinned_by_type: who.kind.as_str(),
+                pinned_by_id: who.id.to_string(),
+            })
+            .await
         })
         .await;
 
@@ -80,11 +80,11 @@ impl Message {
         Ok(true)
     }
 
-    /// Unpins the message. Any member may unpin. Returns whether it was
-    /// pinned. Broadcasts [`MessageUnpinned`].
+    /// Unpins the message. Any member who can see it may unpin it. Returns
+    /// whether it was pinned. Broadcasts [`MessageUnpinned`].
     pub async fn unpin(&self, who: &impl Messageable) -> laravel::Result<bool> {
         let who = who.participant_ref();
-        self.ensure_participant(&who).await?;
+        self.ensure_visible_to(&who).await?;
 
         let deleted = MessagePin::query()
             .filter(MessagePin::message_id.eq(self.id))

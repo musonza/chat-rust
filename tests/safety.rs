@@ -198,3 +198,75 @@ async fn zero_turns_the_cap_off(_app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn names_and_types_that_dont_fit_are_refused(_app: Application) -> laravel::Result<()> {
+    let longest = "é".repeat(255);
+    let too_long = "é".repeat(256);
+
+    let mut group = NewConversation::group([user(1), user(2)])
+        .name(&longest)
+        .start()
+        .await?;
+    assert_eq!(group.name.as_deref(), Some(longest.as_str()));
+
+    let started = NewConversation::group([user(1), user(2)])
+        .name(&too_long)
+        .start()
+        .await;
+    let renamed = group
+        .update_details(ConversationChanges::new().name(&too_long))
+        .await;
+    for error in [started.unwrap_err(), renamed.unwrap_err()] {
+        assert!(matches!(
+            error.downcast_ref::<ChatError>(),
+            Some(ChatError::NameTooLong)
+        ));
+    }
+
+    group
+        .send(&user(1), OutgoingMessage::text("Hi").kind(&longest))
+        .await?;
+    let error = group
+        .send(&user(1), OutgoingMessage::text("Hi").kind(&too_long))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<ChatError>(),
+        Some(ChatError::MessageTypeTooLong)
+    ));
+
+    Ok(())
+}
+
+/// PostgreSQL can't store a NUL character in text, so a client that sent one
+/// used to get a 500.
+#[laravel::test(app = common::create)]
+async fn nul_characters_are_dropped_everywhere(_app: Application) -> laravel::Result<()> {
+    let mut group = NewConversation::group([user(1), user(2)])
+        .name("Te\0am")
+        .start()
+        .await?;
+    assert_eq!(group.name.as_deref(), Some("Team"));
+
+    group
+        .update_details(ConversationChanges::new().name("Cr\0ew"))
+        .await?;
+    assert_eq!(group.name.as_deref(), Some("Crew"));
+
+    let message = group
+        .send(&user(1), OutgoingMessage::text("Hi").kind("no\0te"))
+        .await?;
+    assert_eq!(message.kind, "note");
+
+    assert!(message.react(&user(2), "li\0ke").await?);
+    assert!(message.has_reacted(&user(2), Some("li\0ke")).await?);
+    assert_eq!(message.reactions().await?[0].reaction, "like");
+    assert!(message.unreact(&user(2), "li\0ke").await?);
+    assert!(message.react(&user(2), "\0").await.is_err());
+
+    message.flag(&user(2), Some("sp\0am")).await?;
+    assert_eq!(message.flags().await?[0].reason.as_deref(), Some("spam"));
+
+    Ok(())
+}

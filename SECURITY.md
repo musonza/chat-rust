@@ -17,9 +17,10 @@ Only the latest 0.x minor version gets security fixes.
 ## Things to know when deploying
 
 - The HTTP routes check that the logged-in user is a member of the
-  conversation, but not that the participant ids they add belong to real
-  users or that those people agreed. Add your own checks and rate limits if
-  that matters for your app.
+  conversation. They check that the people a user adds exist only when the
+  app registers a resolver for their kind, and by default users can add
+  anyone of their own kind. Register resolvers, narrow that with `addable`
+  rules, and rate-limit starting conversations if it matters for your app.
 - With `CHAT_ENCRYPT_MESSAGES` on, only message bodies are encrypted.
   Message `data`, conversation names and data, reactions and flag reasons
   are stored as sent.

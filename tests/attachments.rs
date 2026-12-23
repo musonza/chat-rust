@@ -106,7 +106,7 @@ async fn files_are_stored_with_the_message(_app: Application) -> laravel::Result
     assert_eq!(disk.get(&files[1].path).await?, "hello");
 
     // The live event names the files, without paths or links.
-    let channel = format!("private-chat.conversations.{}", conversation.id);
+    let channel = format!("private-chat.conversations.{}.0", conversation.id);
     broadcasts.assert_broadcasted_where::<MessageSent>(|b| {
         b.channels == [channel.clone()]
             && b.payload["attachments"][0]["name"] == "dot.png"

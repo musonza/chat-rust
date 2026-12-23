@@ -147,12 +147,9 @@ async fn announce(row: &Presence, online: bool) -> laravel::Result<()> {
         return publish(row, online, Vec::new()).await;
     }
 
-    let conversation_ids = Participant::query()
-        .filter(Participant::of(&row.who()))
-        .pluck(Participant::conversation_id)
-        .await?;
+    let conversations = conversations_of(&row.who()).await?;
 
-    if conversation_ids.len() > PUBLISH_NOW {
+    if conversations.len() > PUBLISH_NOW {
         let participant = row.who();
         return laravel::queue::dispatch(PublishPresence {
             participant,
@@ -162,19 +159,51 @@ async fn announce(row: &Presence, online: bool) -> laravel::Result<()> {
         .map(drop);
     }
 
-    publish(row, online, conversation_ids).await
+    publish(row, online, conversations).await
+}
+
+#[derive(Debug, db::FromRow)]
+struct ChannelRow {
+    id: i64,
+    channel_version: i64,
+}
+
+/// The id and channel version of every conversation `who` is in.
+async fn conversations_of(who: &ParticipantRef) -> laravel::Result<Vec<(i64, i64)>> {
+    let theirs = tables::table(prefixed!("participants"))
+        .select(["conversation_id"])
+        .filter(
+            db::col("messageable_type").eq(who.kind.as_str())
+                & db::col("messageable_id").eq(who.id.as_str()),
+        );
+    let rows: Vec<ChannelRow> = tables::table(prefixed!("conversations"))
+        .select(["id", "channel_version"])
+        .filter(db::col("id").is_in(theirs))
+        .order_by("id")
+        .use_write_connection()
+        .get()
+        .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id, row.channel_version))
+        .collect())
 }
 
 /// Broadcasts on the given conversations. A failed publish is reported
 /// rather than returned: presence is a hint, never worth failing the request
 /// that changed it.
-async fn publish(row: &Presence, online: bool, conversation_ids: Vec<i64>) -> laravel::Result<()> {
+async fn publish(
+    row: &Presence,
+    online: bool,
+    conversations: Vec<(i64, i64)>,
+) -> laravel::Result<()> {
     let event = PresenceChanged {
         participant: row.who(),
         online,
         last_seen_at: row.last_seen_at,
         online_until: row.online_until,
-        conversation_ids,
+        conversations,
     };
 
     if let Err(error) = laravel::broadcast::event(event).to_others().await {
@@ -207,12 +236,9 @@ impl PublishPresence {
             return Ok(());
         }
 
-        let conversation_ids = Participant::query()
-            .filter(Participant::of(&self.participant))
-            .pluck(Participant::conversation_id)
-            .await?;
+        let conversations = conversations_of(&self.participant).await?;
 
-        publish(&row, self.online, conversation_ids).await
+        publish(&row, self.online, conversations).await
     }
 }
 

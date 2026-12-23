@@ -44,14 +44,14 @@ export function lastSeen(status: PresenceStatus | undefined, now: number): strin
 
 /**
  * Keeps me online while the page is open, and follows who else is online
- * and who is typing in each of `conversationIds`, from the package's
- * `PresenceChanged` and `ParticipantTyping` broadcasts.
+ * and who is typing on each of `channelNames`, the conversations' channels,
+ * from the package's `PresenceChanged` and `ParticipantTyping` broadcasts.
  */
-export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
+export function usePresenceAndTyping(me: Ref, channelNames: string[]) {
     const [presence, setPresence] = useState<Record<string, PresenceStatus>>({});
     const [typing, setTyping] = useState<TypingMap>({});
     const [now, setNow] = useState(() => Date.now());
-    const ids = conversationIds.join(',');
+    const names = channelNames.join(' ');
 
     // Heartbeats while the tab is visible; offline when it closes.
     useEffect(() => {
@@ -85,10 +85,10 @@ export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
         void api<PresenceStatus[]>('GET', chat('/presence?limit=500')).then((list) =>
             setPresence(Object.fromEntries(list.map((status) => [key(status.participant), status]))),
         );
-    }, [ids]);
+    }, [names]);
 
     useEffect(() => {
-        const channels = ids ? ids.split(',').map((id) => echo().private(`chat.conversations.${id}`)) : [];
+        const channels = names ? names.split(' ').map((name) => echo().private(name)) : [];
         const meKey = key(me);
 
         const onPresence = (event: PresenceStatus) =>
@@ -124,7 +124,7 @@ export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
                     .stopListening('ParticipantTyping', onTyping)
                     .stopListening('MessageSent', onMessage),
             );
-    }, [ids, me]);
+    }, [names, me]);
 
     // A clock for "last seen" and for dropping heartbeats and typists that went quiet.
     useEffect(() => {

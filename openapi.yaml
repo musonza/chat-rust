@@ -1056,7 +1056,7 @@ components:
       name: X-Socket-ID
       in: header
       required: false
-      description: The Echo socket id of the tab making the request, `digits.digits`. Broadcasts leave that tab out.
+      description: The Echo socket id of the tab making the request, `digits.digits`. Broadcasts leave that tab out, except `ParticipantsLeft` and `ParticipantsJoined`.
       schema: { type: string, pattern: '^\d+\.\d+$' }
       example: '1234.5678'
 
@@ -1127,7 +1127,7 @@ components:
 
     Conversation:
       type: object
-      required: [id, name, private, direct_key, data, last_message_id, last_message_at, created_at, updated_at]
+      required: [id, name, private, direct_key, data, last_message_id, last_message_at, channel_version, created_at, updated_at]
       properties:
         id: { type: integer, format: int64 }
         name: { type: [string, 'null'] }
@@ -1142,6 +1142,11 @@ components:
         last_message_id: { type: [integer, 'null'], format: int64 }
         last_message_at:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
+        channel_version:
+          description: The last part of the names of the conversation's channels, `chat.conversations.{id}.{channel_version}` and `chat.presence.{id}.{channel_version}`. It goes up when members leave, and when they join unless new members see the history. `ParticipantsLeft` and `ParticipantsJoined` carry the new one.
+          type: integer
+          format: int64
+          example: 0
         created_at: { $ref: '#/components/schemas/Timestamp' }
         updated_at: { $ref: '#/components/schemas/Timestamp' }
 

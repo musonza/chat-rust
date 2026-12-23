@@ -100,12 +100,12 @@ configureEcho({
 });
 ```
 
-Then subscribe to a conversation's channel:
+Then subscribe to a conversation's channel. Its name holds the `channel_version` the routes return with the conversation, which [goes up when members change](../guides/live-updates.md#when-members-change):
 
 ```ts
 import { useEcho } from '@laravel/echo-react';
 
-useEcho(`chat.conversations.${conversationId}`, ['MessageSent', 'MessageEdited', 'MessagesRead'], (event) => {
+useEcho(`chat.conversations.${conversationId}.${conversation.channel_version}`, ['MessageSent', 'MessageEdited', 'MessagesRead'], (event) => {
     // event.message, event.by, event.last_read_message_id, ...
 });
 ```

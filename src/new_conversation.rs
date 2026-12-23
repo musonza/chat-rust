@@ -188,6 +188,8 @@ impl NewConversation {
         crate::broadcasting::dispatch_people(&added, |participants| ParticipantsJoined {
             conversation_id: conversation.id,
             participants,
+            channel_version: conversation.channel_version,
+            previous_channel_version: conversation.channel_version,
         })
         .await?;
 

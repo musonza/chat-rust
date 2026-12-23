@@ -51,7 +51,7 @@ async fn members_pin_messages_for_everyone(_app: Application) -> laravel::Result
     let ids: Vec<i64> = pinned.iter().map(|m| m.id).collect();
     assert_eq!(ids, [second.id, first.id]);
 
-    let channel = format!("private-chat.conversations.{}", conversation.id);
+    let channel = format!("private-chat.conversations.{}.0", conversation.id);
     broadcasts.assert_broadcasted_times::<MessagePinned>(2);
     broadcasts.assert_broadcasted_where::<MessagePinned>(|b| {
         b.channels == [channel.clone()]

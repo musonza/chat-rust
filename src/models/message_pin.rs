@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use laravel::model::{create, model};
 use laravel::time::Timestamp;
 
-use crate::broadcasting::dispatch;
+use crate::broadcasting::{channel_version, dispatch};
 use crate::events::{MessagePinned, MessageUnpinned};
-use crate::models::{Conversation, Message};
+use crate::models::{Conversation, Message, Participant};
 use crate::tables::{self, with_table};
 use crate::{MessagePage, Messageable, ParticipantRef};
 
@@ -54,6 +54,7 @@ impl Message {
 
         let created = tables::transaction(async |_| {
             self.lock_sent().await?;
+            Participant::lock_member(self.conversation_id, &who).await?;
             create!(MessagePin {
                 conversation_id: self.conversation_id,
                 message_id: self.id,
@@ -74,6 +75,7 @@ impl Message {
             conversation_id: self.conversation_id,
             message_id: self.id,
             by: who,
+            channel_version: channel_version(self.conversation_id).await?,
         })
         .await?;
 
@@ -99,6 +101,7 @@ impl Message {
             conversation_id: self.conversation_id,
             message_id: self.id,
             by: who,
+            channel_version: channel_version(self.conversation_id).await?,
         })
         .await?;
 

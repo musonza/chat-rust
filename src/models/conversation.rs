@@ -6,7 +6,9 @@ use laravel::model::{create, model, row, update};
 use laravel::time::Timestamp;
 
 use crate::attachments::StoredFile;
-use crate::broadcasting::{Turns, dispatch, dispatch_in_turn, dispatch_people};
+use crate::broadcasting::{
+    Turns, channel_version, dispatch, dispatch_in_turn, dispatch_move, dispatch_people,
+};
 use crate::events::{
     ConversationUpdated, MessageSent, MessagesRead, ParticipantRoleChanged, ParticipantsJoined,
     ParticipantsLeft, ParticipantsMentioned,
@@ -39,6 +41,13 @@ macro_rules! conversation {
             pub last_message_id: Option<i64>,
             /// When the newest message was sent. Inboxes sort by it.
             pub last_message_at: Option<Timestamp>,
+            /// Part of the names of the conversation's channels, such as
+            /// `chat.conversations.7.2` for version 2. It goes up when someone
+            /// leaves or is removed, which puts what is broadcast from then on
+            /// out of their reach, and when someone joins who may not see what
+            /// was sent before; see [`broadcasting`](crate::broadcasting).
+            #[default]
+            pub channel_version: i64,
             /// When the conversation was started.
             pub created_at: Timestamp,
             /// When the conversation last changed.
@@ -201,6 +210,42 @@ pub(crate) fn clean_name(name: Option<String>) -> Result<Option<String>, ChatErr
 }
 
 impl Conversation {
+    /// The [`channel_version`](Self::channel_version) as it is now. `None`
+    /// when there is no such conversation. Never from a read replica, which
+    /// may not know yet that someone was removed.
+    pub(crate) async fn current_channel_version(id: i64) -> laravel::Result<Option<i64>> {
+        Ok(Conversation::query()
+            .filter(Conversation::id.eq(id))
+            .use_write_connection()
+            .pluck(Conversation::channel_version)
+            .await?
+            .first()
+            .copied())
+    }
+
+    /// The conversation as it is now. Until the transaction this runs in
+    /// ends, nobody can send to it, join it or be removed.
+    async fn lock(&self) -> laravel::Result<Conversation> {
+        Conversation::query()
+            .filter(Conversation::id.eq(self.id))
+            .lock_for_update()
+            .first_or_fail()
+            .await
+    }
+
+    /// Moves live updates to new channels, which everyone has to ask to join
+    /// again. Call it on a [locked](Self::lock) conversation, in the
+    /// transaction that changes who is a member.
+    async fn move_channels(&mut self) -> laravel::Result<()> {
+        let next = self.channel_version + 1;
+        update!(self {
+            channel_version: next
+        })
+        .await?;
+
+        Ok(())
+    }
+
     /// Whether this is a direct conversation, between two participants or
     /// one participant and themselves.
     pub fn is_direct(&self) -> bool {
@@ -318,40 +363,69 @@ impl Conversation {
         people: &[ParticipantRef],
         rule: MemberRemoval,
     ) -> laravel::Result<()> {
-        let actor_participant = self.require_participation(actor).await?;
+        let actor = self.require_participation(actor).await?;
+        Self::ensure_can_add(&actor, rule)?;
 
-        if rule == MemberRemoval::Admins && !actor_participant.is_admin() {
-            return Err(ChatError::NotAllowedToAdd.into());
+        self.add(people, Some((&actor.who(), rule))).await
+    }
+
+    fn ensure_can_add(actor: &Participant, rule: MemberRemoval) -> Result<(), ChatError> {
+        if rule == MemberRemoval::Admins && !actor.is_admin() {
+            return Err(ChatError::NotAllowedToAdd);
         }
 
-        self.add_participants(people).await
+        Ok(())
     }
 
     /// Adds participants to a group conversation. Anyone already in it is skipped.
     pub async fn add_participants(&self, people: &[ParticipantRef]) -> laravel::Result<()> {
+        self.add(people, None).await
+    }
+
+    /// Adds `people`, on behalf of a member when `actor` names one.
+    async fn add(
+        &self,
+        people: &[ParticipantRef],
+        actor: Option<(&ParticipantRef, MemberRemoval)>,
+    ) -> laravel::Result<()> {
         if self.is_direct() {
             return Err(ChatError::DirectConversationIsFixed.into());
         }
 
         let found = crate::participants::check(people).await?;
-        let added = tables::transaction(async |_| {
+        let (added, before, version) = tables::transaction(async |_| {
             // Read now, not from this copy, which may be older than the
             // newest message. The lock makes sends wait until the new
             // members are in.
-            let current = Conversation::query()
-                .filter(Conversation::id.eq(self.id))
-                .lock_for_update()
-                .first_or_fail()
-                .await?;
+            let mut current = self.lock().await?;
 
-            current.insert_participants(people, &found).await
+            // Asking the resolvers can take a while. Someone removed in the
+            // meantime must not add anyone, themselves least of all.
+            if let Some((actor, rule)) = actor {
+                let actor = Participant::lock_member(self.id, actor).await?;
+                Self::ensure_can_add(&actor, rule)?;
+            }
+
+            let added = current.insert_participants(people, &found).await?;
+
+            let before = current.channel_version;
+            let hides_history = !laravel::config()
+                .section::<ChatConfig>()
+                .new_members_see_history;
+            if hides_history && !added.is_empty() {
+                current.move_channels().await?;
+            }
+
+            Ok((added, before, current.channel_version))
         })
         .await?;
 
         if !added.is_empty() {
-            dispatch_people(&added, |participants| ParticipantsJoined {
+            dispatch_move(&added, |participants| ParticipantsJoined {
                 conversation_id: self.id,
                 participants,
+                channel_version: version,
+                previous_channel_version: before,
             })
             .await?;
         }
@@ -410,29 +484,51 @@ impl Conversation {
 
     /// Removes participants from a group conversation. Their messages stay,
     /// still attributed to them.
+    ///
+    /// Live updates stop reaching them too, whatever their client does: the
+    /// conversation's [`channel_version`](Self::channel_version) goes up, and
+    /// everything from then on is broadcast on channels they can't join. The
+    /// members who stay have to follow, as [`ParticipantsLeft`] tells them.
     pub async fn remove_participants(&self, people: &[ParticipantRef]) -> laravel::Result<()> {
         if self.is_direct() {
             return Err(ChatError::DirectConversationIsFixed.into());
         }
 
-        let mut members = Participant::members_among(self.id, people).await?;
-        let removed: Vec<ParticipantRef> = people
-            .iter()
-            .filter(|who| members.remove(*who))
-            .cloned()
-            .collect();
+        let (removed, before, version) = tables::transaction(async |_| {
+            // Messages being sent wait for this, or this for them, so each
+            // one is either from before the removal or refused.
+            let mut current = self.lock().await?;
 
-        for chunk in removed.chunks(INSERT_CHUNK) {
-            Participant::query()
-                .filter(Participant::conversation_id.eq(self.id) & Participant::of_any(chunk))
-                .delete()
-                .await?;
-        }
+            let before = current.channel_version;
+
+            let mut members = Participant::members_among(self.id, people).await?;
+            let removed: Vec<ParticipantRef> = people
+                .iter()
+                .filter(|who| members.remove(*who))
+                .cloned()
+                .collect();
+
+            for chunk in removed.chunks(INSERT_CHUNK) {
+                Participant::query()
+                    .filter(Participant::conversation_id.eq(self.id) & Participant::of_any(chunk))
+                    .delete()
+                    .await?;
+            }
+
+            if !removed.is_empty() {
+                current.move_channels().await?;
+            }
+
+            Ok((removed, before, current.channel_version))
+        })
+        .await?;
 
         if !removed.is_empty() {
-            dispatch_people(&removed, |participants| ParticipantsLeft {
+            dispatch_move(&removed, |participants| ParticipantsLeft {
                 conversation_id: self.id,
                 participants,
+                channel_version: version,
+                previous_channel_version: before,
             })
             .await?;
         }
@@ -509,6 +605,7 @@ impl Conversation {
             conversation_id: self.id,
             name: self.name.clone(),
             data: self.data.clone(),
+            channel_version: channel_version(self.id).await?,
         })
         .await?;
 
@@ -547,6 +644,7 @@ impl Conversation {
                 conversation_id: self.id,
                 participant: participant.who(),
                 role: participant.role.clone(),
+                channel_version: channel_version(self.id).await?,
             })
             .await?;
         }
@@ -583,6 +681,7 @@ impl Conversation {
             conversation_id: self.id,
             participant: who.participant_ref(),
             typing,
+            channel_version: channel_version(self.id).await?,
         };
 
         if let Err(error) = laravel::broadcast::event(event).to_others().await {
@@ -600,6 +699,9 @@ impl Conversation {
     /// must be to a message in this conversation that `from` can see and
     /// that wasn't unsent. The sender's own read position moves past their
     /// message.
+    ///
+    /// If `from` is removed while the attachments are written, the message is
+    /// refused with [`ChatError::NotAParticipant`].
     pub async fn send(
         &mut self,
         from: &impl Messageable,
@@ -658,11 +760,11 @@ impl Conversation {
             // after one with a higher id, which leaves `last_message_id` on
             // the older one, and lets a reader's position pass a message
             // they were never shown as unread.
-            Conversation::query()
-                .filter(Conversation::id.eq(self.id))
-                .lock_for_update()
-                .first()
-                .await?;
+            let channel_version = self.lock().await?.channel_version;
+
+            // Storing the attachments can take a while, and the sender may
+            // have been removed since they were checked.
+            Participant::lock_member(self.id, &sender).await?;
 
             let sent = create!(Message {
                 conversation_id: self.id,
@@ -705,11 +807,11 @@ impl Conversation {
 
             let mentioned = Mention::store(&sent, &message.mentions).await?;
 
-            Ok((sent, attachments, mentioned, turn))
+            Ok((sent, attachments, mentioned, turn, channel_version))
         })
         .await;
 
-        let (mut sent, attachments, mentioned, mut turn) = match saved {
+        let (mut sent, attachments, mentioned, mut turn, channel_version) = match saved {
             Ok(saved) => saved,
             Err(error) => {
                 crate::attachments::remove(&files).await;
@@ -726,6 +828,7 @@ impl Conversation {
             sender: sender.clone(),
             message: sent.clone(),
             attachments,
+            channel_version,
         };
         turn.wait().await;
         event.publish_now().await;
@@ -1003,6 +1106,7 @@ impl Conversation {
                 conversation_id: self.id,
                 by: participant.who(),
                 last_read_message_id: last,
+                channel_version: channel_version(self.id).await?,
             })
             .await?;
         }

@@ -49,7 +49,7 @@ Chat uses `musonza-chat` on `laravel-rust`. Both are new, and their APIs differ 
 
 - Mount the routes in `routing.api(...)` behind a token guard. `routing.channels(...)` needs a session, so also add a route of your own that takes a `Channels`. Working code: https://musonza.github.io/chat-rust/getting-started/mobile-apps.md.
 - After every reconnect, and when the app returns to the screen, load what was missed, but only once the channels are subscribed again. Anything sent in between is lost otherwise.
-- Clients other than Echo need full channel names: `private-chat.conversations.{id}`, `presence-chat.presence.{id}`.
+- Clients other than Echo need full channel names: `private-chat.conversations.{id}.{channel_version}`, `presence-chat.presence.{id}.{channel_version}`.
 - The crate doesn't send push notifications. Send them from the notifier given to `chat_notify_unread`.
 
 ### Browser
@@ -60,7 +60,8 @@ Chat uses `musonza-chat` on `laravel-rust`. Both are new, and their APIs differ 
 - A message's kind is `type` in JSON and `kind` in Rust.
 - Configure Echo with `namespace: false`, and listen for plain event names such as `MessageSent`.
 - Send the `X-Socket-ID` header with every change, so the tab that made it doesn't hear it back. De-duplicate messages by id anyway, and keep them sorted by id: they can arrive out of order.
-- When `MessageSent`, `MessageEdited` or `BotReplyEnded` has `truncated: true`, the message was too long to broadcast whole. Load it with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`.
+- A conversation's channels are `chat.conversations.{id}.{channel_version}` and `chat.presence.{id}.{channel_version}`, with the `channel_version` from the conversation's JSON. It goes up when members change. On `ParticipantsLeft` or `ParticipantsJoined` with another `channel_version`, subscribe again with the event's `channel_version`, then load the conversation and its newest messages. When a subscription is refused, load the conversation again and use the version it has now.
+- `MessageEdited` has only the `message_id`. When `MessageSent` or `BotReplyEnded` has `truncated: true`, the message was too long to broadcast whole. In both cases, load it with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`.
 - Unread counts stop at 100: show 100 as "99+".
 - Unsent and removed messages stay in the list with an empty `body`. Check `removed_at`, then `unsent_at`, and show a placeholder.
 - Attachment `url`s expire. Don't store them; load the message again for a new one.

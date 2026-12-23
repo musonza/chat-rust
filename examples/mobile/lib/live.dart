@@ -28,6 +28,10 @@ class Live {
   /// loading and subscribing would never show up.
   void Function()? onSubscribed;
 
+  /// Called when a channel is refused, or the request to join it failed. A
+  /// conversation moves to another channel when someone leaves or joins it.
+  void Function()? onRefused;
+
   final Map<String, PrivateChannel> _channels = {};
 
   final _client = PusherChannelsClient.websocket(
@@ -52,12 +56,14 @@ class Live {
 
   void close() {
     onSubscribed = null;
+    onRefused = null;
     _channels.clear();
     _client.dispose();
   }
 
-  /// Listens on a channel, now or as soon as there is a connection.
-  void listen(String name, EventHandler handler) {
+  /// Listens on a channel, now or as soon as there is a connection. When it
+  /// is now, calls [onJoined] once subscribed.
+  void listen(String name, EventHandler handler, {void Function()? onJoined}) {
     if (_channels.containsKey(name)) return;
     final channel = _client.privateChannel(
       name,
@@ -81,11 +87,14 @@ class Live {
     });
     // The request that authorizes a channel can fail like any other.
     channel.onSubscriptionError().listen((_) {
+      if (_channels[name] == channel) onRefused?.call();
       Timer(const Duration(seconds: 5), () {
         if (_channels[name] == channel) channel.subscribe();
       });
     });
-    if (_api.socketId != null) channel.subscribe();
+    if (_api.socketId != null) {
+      unawaited(_subscribed(channel).then((_) => onJoined?.call()));
+    }
   }
 
   void leave(String name) => _channels.remove(name)?.unsubscribe();

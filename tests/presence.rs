@@ -58,7 +58,7 @@ async fn typing_goes_to_the_conversation_channel(_app: Application) -> laravel::
     conversation.typing(&user(1), true).await?;
     conversation.typing(&user(1), false).await?;
 
-    let channel = format!("private-chat.conversations.{}", conversation.id);
+    let channel = format!("private-chat.conversations.{}.0", conversation.id);
     broadcasts.assert_broadcasted_times::<ParticipantTyping>(2);
     broadcasts.assert_broadcasted_where::<ParticipantTyping>(|b| {
         b.channels == [channel.clone()]
@@ -108,8 +108,8 @@ async fn coming_online_is_announced_once(app: Application) -> laravel::Result<()
         let mut channels = b.channels.clone();
         channels.sort();
         let mut expected = vec![
-            format!("private-chat.conversations.{}", first.id),
-            format!("private-chat.conversations.{}", second.id),
+            format!("private-chat.conversations.{}.0", first.id),
+            format!("private-chat.conversations.{}.0", second.id),
         ];
         expected.sort();
 

@@ -9,6 +9,7 @@ import NewConversation from '../components/NewConversation';
 import {
     api,
     chat,
+    conversationChannel,
     type Details,
     type InboxEntry,
     isMuted,
@@ -67,6 +68,12 @@ export default function Chat({ me, people, bot }: Props) {
         );
     }, []);
 
+    /** After leaving the open conversation: shows the first one left. */
+    const closeLeft = useCallback(() => {
+        setOpenId(null);
+        void loadInbox();
+    }, [loadInbox]);
+
     const loadMore = async () => {
         const last = inbox[inbox.length - 1];
         if (!last) return;
@@ -123,11 +130,30 @@ export default function Chat({ me, people, bot }: Props) {
 
     // Every conversation in the inbox: new messages bump it to the top
     // (below pinned ones) and, unless it's open, add to its unread count.
-    const ids = inbox.map((entry) => entry.conversation.id).join(',');
-    const conversationIds = useMemo(() => (ids ? ids.split(',').map(Number) : []), [ids]);
-    const { presence, typistsIn, now } = usePresenceAndTyping(me, conversationIds);
+    const names = inbox.map((entry) => conversationChannel(entry.conversation)).join(' ');
+    const channelNames = useMemo(() => (names ? names.split(' ') : []), [names]);
+    const { presence, typistsIn, now } = usePresenceAndTyping(me, channelNames);
+    // Conversations that are moving to a new channel, because of who left or joined.
+    const moving = useRef(new Set<number>());
     useEffect(() => {
-        const channels = ids ? ids.split(',').map((id) => echo().private(`chat.conversations.${id}`)) : [];
+        let current = true;
+        const refresh = () => void loadInbox();
+        const channels = channelNames.map((name) => {
+            const channel = echo().private(name);
+            // What was sent before the new channel was joined went unheard.
+            if (moving.current.delete(Number(name.split('.')[2]))) channel.subscribed(refresh);
+            // Refused: it moved while this page was offline.
+            return channel.error(() => current && refresh());
+        });
+        const onMembers = (event: { conversation_id: number; channel_version: number }) => {
+            const { conversation_id: id, channel_version } = event;
+            const before = channelNames.find((name) => name.startsWith(`chat.conversations.${id}.`));
+            if (before && before !== conversationChannel({ id, channel_version })) {
+                echo().leaveChannel(`private-${before}`);
+                moving.current.add(id);
+            }
+            refresh();
+        };
         const onMessage = (event: {
             conversation_id: number;
             sender: Ref;
@@ -168,13 +194,23 @@ export default function Chat({ me, people, bot }: Props) {
                 ),
             );
         channels.forEach((channel) =>
-            channel.listen('MessageSent', onMessage).listen('ConversationUpdated', onRenamed),
+            channel
+                .listen('MessageSent', onMessage)
+                .listen('ConversationUpdated', onRenamed)
+                .listen('ParticipantsJoined', onMembers)
+                .listen('ParticipantsLeft', onMembers),
         );
-        return () =>
+        return () => {
+            current = false;
             channels.forEach((channel) =>
-                channel.stopListening('MessageSent', onMessage).stopListening('ConversationUpdated', onRenamed),
+                channel
+                    .stopListening('MessageSent', onMessage)
+                    .stopListening('ConversationUpdated', onRenamed)
+                    .stopListening('ParticipantsJoined', onMembers)
+                    .stopListening('ParticipantsLeft', onMembers),
             );
-    }, [ids, me]);
+        };
+    }, [channelNames, me, loadInbox]);
 
     // Search every conversation as you type.
     useEffect(() => {
@@ -409,7 +445,7 @@ export default function Chat({ me, people, bot }: Props) {
                             me={me}
                             people={addable}
                             focus={focus}
-                            onLeft={loadInbox}
+                            onLeft={closeLeft}
                             onChanged={loadInbox}
                             onOpen={open}
                             placeOf={placeOf}

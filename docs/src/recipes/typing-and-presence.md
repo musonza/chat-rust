@@ -2,7 +2,7 @@
 
 **Goal:** a green dot and "Last seen 5 min ago" next to people, "Alice is typing…" in the conversation and in the inbox list, and "Bob here now" for who has a conversation open.
 
-**Uses:** heartbeats (`POST`/`DELETE /presence`), `GET /presence`, `POST /conversations/{id}/typing`, the `PresenceChanged` and `ParticipantTyping` events on each conversation's channel, and the presence channel `chat.presence.{id}`. The [demo app](../getting-started/demo.md) does all of this in `resources/js/lib/presence.ts`.
+**Uses:** heartbeats (`POST`/`DELETE /presence`), `GET /presence`, `POST /conversations/{id}/typing`, the `PresenceChanged` and `ParticipantTyping` events on each conversation's channel, and the presence channel `chat.presence.{id}.{channel_version}`. The [demo app](../getting-started/demo.md) does all of this in `resources/js/lib/presence.ts`.
 
 ## What the server does
 
@@ -17,7 +17,7 @@ Both events skip the queue, so they arrive at once even when a queue worker is b
 
 ## The hook
 
-One hook, used by the inbox page, follows every conversation it lists:
+One hook, used by the inbox page, follows every conversation it lists. It takes the names of their channels, which hold the `channel_version` that [goes up when members change](../guides/live-updates.md#when-members-change); the [live inbox](live-inbox.md) recipe keeps those current:
 
 ```tsx
 import { echo } from '@laravel/echo-react';
@@ -30,11 +30,11 @@ const key = (r: Ref) => `${r.kind}:${r.id}`;
 const HEARTBEAT_MS = 25_000; // under half of CHAT_ONLINE_SECONDS
 const TYPING_TTL_MS = 6_000; // forget typists who stopped without saying so
 
-export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
+export function usePresenceAndTyping(me: Ref, channelNames: string[]) {
     const [presence, setPresence] = useState<Record<string, PresenceStatus>>({});
     const [typing, setTyping] = useState<Record<number, Record<string, number>>>({});
     const [now, setNow] = useState(Date.now());
-    const ids = conversationIds.join(',');
+    const names = channelNames.join(' ');
 
     // Stay online while the tab is visible; go offline when it closes.
     useEffect(() => {
@@ -56,10 +56,10 @@ export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
         api<PresenceStatus[]>('GET', '/presence').then((list) =>
             setPresence(Object.fromEntries(list.map((s) => [key(s.participant), s]))),
         );
-    }, [ids]);
+    }, [names]);
 
     useEffect(() => {
-        const channels = conversationIds.map((id) => echo().private(`chat.conversations.${id}`));
+        const channels = channelNames.map((name) => echo().private(name));
         const onPresence = (e: PresenceStatus) => setPresence((all) => ({ ...all, [key(e.participant)]: e }));
         const onTyping = (e: { conversation_id: number; participant: Ref; typing: boolean }) => {
             if (key(e.participant) === key(me)) return;
@@ -79,7 +79,7 @@ export function usePresenceAndTyping(me: Ref, conversationIds: number[]) {
             channels.forEach((c) =>
                 c.stopListening('PresenceChanged', onPresence).stopListening('ParticipantTyping', onTyping).stopListening('MessageSent', onMessage),
             );
-    }, [ids]);
+    }, [names]);
 
     // A clock: drops quiet typists, and flips people offline when online_until passes.
     useEffect(() => {
@@ -122,7 +122,10 @@ export function useTypingSender(conversationId: number) {
 In the inbox:
 
 ```tsx
-const { presence, isOnline, typistsIn, now } = usePresenceAndTyping(me, inbox.map((e) => e.conversation.id));
+const { presence, isOnline, typistsIn, now } = usePresenceAndTyping(
+    me,
+    inbox.map((e) => `chat.conversations.${e.conversation.id}.${e.conversation.channel_version}`),
+);
 
 <Avatar person={other} online={isOnline(other)} />
 <span>{typistsIn(entry.conversation.id).length > 0 ? 'typing…' : lastSeen(presence[key(other)], now)}</span>
@@ -136,14 +139,14 @@ That is the presence channel's job. Join it in the conversation view; each membe
 
 ```tsx
 useEffect(() => {
-    const name = `chat.presence.${conversationId}`;
+    const name = `chat.presence.${conversationId}.${channelVersion}`;
     echo()
         .join(name)
         .here((members) => setHere(members))
         .joining((m) => setHere((all) => [...all, m]))
         .leaving((m) => setHere((all) => all.filter((x) => key(x) !== key(m))));
     return () => echo().leaveChannel(`presence-${name}`);
-}, [conversationId]);
+}, [conversationId, channelVersion]);
 ```
 
 ## Notes

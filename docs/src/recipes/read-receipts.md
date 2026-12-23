@@ -66,10 +66,10 @@ function useReadPositions(conversationId: number, initial: Participant[]) {
             ),
         );
 
-    useEcho(`chat.conversations.${conversationId}`, 'MessagesRead', (e: { by: Ref; last_read_message_id: number }) =>
+    useEcho(`chat.conversations.${conversationId}.${channelVersion}`, 'MessagesRead', (e: { by: Ref; last_read_message_id: number }) =>
         moveTo(refKey(e.by), e.last_read_message_id),
     );
-    useEcho(`chat.conversations.${conversationId}`, 'MessageSent', (e: { sender: Ref; message_id: number }) =>
+    useEcho(`chat.conversations.${conversationId}.${channelVersion}`, 'MessageSent', (e: { sender: Ref; message_id: number }) =>
         moveTo(refKey(e.sender), e.message_id),
     );
 

@@ -2,8 +2,8 @@
 //!
 //! Chat events broadcast on two kinds of private channel:
 //!
-//! - `chat.conversations.{id}`: new messages, reactions, read receipts and
-//!   members joining or leaving. Only members may subscribe.
+//! - `chat.conversations.{id}.{version}`: new messages, reactions, read
+//!   receipts and members joining or leaving. Only members may subscribe.
 //! - `chat.participants.{kind}.{id}`, such as `chat.participants.user.42`:
 //!   conversations someone was added to or removed from, for their inbox.
 //!   Only that participant may subscribe. The kind and id are written with
@@ -11,11 +11,25 @@
 //!   channel names can't carry still get a channel; use
 //!   [`participant_channel`] rather than building the name by hand.
 //!
-//! And one presence channel per conversation, `chat.presence.{id}`, which
-//! tells members who else has the conversation open, and carries typing
-//! indicators as client events (whispers). Only members may join; each
-//! member's info is `{ kind, id, details }`, with `details` from the
+//! And one presence channel per conversation,
+//! `chat.presence.{id}.{version}`, which tells members who else has the
+//! conversation open, and carries typing indicators as client events
+//! (whispers). Only members may join; each member's info is
+//! `{ kind, id, details }`, with `details` from the
 //! [`ParticipantDetails`](crate::ParticipantDetails) hook.
+//!
+//! `version` is the conversation's
+//! [`channel_version`](crate::Conversation::channel_version). The broadcast
+//! server checks who may listen only when they subscribe, and has no way to
+//! cut one of them off later. So when someone leaves or is removed, the
+//! version goes up, everything after that is broadcast on the new channels,
+//! and only those who are still members may join them. It goes up when
+//! someone joins too, unless `CHAT_NEW_MEMBERS_SEE_HISTORY` is on: a message
+//! sent before that may be published after it, such as from a queue, and the
+//! new member must not get it. The old channels carry
+//! [`ParticipantsLeft`](crate::events::ParticipantsLeft) or
+//! [`ParticipantsJoined`](crate::events::ParticipantsJoined), with the new
+//! version, as their last event.
 //!
 //! Register the authorization handlers next to the app's own channels:
 //!
@@ -35,29 +49,36 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use laravel::auth::{Authenticatable, Authenticated};
-use laravel::broadcast::{Broadcast, Channel, Channels, Member};
+use laravel::broadcast::{Broadcast, Channel, Channels, Member, PendingBroadcast};
 use laravel::config::broadcasting::ConnectionConfig as BroadcastConnection;
 use laravel::config::queue::ConnectionConfig as QueueConnection;
 use laravel::prelude::*;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
-use crate::models::Participant;
+use crate::models::{Conversation, Participant};
 use crate::{ChatConfig, Messageable, ParticipantRef};
 
 /// The pattern of a conversation's channel, without its `private-` prefix.
-pub const CONVERSATION_CHANNEL: &str = "chat.conversations.{conversation}";
+pub const CONVERSATION_CHANNEL: &str = "chat.conversations.{conversation}.{version}";
 
 /// The pattern of a participant's own channel, without its `private-` prefix.
 pub const PARTICIPANT_CHANNEL: &str = "chat.participants.{kind}.{id}";
 
 /// The pattern of a conversation's presence channel, without its
 /// `presence-` prefix.
-pub const PRESENCE_CHANNEL: &str = "chat.presence.{conversation}";
+pub const PRESENCE_CHANNEL: &str = "chat.presence.{conversation}.{version}";
 
-/// The private channel for conversation `id`.
-pub fn conversation_channel(id: i64) -> laravel::Result<Channel> {
-    Channel::private(format!("chat.conversations.{id}"))
+/// The private channel for conversation `id`, at this
+/// [`channel_version`](crate::Conversation::channel_version).
+pub fn conversation_channel(id: i64, version: i64) -> laravel::Result<Channel> {
+    Channel::private(format!("chat.conversations.{id}.{version}"))
+}
+
+/// The presence channel for conversation `id`, at this
+/// [`channel_version`](crate::Conversation::channel_version).
+pub fn presence_channel(id: i64, version: i64) -> laravel::Result<Channel> {
+    Channel::presence(format!("chat.presence.{id}.{version}"))
 }
 
 /// The private channel of one participant, `chat.participants.{kind}.{id}`
@@ -121,30 +142,39 @@ where
     channel.presence(PRESENCE_CHANNEL, presence::<U>);
 }
 
+/// Whether `who` may subscribe to this version of a conversation's channels:
+/// it is the current one, and they are a member.
+async fn may_join(who: &impl Messageable, id: i64, version: i64) -> laravel::Result<bool> {
+    // The version first. Someone removed after this was read could at most
+    // join the channels everyone is leaving. The other way around, they
+    // could pass as a member and then get the new version.
+    if Conversation::current_channel_version(id).await? != Some(version) {
+        return Ok(false);
+    }
+
+    Participant::query()
+        .filter(Participant::conversation_id.eq(id) & Participant::of(who))
+        .use_write_connection()
+        .exists()
+        .await
+}
+
 /// Members of the conversation may listen to it. Anyone who has left can't
 /// subscribe again.
 async fn conversation<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
-    Params(id): Params<i64>,
+    Params((id, version)): Params<(i64, i64)>,
 ) -> laravel::Result<bool> {
-    Participant::query()
-        .filter(Participant::conversation_id.eq(id) & Participant::of(&user))
-        .exists()
-        .await
+    may_join(&user, id, version).await
 }
 
 /// Members of the conversation may join its presence channel. Others see
 /// them as `{ kind, id, details }`, keyed by `kind:id`.
 async fn presence<U: Authenticatable + Messageable>(
     Authenticated(user): Authenticated<U>,
-    Params(id): Params<i64>,
+    Params((id, version)): Params<(i64, i64)>,
 ) -> laravel::Result<Option<Member>> {
-    let member = Participant::query()
-        .filter(Participant::conversation_id.eq(id) & Participant::of(&user))
-        .exists()
-        .await?;
-
-    if !member {
+    if !may_join(&user, id, version).await? {
         return Ok(None);
     }
 
@@ -169,6 +199,19 @@ async fn participant<U: Authenticatable + Messageable>(
     channel_segment(&me.kind) == kind && channel_segment(me.id.as_str()) == id
 }
 
+/// The version of a conversation's channels to broadcast on now. Ask right
+/// before broadcasting: a [`Conversation`] loaded earlier may still have one
+/// from before someone was removed.
+pub(crate) async fn channel_version(conversation_id: i64) -> laravel::Result<i64> {
+    if !crate::events::broadcasting_enabled() {
+        return Ok(0);
+    }
+
+    Ok(Conversation::current_channel_version(conversation_id)
+        .await?
+        .unwrap_or(0))
+}
+
 /// Dispatches a chat event, leaving out the browser tab that sent the
 /// current request (its `X-Socket-ID` header), which already shows the
 /// change. Outside a request, everyone receives it.
@@ -183,7 +226,27 @@ async fn participant<U: Authenticatable + Messageable>(
 /// nor keep the listeners, bots among them, from hearing of it. The
 /// listeners' own errors are still returned.
 pub(crate) async fn dispatch<E: Broadcast>(event: E) -> laravel::Result<()> {
-    dispatch_in_turn(event, None).await
+    dispatch_to(event, Tabs::Others, None).await
+}
+
+/// Which browser tabs a broadcast reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tabs {
+    /// All but the one that sent the current request.
+    Others,
+    /// That one too: it needs the event as much as the others.
+    All,
+}
+
+impl Tabs {
+    fn of<E: Broadcast>(self, event: E) -> PendingBroadcast<E> {
+        let event = laravel::broadcast::event(event);
+
+        match self {
+            Self::Others => event.to_others(),
+            Self::All => event,
+        }
+    }
 }
 
 /// [`dispatch`], once it is this message's `turn`. The turn ends when the
@@ -193,18 +256,25 @@ pub(crate) async fn dispatch_in_turn<E: Broadcast>(
     event: E,
     turn: Option<Turn>,
 ) -> laravel::Result<()> {
+    dispatch_to(event, Tabs::Others, turn).await
+}
+
+async fn dispatch_to<E: Broadcast>(
+    event: E,
+    tabs: Tabs,
+    turn: Option<Turn>,
+) -> laravel::Result<()> {
     let Some(direct) = direct() else {
         drop(turn);
-        return laravel::broadcast::event(event).to_others().await;
+        return tabs.of(event).await;
     };
 
     if event.broadcast_when() {
-        publish_after_commit(vec![Relay::of(&event)?], direct.or_queue).await?;
+        publish_after_commit(vec![Relay::of(&event)?], tabs, direct.or_queue).await?;
     }
     drop(turn);
 
-    laravel::broadcast::event(event)
-        .to_others()
+    tabs.of(event)
         .via(direct.discard)
         .on_connection(direct.inline_queue)
         .await
@@ -220,6 +290,23 @@ pub(crate) async fn dispatch_people<E: Broadcast>(
     people: &[ParticipantRef],
     with: impl Fn(Vec<ParticipantRef>) -> E,
 ) -> laravel::Result<()> {
+    dispatch_people_to(people, Tabs::Others, with).await
+}
+
+/// [`dispatch_people`] for an event that says which channels to listen on
+/// from now on, so it also goes to the tab that sent the request.
+pub(crate) async fn dispatch_move<E: Broadcast>(
+    people: &[ParticipantRef],
+    with: impl Fn(Vec<ParticipantRef>) -> E,
+) -> laravel::Result<()> {
+    dispatch_people_to(people, Tabs::All, with).await
+}
+
+async fn dispatch_people_to<E: Broadcast>(
+    people: &[ParticipantRef],
+    tabs: Tabs,
+    with: impl Fn(Vec<ParticipantRef>) -> E,
+) -> laravel::Result<()> {
     let max = max_request_bytes();
 
     if crate::events::broadcasting_enabled() && !fit(people, max) {
@@ -229,17 +316,15 @@ pub(crate) async fn dispatch_people<E: Broadcast>(
             .collect::<laravel::Result<Vec<_>>>()?;
 
         if let Some(direct) = direct() {
-            publish_after_commit(relays, direct.or_queue).await?;
+            publish_after_commit(relays, tabs, direct.or_queue).await?;
         } else {
             for relay in relays {
-                laravel::broadcast::event(QueuedRelay { relay })
-                    .to_others()
-                    .await?;
+                tabs.of(QueuedRelay { relay }).await?;
             }
         }
     }
 
-    dispatch(with(people.to_vec())).await
+    dispatch_to(with(people.to_vec()), tabs, None).await
 }
 
 /// The largest request to send to the broadcast connection, from
@@ -391,29 +476,30 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// When one fails, Reverb is likely down. With `or_queue`, that one and the
 /// rest go to the queue, whose worker tries again for a while. Otherwise the
 /// failure is reported, and the rest are left out.
-async fn publish_after_commit(relays: Vec<Relay>, or_queue: bool) -> laravel::Result<()> {
+async fn publish_after_commit(
+    relays: Vec<Relay>,
+    tabs: Tabs,
+    or_queue: bool,
+) -> laravel::Result<()> {
     laravel::db::after_commit(move || async move {
         let mut relays = relays.into_iter();
 
         while let Some(relay) = relays.next() {
             if !or_queue {
-                if let Err(error) = laravel::broadcast::event(relay).to_others().await {
+                if let Err(error) = tabs.of(relay).await {
                     laravel::report(error);
                     break;
                 }
                 continue;
             }
 
-            let publish = laravel::broadcast::event(relay.clone())
-                .to_others()
-                .into_future();
+            let publish = tabs.of(relay.clone()).into_future();
             if matches!(tokio::time::timeout(PATIENCE, publish).await, Ok(Ok(()))) {
                 continue;
             }
 
             for relay in std::iter::once(relay).chain(relays) {
-                let queued = laravel::broadcast::event(QueuedRelay { relay }).to_others();
-                if let Err(error) = queued.await {
+                if let Err(error) = tabs.of(QueuedRelay { relay }).await {
                     laravel::report(error);
                     break;
                 }
@@ -580,11 +666,17 @@ pub(crate) async fn publish_now(conversation_id: i64, name: &str, payload: impl 
         return;
     }
 
-    let sent = laravel::broadcast::private(format!("chat.conversations.{conversation_id}"))
-        .send_now(name.to_owned(), payload)
-        .await;
+    // Asked each time, so a reply that streams for a while stops reaching
+    // someone who is removed meanwhile.
+    let sent = async {
+        let version = channel_version(conversation_id).await?;
+        let channel = conversation_channel(conversation_id, version)?;
+        laravel::broadcast::private(channel.name())
+            .send_now(name.to_owned(), payload)
+            .await
+    };
 
-    if let Err(error) = sent {
+    if let Err(error) = sent.await {
         laravel::report(error);
     }
 }
@@ -596,7 +688,7 @@ mod tests {
     /// The size of the request that would tell `people` about an event.
     fn request_len(people: &[ParticipantRef]) -> usize {
         let channels: Vec<String> =
-            std::iter::once(format!("private-chat.conversations.{}", i64::MAX))
+            std::iter::once(format!("private-chat.conversations.{0}.{0}", i64::MAX))
                 .chain(people.iter().map(|who| {
                     format!(
                         "private-chat.participants.{}.{}",

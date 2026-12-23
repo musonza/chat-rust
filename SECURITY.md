@@ -24,6 +24,9 @@ Only the latest 0.x minor version gets security fixes.
 - With `CHAT_ENCRYPT_MESSAGES` on, only message bodies are encrypted.
   Message `data`, conversation names and data, reactions and flag reasons
   are stored as sent.
-- A member who is removed stays subscribed to the conversation's channel
-  until their client leaves it. Clients should leave
-  `chat.conversations.{id}` when a `ParticipantsLeft` event names them.
+- Someone who leaves or is removed gets no more live updates, because the
+  conversation moves to new channels that they can't join. This depends on
+  removing them with the package's methods or routes. Code that deletes
+  their row, `participants::anonymize`, and ending their session don't move
+  it, so a page they still have open goes on listening. Remove them from
+  their groups first.

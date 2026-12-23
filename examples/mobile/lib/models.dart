@@ -96,6 +96,7 @@ class Outgoing {
 class InboxEntry {
   InboxEntry.fromJson(Json json, String me)
     : id = (json['conversation'] as Json)['id'] as int,
+      channelVersion = (json['conversation'] as Json)['channel_version'] as int,
       _name = (json['conversation'] as Json)['name'] as String?,
       _me = me,
       unread = json['unread_count'] as int,
@@ -105,12 +106,17 @@ class InboxEntry {
       ];
 
   final int id;
+
+  /// Part of the channel's name. It changes when someone leaves or joins.
+  final int channelVersion;
   final String? _name;
   final String _me;
   final int unread;
 
   /// The first ten members.
   final List<Person> people;
+
+  String get channel => 'private-chat.conversations.$id.$channelVersion';
 
   String get title {
     if (_name != null) return _name;

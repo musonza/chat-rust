@@ -5,7 +5,7 @@ use laravel::model::{create, model, update};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::broadcasting::dispatch;
+use crate::broadcasting::{channel_version, dispatch};
 use crate::events::{
     MessageDeletedForParticipant, MessageEdited, MessageFlagged, MessageReactionAdded,
     MessageReactionRemoved, MessageRemoved, MessageRestoredForParticipant, MessageUnflagged,
@@ -408,6 +408,7 @@ impl Message {
 
         let created = tables::transaction(async |_| {
             self.lock_sent().await?;
+            Participant::lock_member(self.conversation_id, &who).await?;
             create!(Reaction {
                 message_id: self.id,
                 messageable_type: who.kind.as_str(),
@@ -430,6 +431,7 @@ impl Message {
             message_id: self.id,
             reaction: reaction.to_owned(),
             by: who,
+            channel_version: channel_version(self.conversation_id).await?,
         })
         .await?;
 
@@ -455,6 +457,7 @@ impl Message {
             message_id: self.id,
             reaction: reaction.to_owned(),
             by: who,
+            channel_version: channel_version(self.conversation_id).await?,
         })
         .await?;
 
@@ -622,6 +625,7 @@ impl Message {
         let changed = tables::transaction(async |_| {
             let mut current = self.lock_sent().await?;
             current.decrypt()?;
+            Participant::lock_member(self.conversation_id, &who).await?;
             *self = current;
 
             if body == self.body {
@@ -644,13 +648,13 @@ impl Message {
         }
         self.body = body;
 
-        let event = MessageEdited {
+        dispatch(MessageEdited {
             conversation_id: self.conversation_id,
             message_id: self.id,
             message: self.clone(),
-        };
-        event.publish_now().await;
-        dispatch(event).await?;
+            channel_version: channel_version(self.conversation_id).await?,
+        })
+        .await?;
 
         Ok(true)
     }
@@ -676,6 +680,7 @@ impl Message {
             conversation_id: self.conversation_id,
             message_id: self.id,
             by: who,
+            channel_version: channel_version(self.conversation_id).await?,
         })
         .await
     }
@@ -699,6 +704,7 @@ impl Message {
         dispatch(MessageRemoved {
             conversation_id: self.conversation_id,
             message_id: self.id,
+            channel_version: channel_version(self.conversation_id).await?,
         })
         .await?;
 

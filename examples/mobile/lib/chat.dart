@@ -13,6 +13,7 @@ class Chat extends ChangeNotifier {
   Chat(this.api, this.userId) {
     live = Live(api);
     live.onSubscribed = () => unawaited(_quietly(catchUp));
+    live.onRefused = _refused;
   }
 
   final Api api;
@@ -23,7 +24,11 @@ class Chat extends ChangeNotifier {
   OpenConversation? open;
   final Set<String> online = {};
 
+  /// The channel each conversation is heard on, by its id.
+  final Map<int, String> _channels = {};
+
   Timer? _heartbeat;
+  Timer? _retry;
   bool _onScreen = false;
   bool _closed = false;
 
@@ -63,6 +68,7 @@ class Chat extends ChangeNotifier {
     _closed = true;
     _onScreen = false;
     _heartbeat?.cancel();
+    _retry?.cancel();
     live.close();
   }
 
@@ -95,15 +101,33 @@ class Chat extends ChangeNotifier {
       for (final entry in entries) InboxEntry.fromJson(entry as Json, me),
     ];
     for (final entry in inbox!) {
-      _listen(entry.id);
+      _listen(entry);
     }
     notifyListeners();
   }
 
-  void _listen(int id) => live.listen(
-    'private-chat.conversations.$id',
-    (event, data) => _conversation(id, event, data),
-  );
+  void _listen(InboxEntry entry) {
+    final before = _channels[entry.id];
+    if (before == entry.channel) return;
+    if (before != null) live.leave(before);
+    _channels[entry.id] = entry.channel;
+    live.listen(
+      entry.channel,
+      (event, data) => _conversation(entry.id, event, data),
+      // It moved: what was sent before this phone followed went unheard.
+      onJoined: before == null ? null : () => unawaited(_quietly(catchUp)),
+    );
+  }
+
+  /// A conversation may have moved to another channel while this phone was
+  /// offline, and the inbox says which. Many can be refused at once.
+  void _refused() {
+    if (_retry?.isActive ?? false) return;
+    _retry = Timer(
+      const Duration(seconds: 1),
+      () => unawaited(_quietly(_loadInbox)),
+    );
+  }
 
   OpenConversation openConversation(InboxEntry entry) {
     final conversation = OpenConversation(this, entry);
@@ -120,7 +144,8 @@ class Chat extends ChangeNotifier {
   /// Events for this person alone: added to a conversation, or removed.
   void _personal(String event, Json data) {
     if (event == 'ParticipantsLeft') {
-      live.leave('private-chat.conversations.${data['conversation_id']}');
+      final channel = _channels.remove(data['conversation_id']);
+      if (channel != null) live.leave(channel);
     }
     if (event.startsWith('Participants')) unawaited(_quietly(_loadInbox));
   }
@@ -132,7 +157,14 @@ class Chat extends ChangeNotifier {
       data['online'] == true ? online.add(key) : online.remove(key);
       notifyListeners();
     }
-    if (event == 'MessageSent') unawaited(_quietly(_loadInbox));
+    // The inbox names the channel to go on listening on when members change.
+    if (const {
+      'MessageSent',
+      'ParticipantsJoined',
+      'ParticipantsLeft',
+    }.contains(event)) {
+      unawaited(_quietly(_loadInbox));
+    }
     if (open?.id == id) open!._event(event, data);
   }
 
@@ -312,25 +344,23 @@ class OpenConversation {
 
   void _event(String event, Json data) {
     switch (event) {
-      case 'MessageSent' || 'MessageEdited':
+      case 'MessageSent':
         final json = data['message'] as Json;
         final files = data['attachments'] as List?;
         // A cut-off text or a file without its link: fetch the whole message.
-        // An edit doesn't say whether the message has files, so ask then too.
-        if (data['truncated'] == true ||
-            event == 'MessageEdited' ||
-            (files?.isNotEmpty ?? false)) {
+        if (data['truncated'] == true || (files?.isNotEmpty ?? false)) {
           unawaited(_chat._quietly(() => _reload(json['id'] as int)));
         }
-        if (event == 'MessageSent') {
-          final sender = _key(data['sender']);
-          _keep([Message.fromJson(json, attachments: files)]);
-          _typing.remove(sender)?.cancel();
-          // Sending also reads what came before, without a receipt of its own.
-          _read(sender, json['id'] as int);
-          unawaited(_chat._quietly(_markRead));
-        }
-      case 'MessageUnsent' || 'MessageRemoved':
+        final sender = _key(data['sender']);
+        _keep([Message.fromJson(json, attachments: files)]);
+        _typing.remove(sender)?.cancel();
+        // Sending also reads what came before, without a receipt of its own.
+        _read(sender, json['id'] as int);
+        unawaited(_chat._quietly(_markRead));
+      // An edit comes without its text.
+      case 'MessageEdited' when !_saved.containsKey(data['message_id']):
+        break;
+      case 'MessageEdited' || 'MessageUnsent' || 'MessageRemoved':
         unawaited(_chat._quietly(() => _reload(data['message_id'] as int)));
       case 'MessagesRead':
         _read(_key(data['by']), data['last_read_message_id'] as int);

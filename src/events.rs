@@ -30,9 +30,10 @@ fn encrypting() -> bool {
 /// A conversation's channel, plus the personal channel of each of `people`.
 fn conversation_and_people(
     conversation_id: i64,
+    channel_version: i64,
     people: &[ParticipantRef],
 ) -> laravel::Result<Vec<Channel>> {
-    let mut channels = vec![conversation_channel(conversation_id)?];
+    let mut channels = vec![conversation_channel(conversation_id, channel_version)?];
     channels.extend(people.iter().filter_map(participant_channel));
 
     Ok(channels)
@@ -47,6 +48,10 @@ pub struct ConversationStarted {
 
 /// Broadcast on the conversation's channel and on each new member's own
 /// channel, so their inbox learns about a conversation they can now open.
+///
+/// Unless new members see the history, the conversation moves to new
+/// channels, as for [`ParticipantsLeft`]: a message from before they joined
+/// may still be on its way, and must not reach them.
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct ParticipantsJoined {
@@ -54,11 +59,22 @@ pub struct ParticipantsJoined {
     pub conversation_id: i64,
     /// Who joined.
     pub participants: Vec<ParticipantRef>,
+    /// The version of the conversation's channels from now on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    pub channel_version: i64,
+    /// The version it is broadcast on, where the members still are. The same
+    /// as `channel_version` when the conversation didn't move.
+    #[event(skip)]
+    pub previous_channel_version: i64,
 }
 
 impl Broadcast for ParticipantsJoined {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        conversation_and_people(self.conversation_id, &self.participants)
+        conversation_and_people(
+            self.conversation_id,
+            self.previous_channel_version,
+            &self.participants,
+        )
     }
 
     /// Off when there are too many people for one request to Reverb: it is
@@ -69,8 +85,11 @@ impl Broadcast for ParticipantsJoined {
 }
 
 /// Broadcast on the conversation's channel and on each removed member's own
-/// channel. A removed member's open page should leave the conversation's
-/// channel when it sees this, since an existing subscription isn't cut off.
+/// channel, to every tab, the one that asked for it included.
+///
+/// The broadcast server can't cut off a subscription, so the conversation
+/// moves to new channels instead, which only those who are still members may
+/// join: this tells them the new `channel_version`.
 #[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct ParticipantsLeft {
@@ -78,11 +97,22 @@ pub struct ParticipantsLeft {
     pub conversation_id: i64,
     /// Who left or was removed.
     pub participants: Vec<ParticipantRef>,
+    /// The version of the conversation's channels from now on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    pub channel_version: i64,
+    /// The version it is broadcast on, where the members still are. The same
+    /// as `channel_version` when the conversation didn't move.
+    #[event(skip)]
+    pub previous_channel_version: i64,
 }
 
 impl Broadcast for ParticipantsLeft {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        conversation_and_people(self.conversation_id, &self.participants)
+        conversation_and_people(
+            self.conversation_id,
+            self.previous_channel_version,
+            &self.participants,
+        )
     }
 
     /// Off when there are too many people for one request to Reverb: it is
@@ -104,11 +134,19 @@ pub struct ConversationUpdated {
     pub name: Option<String>,
     /// The conversation's data now.
     pub data: Option<Value>,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    #[serde(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for ConversationUpdated {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -139,11 +177,18 @@ pub struct ParticipantRoleChanged {
     pub participant: ParticipantRef,
     /// The new role, `admin` or `member`.
     pub role: String,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for ParticipantRoleChanged {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -175,11 +220,19 @@ pub struct MessageSent {
     /// The files sent with it, without links: links expire, so clients ask
     /// for the message (or the download route) when they show a file.
     pub attachments: Vec<Attachment>,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    #[serde(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessageSent {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     /// Off when encrypting, since the message is then published without the queue.
@@ -199,7 +252,21 @@ impl MessageSent {
     /// rest. A failed publish is reported rather than returned, since the
     /// message is already saved.
     pub(crate) async fn publish_now(&self) {
-        publish_plaintext_now(self.conversation_id, self).await;
+        if !broadcasting_enabled() || !encrypting() {
+            return;
+        }
+
+        let sent = async {
+            let channel = conversation_channel(self.conversation_id, self.channel_version)?;
+            laravel::broadcast::private(channel.name())
+                .send_now(self.broadcast_as().to_owned(), self.broadcast_with()?)
+                .to_others()
+                .await
+        };
+
+        if let Err(error) = sent.await {
+            laravel::report(error);
+        }
     }
 }
 
@@ -230,61 +297,37 @@ pub(crate) fn message_payload(event: &impl Serialize) -> laravel::Result<Value> 
     Ok(payload)
 }
 
-/// With `CHAT_ENCRYPT_MESSAGES` on, publishes an event that carries a
-/// message's plain text straight to the broadcast connection, so the text
-/// never lands in the jobs table. Does nothing otherwise, since the event
-/// then goes through the queue as usual. A failed publish is reported
-/// rather than returned, since the change is already saved.
-async fn publish_plaintext_now(conversation_id: i64, event: &impl Broadcast) {
-    if !broadcasting_enabled() || !encrypting() {
-        return;
-    }
-
-    let sent = async {
-        laravel::broadcast::private(format!("chat.conversations.{conversation_id}"))
-            .send_now(event.broadcast_as().to_owned(), event.broadcast_with()?)
-            .to_others()
-            .await
-    };
-
-    if let Err(error) = sent.await {
-        laravel::report(error);
-    }
-}
-
-/// The sender edited a message. Broadcast on the conversation's channel,
-/// with the whole message, like [`MessageSent`], and published without the
-/// queue when bodies are encrypted.
-#[derive(Debug, Clone, Event, Serialize)]
+/// The sender edited a message. Broadcast on the conversation's channel as
+/// `{ conversation_id, message_id }`, without the text: some members may not
+/// be allowed to see the message, such as those who joined after it. Clients
+/// that show it load it again.
+#[derive(Debug, Clone, Event)]
 #[event(broadcast)]
 pub struct MessageEdited {
     /// The conversation it happened in.
     pub conversation_id: i64,
     /// The message it is about.
     pub message_id: i64,
-    /// The message after the edit, with its body as plain text.
+    /// The message after the edit, with its body as plain text. Only for
+    /// listeners: it isn't broadcast.
+    #[event(skip)]
     pub message: Message,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessageEdited {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
-        broadcasting_enabled() && !encrypting()
-    }
-
-    /// Shortened, with `truncated: true`, when the message is too long for
-    /// the broadcast connection.
-    fn broadcast_with(&self) -> laravel::Result<Value> {
-        message_payload(self)
-    }
-}
-
-impl MessageEdited {
-    pub(crate) async fn publish_now(&self) {
-        publish_plaintext_now(self.conversation_id, self).await;
+        broadcasting_enabled()
     }
 }
 
@@ -299,11 +342,18 @@ pub struct MessageUnsent {
     pub message_id: i64,
     /// Who unsent it: the sender.
     pub by: ParticipantRef,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessageUnsent {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -322,11 +372,18 @@ pub struct MessageRemoved {
     pub conversation_id: i64,
     /// The message it is about.
     pub message_id: i64,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessageRemoved {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -346,11 +403,18 @@ pub struct MessagesRead {
     pub by: ParticipantRef,
     /// The newest message they have now read.
     pub last_read_message_id: i64,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessagesRead {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -370,11 +434,18 @@ pub struct MessageReactionAdded {
     pub reaction: String,
     /// Who reacted.
     pub by: ParticipantRef,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessageReactionAdded {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -394,11 +465,18 @@ pub struct MessageReactionRemoved {
     pub reaction: String,
     /// Who took the reaction back.
     pub by: ParticipantRef,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessageReactionRemoved {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -489,11 +567,18 @@ pub struct MessagePinned {
     pub message_id: i64,
     /// Who did it.
     pub by: ParticipantRef,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessagePinned {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -512,11 +597,18 @@ pub struct MessageUnpinned {
     pub message_id: i64,
     /// Who did it.
     pub by: ParticipantRef,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for MessageUnpinned {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -573,11 +665,18 @@ pub struct ParticipantTyping {
     pub participant: ParticipantRef,
     /// `true` while they type, `false` once they stop or send.
     pub typing: bool,
+    /// Which of the conversation's channels it is broadcast on; see
+    /// [`Conversation::channel_version`](crate::Conversation::channel_version).
+    #[event(skip)]
+    pub channel_version: i64,
 }
 
 impl Broadcast for ParticipantTyping {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        Ok(vec![conversation_channel(self.conversation_id)?])
+        Ok(vec![conversation_channel(
+            self.conversation_id,
+            self.channel_version,
+        )?])
     }
 
     fn broadcast_when(&self) -> bool {
@@ -603,20 +702,21 @@ pub struct PresenceChanged {
     pub last_seen_at: Timestamp,
     /// When they stop counting as online without another heartbeat.
     pub online_until: Timestamp,
-    /// The conversations it is broadcast on: every one they are in.
+    /// The conversations it is broadcast on, every one they are in, each as
+    /// its id and [`channel_version`](crate::Conversation::channel_version).
     #[event(skip)]
-    pub conversation_ids: Vec<i64>,
+    pub conversations: Vec<(i64, i64)>,
 }
 
 impl Broadcast for PresenceChanged {
     fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
-        self.conversation_ids
+        self.conversations
             .iter()
-            .map(|id| conversation_channel(*id))
+            .map(|(id, version)| conversation_channel(*id, *version))
             .collect()
     }
 
     fn broadcast_when(&self) -> bool {
-        broadcasting_enabled() && !self.conversation_ids.is_empty()
+        broadcasting_enabled() && !self.conversations.is_empty()
     }
 }

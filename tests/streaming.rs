@@ -124,7 +124,7 @@ async fn a_streamed_reply_reaches_the_conversation_as_it_is_written(
     let broadcasts = broadcast::fake();
     let mut dm = Conversation::find_or_start_direct(&user(1), &writer_ref()).await?;
     let question = dm.send(&user(1), "Say hello").await?;
-    let channel = format!("private-chat.conversations.{}", dm.id);
+    let channel = format!("private-chat.conversations.{}.0", dm.id);
 
     let started = broadcasts.broadcast_named("BotReplyStarted");
     assert_eq!(started.len(), 1);

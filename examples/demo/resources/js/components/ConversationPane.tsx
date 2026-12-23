@@ -5,6 +5,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
     api,
     chat,
+    conversationChannel,
     type Conversation,
     type DemoUpload,
     type Details,
@@ -274,6 +275,9 @@ export default function ConversationPane({
         },
         [messages],
     );
+    /** The ids of the messages on screen. */
+    const shown = useRef(new Set<number>());
+    shown.current = new Set(messages.map((m) => m.id));
     const fromBroadcastRef = useRef(fromBroadcast);
     fromBroadcastRef.current = fromBroadcast;
 
@@ -297,11 +301,33 @@ export default function ConversationPane({
 
     // ------------------------------------------------------------ live events
 
+    const channelName = conversation && conversationChannel(conversation);
     useEffect(() => {
-        const channel = echo().private(`chat.conversations.${id}`);
-        const reload = () => void api<Conversation>('GET', base).then(withMembers).then(setConversation);
+        if (!channelName) return;
+        let current = true;
+        const channel = echo().private(channelName);
+        const reload = () =>
+            void api<Conversation>('GET', base)
+                .then(withMembers)
+                .then((loaded) => current && setConversation(loaded));
+        // What was sent before this channel was joined went unheard.
+        const catchUp = () => {
+            if (!current) return;
+            reload();
+            void api<Message[]>('GET', `${base}/messages?limit=${PAGE}`).then((page) => {
+                if (!current) return;
+                setMessages((loaded) => {
+                    const newer = new Map(page.map((message) => [message.id, message]));
+                    return [...loaded.filter((message) => !newer.has(message.id)), ...page].sort((a, b) => a.id - b.id);
+                });
+            });
+        };
+        channel.subscribed(catchUp);
+        // Refused: the conversation moved to another channel in the meantime.
+        channel.error(() => current && reload());
 
-        // A message too long to broadcast arrives shortened.
+        // A message too long to broadcast arrives shortened, and an edited
+        // one without its text.
         const loadWhole = (messageId: number) =>
             void api<Message[]>('GET', `${base}/messages?before=${messageId + 1}&limit=1`).then(([message]) => {
                 if (message?.id === messageId) upsert(message);
@@ -319,9 +345,8 @@ export default function ConversationPane({
                 setReadPosition(key(e.sender), e.message.id);
                 if (key(e.sender) !== meKey && document.hasFocus()) void api('POST', `${base}/read`);
             },
-            MessageEdited: (e: { message: Message; truncated?: boolean }) => {
-                upsert(e.message);
-                if (e.truncated) loadWhole(e.message.id);
+            MessageEdited: (e: { message_id: number }) => {
+                if (shown.current.has(e.message_id)) loadWhole(e.message_id);
             },
             MessageUnsent: (e: { message_id: number }) => {
                 setMessages((current) =>
@@ -360,12 +385,17 @@ export default function ConversationPane({
                 onChanged();
             },
             ParticipantRoleChanged: reload,
-            ParticipantsJoined: reload,
+            // The last event on this channel, if the version is another: the
+            // next ones are on the channel with that version.
+            ParticipantsJoined: (e: { channel_version: number }) => {
+                if (conversationChannel({ id, channel_version: e.channel_version }) !== channelName)
+                    echo().leaveChannel(`private-${channelName}`);
+                reload();
+            },
             ParticipantsLeft: (e: { participants: Ref[] }) => {
-                if (e.participants.some((p) => key(p) === meKey)) {
-                    echo().leaveChannel(`private-chat.conversations.${id}`);
-                    onLeft();
-                } else reload();
+                echo().leaveChannel(`private-${channelName}`);
+                if (e.participants.some((p) => key(p) === meKey)) onLeft();
+                else reload();
             },
             BotReplyStarted: (e: { stream_id: string; bot: Ref }) =>
                 setStreams((s) => ({
@@ -413,18 +443,23 @@ export default function ConversationPane({
         };
 
         Object.entries(handlers).forEach(([event, handler]) => channel.listen(event, handler));
+        // The inbox may have joined the channel already.
+        catchUp();
         return () => {
+            current = false;
             Object.entries(handlers).forEach(([event, handler]) => channel.stopListening(event, handler));
         };
-    }, [id, base, meKey, upsert, setReadPosition, setPinned, loadPins, onLeft, onChanged]);
+    }, [channelName, id, base, meKey, upsert, setReadPosition, setPinned, loadPins, onLeft, onChanged]);
 
     // ------------------------------------------------------------ who has it open
 
     // The package's presence channel: who else has this conversation open.
     // Online status and typing come from the inbox, which hears them for
     // every conversation.
+    const version = conversation?.channel_version;
     useEffect(() => {
-        const name = `chat.presence.${id}`;
+        if (version === undefined) return;
+        const name = `chat.presence.${id}.${version}`;
         echo()
             .join(name)
             .here((members: PresenceMember[]) => setHere(Object.fromEntries(members.map((m) => [key(m), m]))))
@@ -436,7 +471,7 @@ export default function ConversationPane({
                 }),
             );
         return () => echo().leaveChannel(`presence-${name}`);
-    }, [id]);
+    }, [id, version]);
 
     const sendTyping = useTypingSender(id);
 

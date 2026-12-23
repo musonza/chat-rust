@@ -271,7 +271,7 @@ Reverb speaks the Pusher protocol, so use a Pusher client that lets you set the 
 
 - Your Reverb host, port and app key. The key is public; never ship `REVERB_APP_SECRET`.
 - `https://example.com/api/mobile/broadcasting/auth` as the channel authorization endpoint, with the `Authorization` header. The browser's `/broadcasting/auth` looks for a session, so it answers 403 to a token.
-- Full channel names. Echo adds the `private-` and `presence-` prefixes for you; other clients don't: `private-chat.conversations.12`, `private-chat.participants.user.42`, `presence-chat.presence.12`.
+- Full channel names. Echo adds the `private-` and `presence-` prefixes for you; other clients don't: `private-chat.conversations.12.0`, `private-chat.participants.user.42`, `presence-chat.presence.12.0`. The last number in a conversation's channels is its `channel_version`, from the routes.
 
 With `pusher-js`:
 
@@ -291,7 +291,7 @@ const pusher = new Pusher(REVERB_APP_KEY, {
     },
 });
 
-const channel = pusher.subscribe(`private-chat.conversations.${id}`);
+const channel = pusher.subscribe(`private-chat.conversations.${id}.${channelVersion}`);
 channel.bind('MessageSent', (event) => {
     // event.message, event.sender, event.attachments
 });
@@ -321,7 +321,7 @@ final client = PusherChannelsClient.websocket(
 );
 
 final channel = client.privateChannel(
-  'private-chat.conversations.$id',
+  'private-chat.conversations.$id.$channelVersion',
   authorizationDelegate:
       EndpointAuthorizableChannelTokenAuthorizationDelegate.forPrivateChannel(
         authorizationEndpoint: Uri.parse(
@@ -350,6 +350,8 @@ Event names and payloads are the same as in the browser; see [Events and channel
 A few things to handle in the app:
 
 - **Very long messages arrive cut short**, with `truncated: true` in the event, because Reverb limits the size of a broadcast. Show what came, then load the whole message with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`.
+- **`MessageEdited` comes without the text.** Load the message the same way, if the app shows it.
+- **A conversation changes channels when members change.** On `ParticipantsLeft` or `ParticipantsJoined`, or when a channel is refused, load the conversation, subscribe with the `channel_version` it has now, and then load what was missed. See [When members change](../guides/live-updates.md#when-members-change).
 - **Messages can arrive out of order** when two are sent at almost the same moment. Keep them sorted by `id`.
 - **`MessageSent` lists files without links**, since links expire. When `attachments` isn't empty, load the message the same way.
 - **Someone who sends a message has read the ones before it**, and no `MessagesRead` comes for that. Move their read position to the new message's `id` too.

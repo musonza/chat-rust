@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use common::{HeaderGuard, User, user};
+use common::{HeaderGuard, User, create_jobs_table, user};
 use futures_util::future::join_all;
 use laravel::auth::Authenticate;
 use laravel::db;
@@ -371,7 +371,8 @@ async fn send_long_messages(app: &Application, reverb_app: &str) -> laravel::Res
         .assert_nothing_reported();
     let edited = reverb().named(reverb_app, "MessageEdited");
     assert_eq!(edited.len(), 1);
-    assert_eq!(edited[0].data["truncated"], true);
+    assert_eq!(edited[0].data["message_id"], id);
+    assert!(edited[0].data.get("message").is_none(), "clients load it");
 
     Ok(())
 }
@@ -455,7 +456,7 @@ async fn a_burst_of_messages_publishes_each_once(app: Application) -> laravel::R
     let elapsed = started.elapsed();
 
     let published = reverb().named("load-burst", "MessageSent");
-    let channel = format!("private-chat.conversations.{}", group.id);
+    let channel = format!("private-chat.conversations.{}.0", group.id);
     let ids: Vec<i64> = published
         .iter()
         .map(|publish| publish.data["message"]["id"].as_i64().expect("an id"))
@@ -648,23 +649,6 @@ async fn an_outage_under_load_fails_no_request(app: Application) -> laravel::Res
     Ok(())
 }
 
-/// Creates the table that the `database` queue keeps its jobs in.
-#[expect(clippy::disallowed_methods, reason = "the app's own table")]
-async fn create_jobs_table() -> laravel::Result<()> {
-    db::default_connection()?
-        .schema()
-        .create("jobs", |table| {
-            table.id();
-            table.string("queue").index();
-            table.long_text("payload");
-            table.integer("attempts");
-            table.timestamp("reserved_at").nullable();
-            table.timestamp("available_at");
-            table.timestamp("created_at");
-        })
-        .await
-}
-
 /// How many broadcasts wait for a worker to publish them.
 ///
 /// In tests the framework sends jobs for any queue to the default one, so
@@ -710,6 +694,62 @@ async fn a_queue_for_broadcasts_is_used(_app: Application) -> laravel::Result<()
 
     assert_eq!(queued().await?, 1);
     assert!(reverb().publishes("load-broadcast-queue").is_empty());
+
+    Ok(())
+}
+
+fn late_app() -> Application {
+    configure("load-late", None)
+        .with_env("QUEUE_CONNECTION", "database")
+        .with_env("BROADCAST_QUEUE", "broadcasts")
+        .create()
+}
+
+#[laravel::test(app = late_app)]
+async fn late_broadcasts_reach_only_who_was_there(app: Application) -> laravel::Result<()> {
+    create_jobs_table().await?;
+    let mut group = NewConversation::group([user(1), user(2)]).start().await?;
+    let id = group.id;
+    let on = |version: i64| format!("private-chat.conversations.{id}.{version}");
+
+    // All of it waits for a worker, while people come and go.
+    group.send(&user(1), "Bob is here").await?;
+    group.remove_participants(&[user(2)]).await?;
+    let mut message = group.send(&user(1), "Bob is gone").await?;
+    group.add_participants(&[user(3)]).await?;
+    message.edit(&user(1), "Before Carol").await?;
+    group.send(&user(1), "Carol is here").await?;
+    assert!(reverb().publishes("load-late").is_empty());
+
+    app.command("queue:work --queue=broadcasts,default --stop-when-empty")
+        .await
+        .assert_successful();
+
+    let sent: Vec<_> = reverb()
+        .named("load-late", "MessageSent")
+        .into_iter()
+        .map(|sent| (sent.channels, sent.data["message"]["body"].clone()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (vec![on(0)], json!("Bob is here")),
+            (vec![on(1)], json!("Bob is gone")),
+            (vec![on(2)], json!("Carol is here")),
+        ]
+    );
+    let edited = reverb().named("load-late", "MessageEdited");
+    assert_eq!(edited[0].channels, [on(2)]);
+    assert_eq!(
+        edited[0].data,
+        json!({ "conversation_id": id, "message_id": message.id })
+    );
+
+    // Each move is told where the members still are.
+    let left = &reverb().named("load-late", "ParticipantsLeft")[0];
+    assert!(left.channels.contains(&on(0)) && left.data["channel_version"] == 1);
+    let joined = &reverb().named("load-late", "ParticipantsJoined")[1];
+    assert!(joined.channels.contains(&on(1)) && joined.data["channel_version"] == 2);
 
     Ok(())
 }

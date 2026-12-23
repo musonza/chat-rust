@@ -529,14 +529,17 @@ impl ReplyAsBot {
         if !conversation.has_participant(&self.bot).await? {
             return Ok(());
         }
-        let Some(mut message) = Message::find(self.message_id).await? else {
+        // Hidden from the bot, if it was removed and added back meanwhile.
+        let Some(message) = conversation
+            .visible_message(&self.bot, self.message_id)
+            .await?
+        else {
             return Ok(());
         };
         // Unsent while the job waited: there is nothing left to answer.
         if message.is_unsent() {
             return Ok(());
         }
-        message.decrypt()?;
 
         let mut history = conversation
             .messages_for(

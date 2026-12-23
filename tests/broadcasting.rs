@@ -59,7 +59,7 @@ async fn a_new_message_goes_to_the_conversation_channel(_app: Application) -> la
 
     let sent = conversation.send(&user(1), "Hello").await?;
 
-    let channel = format!("private-chat.conversations.{}", conversation.id);
+    let channel = format!("private-chat.conversations.{}.0", conversation.id);
     broadcasts.assert_broadcasted_times::<MessageSent>(1);
     broadcasts.assert_broadcasted_where::<MessageSent>(|b| {
         b.name == "MessageSent"
@@ -90,7 +90,7 @@ async fn renames_and_role_changes_are_broadcast(_app: Application) -> laravel::R
         .await?;
     group.set_role_as(&user(1), &user(2), Role::Admin).await?;
 
-    let channel = format!("private-chat.conversations.{}", group.id);
+    let channel = format!("private-chat.conversations.{}.0", group.id);
     broadcasts.assert_broadcasted_times::<ConversationUpdated>(1);
     broadcasts.assert_broadcasted_where::<ConversationUpdated>(|b| {
         b.channels == [channel.clone()] && b.payload["name"] == "Ski trip"
@@ -115,7 +115,7 @@ async fn reactions_are_broadcast(_app: Application) -> laravel::Result<()> {
     message.react(&user(2), "👍").await?;
     message.unreact(&user(2), "👍").await?;
 
-    let channel = format!("private-chat.conversations.{}", conversation.id);
+    let channel = format!("private-chat.conversations.{}.0", conversation.id);
     broadcasts.assert_broadcasted_times::<MessageReactionAdded>(1);
     broadcasts.assert_broadcasted_where::<MessageReactionAdded>(|b| {
         b.channels == [channel.clone()]
@@ -167,7 +167,7 @@ async fn reading_sends_one_receipt_per_new_position(_app: Application) -> larave
 
     broadcasts.assert_broadcasted_times::<MessagesRead>(1);
     broadcasts.assert_broadcasted_where::<MessagesRead>(|b| {
-        b.channels == [format!("private-chat.conversations.{}", conversation.id)]
+        b.channels == [format!("private-chat.conversations.{}.0", conversation.id)]
             && b.payload
                 == json!({
                     "conversation_id": conversation.id,
@@ -185,12 +185,13 @@ async fn joining_and_leaving_reach_each_members_own_channel(
 ) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
     let conversation = NewConversation::group([user(1), user(2)]).start().await?;
-    let channel = format!("private-chat.conversations.{}", conversation.id);
+    // Each change moves the conversation, and is the last event before it.
+    let on = |version: i64| format!("private-chat.conversations.{}.{version}", conversation.id);
 
     broadcasts.assert_broadcasted_where::<ParticipantsJoined>(|b| {
         b.channels
             == [
-                channel.clone(),
+                on(0),
                 "private-chat.participants.user.1".into(),
                 "private-chat.participants.user.2".into(),
             ]
@@ -200,10 +201,12 @@ async fn joining_and_leaving_reach_each_members_own_channel(
     conversation.remove_participants(&[user(2)]).await?;
 
     broadcasts.assert_broadcasted_where::<ParticipantsJoined>(|b| {
-        b.channels == [channel.clone(), "private-chat.participants.user.3".into()]
+        b.channels == [on(0), "private-chat.participants.user.3".into()]
+            && b.payload["channel_version"] == 1
     });
     broadcasts.assert_broadcasted_where::<ParticipantsLeft>(|b| {
-        b.channels == [channel.clone(), "private-chat.participants.user.2".into()]
+        b.channels == [on(1), "private-chat.participants.user.2".into()]
+            && b.payload["channel_version"] == 2
             && b.payload["participants"] == json!([{ "kind": "user", "id": "2" }])
     });
 
@@ -219,7 +222,7 @@ async fn odd_kinds_and_ids_get_an_encoded_channel(_app: Application) -> laravel:
     broadcasts.assert_broadcasted_where::<ParticipantsJoined>(|b| {
         b.channels
             == [
-                format!("private-chat.conversations.{}", conversation.id),
+                format!("private-chat.conversations.{}.0", conversation.id),
                 "private-chat.participants.user.1".into(),
                 "private-chat.participants.App=5CUser.ada=2El@example=2Ecom".into(),
             ]
@@ -322,12 +325,12 @@ async fn only_members_may_listen_to_a_conversation(app: Application) -> laravel:
     let conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
         .start()
         .await?;
-    let channel = format!("private-chat.conversations.{}", conversation.id);
+    let channel = format!("private-chat.conversations.{}.0", conversation.id);
 
     assert_eq!(subscribe(&app, &ALICE, &channel).await, 200);
     assert_eq!(subscribe(&app, &MALLORY, &channel).await, 403);
     assert_eq!(
-        subscribe(&app, &ALICE, "private-chat.conversations.999").await,
+        subscribe(&app, &ALICE, "private-chat.conversations.999.0").await,
         403
     );
 
@@ -408,7 +411,7 @@ async fn encrypted_messages_skip_the_queue(_app: Application) -> laravel::Result
     assert!(!published.queued);
     assert_eq!(
         published.channels,
-        [format!("private-chat.conversations.{}", conversation.id)]
+        [format!("private-chat.conversations.{}.0", conversation.id)]
     );
     assert_eq!(published.payload["message_id"], sent.id);
     assert_eq!(published.payload["message"]["body"], "Secret");
@@ -428,7 +431,7 @@ async fn members_join_the_presence_channel_with_their_details(
     let conversation = NewConversation::group([ALICE.participant_ref(), BOB.participant_ref()])
         .start()
         .await?;
-    let channel = format!("presence-chat.presence.{}", conversation.id);
+    let channel = format!("presence-chat.presence.{}.0", conversation.id);
 
     let granted = app
         .post("/api/broadcasting/auth")

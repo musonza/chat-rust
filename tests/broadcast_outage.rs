@@ -179,7 +179,7 @@ async fn each_channel_is_published_to_once(app: Application) -> laravel::Result<
     assert_eq!(
         published,
         [
-            format!("private-chat.conversations.{}", conversation.id),
+            format!("private-chat.conversations.{}.0", conversation.id),
             "private-chat.participants.user.1".to_owned(),
             "private-chat.participants.user.2".to_owned(),
         ]

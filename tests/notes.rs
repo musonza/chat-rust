@@ -108,7 +108,7 @@ async fn a_saved_message_is_copied_to_ones_notes(_app: Application) -> laravel::
 
     // It isn't unread, and only the saver's own conversation hears of it.
     assert_eq!(notes.unread_count(&user(1)).await?, 0);
-    let channel = format!("private-chat.conversations.{}", notes.id);
+    let channel = format!("private-chat.conversations.{}.0", notes.id);
     broadcasts.assert_broadcasted_where::<MessageSent>(|b| {
         b.payload["message_id"] == copy.id && b.channels == [channel.clone()]
     });

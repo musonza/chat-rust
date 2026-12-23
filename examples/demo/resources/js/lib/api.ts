@@ -34,12 +34,19 @@ export interface Conversation {
     direct_key: string | null;
     last_message_id: number | null;
     last_message_at: string | null;
+    /** Part of the names of its channels. It goes up when members change. */
+    channel_version: number;
     /** My own membership: role, mute and pin. */
     participant: Participant;
     /** The first 10 members; `withMembers` loads the rest. */
     participants: Participant[];
     participant_count: number;
     unread_count: number;
+}
+
+/** The channel a conversation's live events are on now, without `private-`. */
+export function conversationChannel(conversation: Pick<Conversation, 'id' | 'channel_version'>) {
+    return `chat.conversations.${conversation.id}.${conversation.channel_version}`;
 }
 
 export interface InboxEntry {

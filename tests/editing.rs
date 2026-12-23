@@ -77,11 +77,10 @@ async fn the_sender_can_edit_a_message(_app: Application) -> laravel::Result<()>
     assert_eq!(seen[0].body, "Hello");
     assert!(seen[0].edited_at.is_some());
 
-    let channel = format!("private-chat.conversations.{}", conversation.id);
+    let channel = format!("private-chat.conversations.{}.0", conversation.id);
     broadcasts.assert_broadcasted_where::<MessageEdited>(|b| {
         b.channels == [channel.clone()]
-            && b.payload["message_id"] == message.id
-            && b.payload["message"]["body"] == "Hello"
+            && b.payload == json!({ "conversation_id": conversation.id, "message_id": message.id })
     });
 
     // The same text again changes nothing.
@@ -212,10 +211,10 @@ async fn edits_are_encrypted_at_rest(_app: Application) -> laravel::Result<()> {
         .await?;
     assert_eq!(seen[0].body, "The real secret");
 
-    // The edit is published without the queue, so its plain text stays out
-    // of the jobs table.
-    broadcasts.assert_not_broadcasted::<MessageEdited>();
-    assert_eq!(broadcasts.broadcast_named("MessageEdited").len(), 1);
+    // The edit is broadcast without its text, so that never lands in the
+    // jobs table.
+    broadcasts.assert_broadcasted_times::<MessageEdited>(1);
+    broadcasts.assert_broadcasted_where::<MessageEdited>(|b| b.payload.get("message").is_none());
 
     Ok(())
 }

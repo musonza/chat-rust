@@ -278,7 +278,7 @@ Everything the crate returns (`send`, `messages_for`, the HTTP routes) carries p
 
 Only `body` is encrypted. Message `data`, conversation names and data, reactions and flag reasons are stored as sent.
 
-A broadcast that goes to the queue, because you gave broadcasts one or because Reverb is down, would put a message's plain text in the jobs table. With encryption on, `MessageSent` and `MessageEdited` never do: they are only ever published straight to the broadcast connection. If that fails, the error is reported and the send still succeeds; clients see the message when they next load the conversation.
+A broadcast that goes to the queue, because you gave broadcasts one or because Reverb is down, would put a message's plain text in the jobs table. With encryption on, `MessageSent` never does: it is only ever published straight to the broadcast connection. If that fails, the error is reported and the send still succeeds; clients see the message when they next load the conversation. `MessageEdited` carries no text.
 
 The app refuses to boot with encryption on and no usable `APP_KEY`. Keys listed in `APP_PREVIOUS_KEYS` still decrypt older messages after a key rotation, but losing every key that encrypted a message makes it unreadable.
 
@@ -610,9 +610,11 @@ Every event except `ConversationStarted`, `MessageFlagged` and `MessageUnflagged
 
 | Channel | Who may subscribe | Events |
 | --- | --- | --- |
-| `chat.conversations.{id}` | Members of the conversation | `MessageSent` and `MessageEdited` (with the whole message), `MessageUnsent`, `MessageRemoved`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, `ParticipantTyping`, `PresenceChanged` (when a member comes online or goes offline), and a bot's [streamed reply](#streaming-replies) |
-| `chat.presence.{id}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
+| `chat.conversations.{id}.{channel_version}` | Members of the conversation | `MessageSent` (with the whole message), `MessageEdited`, `MessageUnsent`, `MessageRemoved`, `MessagesRead`, `MessageReactionAdded`, `MessageReactionRemoved`, `MessagePinned`, `MessageUnpinned`, `ParticipantsJoined`, `ParticipantsLeft`, `ConversationUpdated` (a new name or data), `ParticipantRoleChanged`, `ParticipantTyping`, `PresenceChanged` (when a member comes online or goes offline), and a bot's [streamed reply](#streaming-replies) |
+| `chat.presence.{id}.{channel_version}` (presence) | Members of the conversation | Who has the conversation open, and typing indicators as client events |
 | `chat.participants.{kind}.{id}`, such as `chat.participants.user.42` (kind and id written with `broadcasting::channel_segment`, so `ada.l@example.com` becomes `ada=2El@example=2Ecom`) | That participant only | `ParticipantsJoined` and `ParticipantsLeft` for conversations they were added to or removed from, so an inbox can pick up a new conversation; `MessageDeletedForParticipant` and `MessageRestoredForParticipant`, so their other devices hide or show the message; `ParticipantsMentioned` when a message mentions them |
+
+`channel_version` is a number on the conversation, in every response that has one: `GET /conversations` (as `conversation.channel_version`), `GET /conversations/{id}` and so on. It goes up when members change, and clients then have to subscribe again: see [When members change](https://musonza.github.io/chat-rust/guides/live-updates.html#when-members-change).
 
 Register the authorization handlers with the app's channels, using the same user type as the routes:
 
@@ -635,7 +637,7 @@ If you'd rather have workers publish everything, name a queue for broadcasts wit
 In the browser, with Echo configured with `namespace: false`:
 
 ```js
-useEcho(`chat.conversations.${id}`, ['MessageSent', 'MessagesRead', 'MessageReactionAdded', 'MessageReactionRemoved'], (event) => {
+useEcho(`chat.conversations.${id}.${channelVersion}`, ['MessageSent', 'MessagesRead', 'MessageReactionAdded', 'MessageReactionRemoved'], (event) => {
     // event.message, event.by, event.last_read_message_id, ...
 });
 ```
@@ -658,17 +660,17 @@ addEventListener('pagehide', () => fetch('/api/chat/presence', { method: 'DELETE
 // At most every few seconds while the user types, and once with false when they stop or send.
 axios.post(`/api/chat/conversations/${id}/typing`, { typing: true });
 
-useEcho(`chat.conversations.${id}`, ['ParticipantTyping', 'PresenceChanged'], (event) => {
+useEcho(`chat.conversations.${id}.${channelVersion}`, ['ParticipantTyping', 'PresenceChanged'], (event) => {
     // event.participant, event.typing; or event.online, event.last_seen_at, event.online_until
 });
 ```
 
 Bots don't send heartbeats or typing events; their `BotReplyStarted` serves as their typing indicator.
 
-Each conversation also has a presence channel, `chat.presence.{id}`, that only members may join, for "who has this conversation open right now". Reverb tells everyone on it who else is there. Each member appears as `{ kind, id, details }`, with `details` from your [participant details](#participant-details) hook, under the id `kind:id` (such as `user:42`):
+Each conversation also has a presence channel, `chat.presence.{id}.{channel_version}`, that only members may join, for "who has this conversation open right now". Reverb tells everyone on it who else is there. Each member appears as `{ kind, id, details }`, with `details` from your [participant details](#participant-details) hook, under the id `kind:id` (such as `user:42`):
 
 ```js
-const { channel } = useEchoPresence(`chat.presence.${id}`);
+const { channel } = useEchoPresence(`chat.presence.${id}.${channelVersion}`);
 
 useEffect(() => {
     channel()
@@ -682,11 +684,13 @@ Members on it can also whisper to each other without a round trip to your app, s
 
 Requests to the HTTP routes that carry an `X-Socket-ID` header leave that browser tab out of the broadcast, since it already has the change from the response. A malformed header is refused with a 400 before anything changes.
 
-Reverb refuses requests over 10,000 bytes, so a `MessageSent`, `MessageEdited` or `BotReplyEnded` for a longer message (about 9,000 characters, fewer with many quotes, line breaks or emoji) goes out shortened: `truncated: true` in the event, the first 1,000 characters in `message.body`, `null` in `message.data`, and an empty `attachments` if they don't fit either. Load the whole message with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`. A `ConversationUpdated` with too much `data` leaves it out and says `truncated` too. When too many people join, leave or are mentioned at once for one event, several go out, each with some of them. If your server accepts more (`REVERB_MAX_REQUEST_SIZE`), raise `CHAT_BROADCAST_MAX_BYTES` with it.
+`MessageEdited` says which message changed, not what it says now, because members who joined after that message may not see it. Load it with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`, if it is on screen, and check the `id` of what comes back.
+
+Reverb refuses requests over 10,000 bytes, so a `MessageSent` or `BotReplyEnded` for a longer message (about 9,000 characters, fewer with many quotes, line breaks or emoji) goes out shortened: `truncated: true` in the event, the first 1,000 characters in `message.body`, `null` in `message.data`, and an empty `attachments` if they don't fit either. Load the whole message with `GET /conversations/{id}/messages?before={message id + 1}&limit=1`. A `ConversationUpdated` with too much `data` leaves it out and says `truncated` too. When too many people join, leave or are mentioned at once for one event, several go out, each with some of them. If your server accepts more (`REVERB_MAX_REQUEST_SIZE`), raise `CHAT_BROADCAST_MAX_BYTES` with it.
 
 One server process publishes a conversation's messages in the order of their ids. With several processes, or when Reverb was down and an event went out later from the queue, messages can arrive in another order. Keep them sorted by `id`, rather than adding each new one at the end.
 
-A `MessagesRead` receipt goes out when someone's read position moves (`POST /read`); sending a message moves the sender's read position without a separate receipt. Members who are removed stay subscribed until their page leaves the channel, so clients should leave `chat.conversations.{id}` when a `ParticipantsLeft` names their own user.
+A `MessagesRead` receipt goes out when someone's read position moves (`POST /read`); sending a message moves the sender's read position without a separate receipt.
 
 ## What changed from the PHP package
 

@@ -74,6 +74,22 @@ pub fn chat_connection() -> laravel::Result<db::Connection> {
     }
 }
 
+/// Creates the table that the `database` queue keeps its jobs in.
+pub async fn create_jobs_table() -> laravel::Result<()> {
+    db::default_connection()?
+        .schema()
+        .create("jobs", |table| {
+            table.id();
+            table.string("queue").index();
+            table.long_text("payload");
+            table.integer("attempts");
+            table.timestamp("reserved_at").nullable();
+            table.timestamp("available_at");
+            table.timestamp("created_at");
+        })
+        .await
+}
+
 pub fn user(id: i64) -> ParticipantRef {
     ParticipantRef::new("user", id)
 }

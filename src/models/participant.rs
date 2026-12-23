@@ -5,7 +5,7 @@ use laravel::model::{model, update};
 use laravel::time::Timestamp;
 
 use crate::tables::with_table;
-use crate::{Messageable, ParticipantRef, Role};
+use crate::{ChatError, Messageable, ParticipantRef, Role};
 
 macro_rules! participant {
     ($($options:tt)*) => {
@@ -111,6 +111,24 @@ impl Participant {
             laravel::db::col("messageable_type").eq(kind)
                 & laravel::db::col("messageable_id").is_in(ids)
         }))
+    }
+
+    /// `who`'s membership as it is now, or [`ChatError::NotAParticipant`].
+    /// Until the transaction this runs in ends, they can't be removed.
+    /// Something a member does that takes a while (an upload, asking a
+    /// resolver) checks this where it writes, since a check from before may
+    /// no longer hold.
+    pub(crate) async fn lock_member(
+        conversation_id: i64,
+        who: &ParticipantRef,
+    ) -> laravel::Result<Participant> {
+        let member = Participant::query()
+            .filter(Participant::conversation_id.eq(conversation_id) & Participant::of(who))
+            .lock_for_update()
+            .first()
+            .await?;
+
+        member.ok_or_else(|| ChatError::NotAParticipant(who.key()).into())
     }
 
     /// Which of `people` are members of the conversation, in one query.

@@ -57,6 +57,10 @@ the PHP package, musonza/chat. The guides are in [`docs/`](docs).
 
 ### Live updates and notifications
 
+- Someone who leaves or is removed hears nothing more, whatever their client
+  does: the conversation moves to new channels (`channel_version`) that only
+  members may join. Someone who joins hears nothing sent before, and edits are
+  broadcast without their text, so they don't learn what older messages say.
 - Events for every change, broadcast on private channels by the request that
   makes the change. The queue takes over when Reverb is down or slow.
 - Typing indicators, online status and last seen, and a presence channel per

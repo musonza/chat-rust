@@ -178,7 +178,7 @@ In the browser, the reply arrives on the conversation's channel as `BotReplyStar
 type Stream = { id: string; text: string; status: string | null };
 const [streams, setStreams] = useState<Record<string, Stream>>({});
 
-const channel = `chat.conversations.${id}`;
+const channel = `chat.conversations.${id}.${channelVersion}`;
 useEcho(channel, 'BotReplyStarted', (e: { stream_id: string }) =>
     setStreams((s) => ({ ...s, [e.stream_id]: { id: e.stream_id, text: '', status: null } })),
 );

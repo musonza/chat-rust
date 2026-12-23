@@ -23,6 +23,8 @@ How terms match depends on the database:
 
 On PostgreSQL, a search looks through the newest 2,000 messages first, in one conversation or across all of them. When those hold less than a page of matches, a rare word is found through the index, and a common one (in 10,000 messages or more) by looking further back, up to 200,000 messages, before turning to the index. So both common and rare words are quick to find.
 
+On MySQL and MariaDB, the database's collation decides which letters count as the same. MariaDB before 11.5 usually defaults to `utf8mb4_general_ci`, where a search for one emoji finds them all; create the database with `utf8mb4_unicode_520_ci` to avoid that.
+
 MySQL writes new messages to its index in batches, every few thousand messages. A search at the moment it does so can find nothing, and the same search right after finds everything.
 
 The PostgreSQL index is built with the `CHAT_SEARCH_LANGUAGE` set when the migration runs. If you change it later, rebuild the index in a migration of your own, or search falls back to reading every row:

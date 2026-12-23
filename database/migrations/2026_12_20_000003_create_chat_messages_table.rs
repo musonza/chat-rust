@@ -4,6 +4,7 @@ use crate::tables::{self, prefixed};
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tables::migrate(tx, file!(), async |tx| {
+        let driver = tx.driver();
         tx.schema()
             .create(prefixed!("messages"), |table| {
                 table.id();
@@ -13,8 +14,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                     .cascade_on_delete();
                 // The sender is stored directly, so a message keeps its author
                 // after the author leaves the conversation.
-                table.string("sender_type").length(100);
-                table.string("sender_id").length(191);
+                tables::exact(table.string("sender_type").length(100), driver);
+                tables::exact(table.string("sender_id").length(191), driver);
                 table.string("type").default("text");
                 table.text("body");
                 table.json("data").nullable();

@@ -11,6 +11,7 @@
 
 use std::borrow::Cow;
 
+use laravel::db::schema::ColumnDefinition;
 use laravel::db::{self, AssertSqlSafe, Connection, Driver, Query, Transaction, Value};
 
 /// The full name of a table or index, such as `prefixed!("messages")`.
@@ -118,6 +119,16 @@ pub(crate) async fn migrate(
             Ok(())
         })
         .await
+}
+
+/// Makes a text column compare exactly, for ids and other text where `a`,
+/// `A` and `á` are different. PostgreSQL and SQLite always do, but MySQL and
+/// MariaDB go by the database's collation, which usually takes those three
+/// as equal, and MariaDB's may take any two emoji as equal.
+pub(crate) fn exact(column: &mut ColumnDefinition, driver: Driver) {
+    if matches!(driver, Driver::MySql | Driver::MariaDb) {
+        column.collation("utf8mb4_bin");
+    }
 }
 
 /// The prefix the package's SQL is written with.

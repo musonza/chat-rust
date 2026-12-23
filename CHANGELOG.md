@@ -250,6 +250,12 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Fixed
 
+- On MySQL and MariaDB, participants whose kind or id differed only in
+  letter case or accents (`c_81f2` and `c_81F2`) counted as the same one, so
+  each could open the other's conversations. The same went for reactions
+  (`like` and `Like`), and on older MariaDB for any two emoji. These columns
+  now compare exactly. The migrations that create them changed, so rebuild
+  chat tables made from an earlier commit.
 - On MySQL and MariaDB, a search for several words found messages with any
   one of them. Now every word must match, as on the other databases. Words
   of one or two letters are found too, which that index leaves out.

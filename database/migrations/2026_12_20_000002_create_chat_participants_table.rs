@@ -4,6 +4,7 @@ use crate::tables::{self, prefixed};
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tables::migrate(tx, file!(), async |tx| {
+        let driver = tx.driver();
         tx.schema()
             .create(prefixed!("participants"), |table| {
                 table.id();
@@ -11,8 +12,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                     .foreign_id("conversation_id")
                     .references(prefixed!("conversations"))
                     .cascade_on_delete();
-                table.string("messageable_type").length(100);
-                table.string("messageable_id").length(191);
+                tables::exact(table.string("messageable_type").length(100), driver);
+                tables::exact(table.string("messageable_id").length(191), driver);
                 // `member` or `admin`. Admins may remove members when the app's
                 // removal rule is `admins`, and may change roles.
                 table.string("role").length(20).default("member");

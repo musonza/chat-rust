@@ -5,9 +5,9 @@
 ## Build and test
 
 - Needs Rust 1.99 or newer (`laravel-rust` 0.4 requires it).
-- Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres, or `mysql://...` for MySQL, where each test gets a new database and commits (`tests/common/mysql.rs` says why). Tests use SQLite by default with `refresh_database`, each in its own in-memory database (a shared file makes them fail now and then with "database is locked"), and the `sync` queue, so queued work (such as bot replies) runs inline.
+- Run `cargo test`. Set `TEST_DATABASE_URL=postgres://...` to run them on Postgres, or `mysql://...` or `mariadb://...`, where each test gets a new database and commits (`tests/common/mysql.rs` says why). Tests use SQLite by default with `refresh_database`, each in its own in-memory database (a shared file makes them fail now and then with "database is locked"), and the `sync` queue, so queued work (such as bot replies) runs inline.
 - `LaravelSearch` and its tests need `--features laravel-search`. `TEST_MEILISEARCH_HOST` and `TEST_TYPESENSE_HOST` (with `TYPESENSE_API_KEY`) point them at real servers, as CI does; without them those two tests pass without checking anything.
-- CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite, Postgres and MySQL. Run fmt and clippy before pushing.
+- CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite, Postgres, MySQL and MariaDB. Run fmt and clippy before pushing.
 - `cargo build` on its own fails: the `database` feature of `laravel-rust` 0.4 needs a driver feature. Use `cargo build --features sqlite` (or `postgres`, `mysql`); tests get one from the dev-dependency.
 - `cargo publish` needs `--features sqlite` so its verify build has a driver. CI runs `cargo publish --dry-run --features sqlite`.
 - `#![warn(missing_docs)]` is on, and CI turns warnings into errors: document every public item.
@@ -41,6 +41,7 @@
 - Build participant channel names with `broadcasting::participant_channel` (it encodes kind and id), never by hand.
 - Never write a table or index name that starts with `chat_` in code. Use `prefixed!("messages")`, also in migrations, and `with_table!` for a `#[model]` (add a new table to `TABLES` in `build.rs`). Raw SQL on the package's tables goes through `Sql` in `src/tables.rs`, not `db::query!`: there the tables are written with their default names, and the prefix is swapped in.
 - The chat tables can be on a connection of their own. Use `tables::table`, `tables::transaction` and `tables::connection` instead of the `db::` functions, which `clippy.toml` refuses, and wrap the body of each migration in `tables::migrate(tx, file!(), ..)`.
+- Wrap text columns that hold ids, or anything else that must match exactly, in `tables::exact` in migrations. MySQL and MariaDB otherwise take `a`, `A` and `á` as equal, which would let one participant pass for another.
 - Move `last_read_message_id` only through `Participant::advance_read`, which never moves it back. `Conversation::send` locks the conversation row before it inserts, so message ids commit in order; keep the lock first in that transaction.
 - `chat_messages.flag_count` and `last_flag_id` mirror `chat_message_flags`. Change flags only through `Message::flag` and `Message::unflag`.
 - Write several rows with `Participant::insert(..)` and the `row!` macro, not `create!` in a loop (`create_many` also runs one insert per row).

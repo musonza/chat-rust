@@ -447,3 +447,53 @@ async fn the_job_can_go_on_from_a_membership(app: Application) -> laravel::Resul
 
     Ok(())
 }
+
+/// MySQL and MariaDB compare text without regard to case or accents, unless
+/// the column says otherwise.
+#[laravel::test(app = common::create)]
+async fn ids_that_differ_in_case_or_accents_are_different_people(
+    _app: Application,
+) -> laravel::Result<()> {
+    let ann = ParticipantRef::new("contact", "c_81f2");
+    let ben = ParticipantRef::new("contact", "c_81F2");
+    let zoe = ParticipantRef::new("contact", "zoe");
+    let accented = ParticipantRef::new("contact", "zoé");
+
+    let mut direct = NewConversation::direct(&ann, &zoe).start().await?;
+    let message = direct.send(&ann, "Just for Zoe").await?;
+
+    for other in [&ben, &accented] {
+        assert!(!direct.has_participant(other).await?, "{other:?}");
+        assert!(
+            inbox(other, Default::default()).await?.is_empty(),
+            "{other:?}"
+        );
+        let error = message.react(other, "like").await.expect_err("outsider");
+        assert!(matches!(
+            error.downcast_ref::<ChatError>(),
+            Some(ChatError::NotAParticipant(_))
+        ));
+    }
+
+    let another = Conversation::find_or_start_direct(&ben, &zoe).await?;
+    assert_ne!(another.id, direct.id);
+
+    let group = NewConversation::group([ann, ben, zoe, accented])
+        .start()
+        .await?;
+    assert_eq!(group.participants().await?.len(), 4);
+
+    assert!(
+        message
+            .react(&ParticipantRef::new("contact", "zoe"), "like")
+            .await?
+    );
+    assert!(
+        message
+            .react(&ParticipantRef::new("contact", "zoe"), "Like")
+            .await?
+    );
+    assert_eq!(message.reactions().await?.len(), 2);
+
+    Ok(())
+}

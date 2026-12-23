@@ -4,6 +4,7 @@ use crate::tables::{self, prefixed};
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tables::migrate(tx, file!(), async |tx| {
+        let driver = tx.driver();
         tx.schema()
             .create(prefixed!("mentions"), |table| {
                 table.id();
@@ -16,8 +17,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                     .references(prefixed!("messages"))
                     .cascade_on_delete();
                 // Who the message mentions.
-                table.string("messageable_type").length(100);
-                table.string("messageable_id").length(191);
+                tables::exact(table.string("messageable_type").length(100), driver);
+                tables::exact(table.string("messageable_id").length(191), driver);
                 table.timestamps();
 
                 // One row per person per message. Also serves lookups by message.

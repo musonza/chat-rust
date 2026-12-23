@@ -626,7 +626,7 @@ Each test runs against its own in-memory SQLite database. To run them on Postgre
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1/chat_test cargo test
 ```
 
-A `mysql://` URL works too, with a user who may create and drop databases. Each test then empties a numbered copy, such as `chat_test_1`, and commits what it writes, because MySQL's full-text search only finds committed messages.
+A `mysql://` or `mariadb://` URL works too, with a user who may create and drop databases. Each test then empties a numbered copy, such as `chat_test_1`, and commits what it writes, because MySQL's full-text search only finds committed messages.
 
 The suite includes fuzz tests for search and attachments (`tests/fuzz_*.rs`) and broadcasting load tests (`tests/load_broadcasting.rs`, against a stand-in Reverb). Both run small by default. For a longer run, set `FUZZ_CASES` and `FUZZ_SEED` (a failing case prints its seed), and `CHAT_LOAD_SCALE`; `--nocapture` shows the load timings:
 
@@ -635,7 +635,7 @@ FUZZ_CASES=5000 FUZZ_SEED=42 cargo test --test fuzz_search --test fuzz_attachmen
 CHAT_LOAD_SCALE=10 cargo test --test load_broadcasting -- --nocapture
 ```
 
-CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite, Postgres and MySQL, checks that the crate builds on Rust 1.99, and packages it with `cargo publish --dry-run --features sqlite`. Every Monday it also runs the fuzz tests with a fresh seed and the load tests at ten times their size.
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests on SQLite, Postgres, MySQL and MariaDB, checks that the crate builds on Rust 1.99, and packages it with `cargo publish --dry-run --features sqlite`. Every Monday it also runs the fuzz tests with a fresh seed and the load tests at ten times their size.
 
 To build the crate on its own, pick a driver: `cargo build --features sqlite`. `laravel-rust`'s `database` feature doesn't compile without one.
 

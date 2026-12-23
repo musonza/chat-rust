@@ -18,6 +18,8 @@ pub fn configure() -> ApplicationBuilder {
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
             ("CACHE_STORE", "memory"),
+            // As in `.env.example`: only group admins add and remove people.
+            ("CHAT_MEMBER_REMOVAL", "admins"),
             // One database per test. A file is lent to the next test while the
             // last one may still hold its lock ("database is locked").
             ("DATABASE_URL", "sqlite::memory:"),

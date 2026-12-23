@@ -1,0 +1,9 @@
+# For the secret scan in scripts/release-check.sh.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The list of settings in the demo's DEPLOY.md, where the key is left empty"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''ANTHROPIC_API_KEY=\s+ADA_HOURLY_LIMIT''']

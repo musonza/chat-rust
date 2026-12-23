@@ -39,7 +39,7 @@ use crate::{
     Attachment, ChatConfig, ChatError, Conversation, ConversationChanges, ConversationCursor,
     DetailsMap, InboxEntry, InboxOptions, Message, MessagePage, MessageSearch, Messageable,
     NewAttachment, NewConversation, OutgoingMessage, Participant, ParticipantId, ParticipantPage,
-    ParticipantRef, ReactionSummary, ReplyPreview, Role, inbox, participant_details,
+    ParticipantRef, ReactionSummary, ReplyPreview, Role, SavedFrom, inbox, participant_details,
     search_messages,
 };
 
@@ -117,6 +117,10 @@ where
     route.post(
         "/conversations/{conversation}/messages/{message}/restore",
         restore_message::<U>,
+    );
+    route.post(
+        "/conversations/{conversation}/messages/{message}/save",
+        save_message::<U>,
     );
     route.post(
         "/conversations/{conversation}/messages/{message}/flag",
@@ -328,6 +332,8 @@ struct MessageView {
     pinned: bool,
     /// Who the message mentions.
     mentions: Vec<ParticipantRef>,
+    /// Details for who sent the original, when this is a copy saved to notes.
+    saved_from_details: Option<serde_json::Value>,
 }
 
 /// An attachment with a signed link that expires after
@@ -559,6 +565,12 @@ async fn message_views(
     let pinned = Message::pinned_among(&ids).await?;
     let mut mentions = Message::mentions_among(&ids).await?;
     let details = sender_details(&messages).await?;
+    // Who wrote a saved message is usually not in the conversation it is in.
+    let authors: HashSet<ParticipantRef> = messages
+        .iter()
+        .filter_map(|m| m.saved_from.as_ref().map(SavedFrom::sender))
+        .collect();
+    let authors = participant_details(authors).await?;
     let mut attachments = Attachment::for_messages(&ids).await?;
     let reply_counts = Message::reply_counts(&ids).await?;
     // Search pages span conversations, so previews are found per conversation.
@@ -600,6 +612,10 @@ async fn message_views(
             reply_to,
             pinned: pinned.contains(&message.id),
             mentions: mentions.remove(&message.id).unwrap_or_default(),
+            saved_from_details: message
+                .saved_from
+                .as_ref()
+                .and_then(|from| authors.get(&from.sender()).cloned()),
             message,
         });
     }
@@ -1082,6 +1098,25 @@ async fn restore_message<U: Authenticatable + Messageable>(
         .await?;
 
     Ok(NoContent)
+}
+
+/// `POST /conversations/{conversation}/messages/{message}/save`: copies the
+/// message to the logged-in user's conversation with themselves, and returns
+/// the copy.
+async fn save_message<U: Authenticatable + Messageable>(
+    Authenticated(user): Authenticated<U>,
+    Params((id, message_id)): Params<(i64, i64)>,
+) -> laravel::Result<Created<MessageView>> {
+    let me = user.participant_ref();
+    let conversation = conversation_for(id, &me).await?;
+
+    let copy = message_in(&conversation, message_id)
+        .await?
+        .save_to_notes(&me)
+        .await?;
+    let mut views = message_views(vec![copy], &me).await?;
+
+    Ok(Created(views.remove(0)))
 }
 
 /// `POST /conversations/{conversation}/messages/{message}/flag`, with an

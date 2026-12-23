@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use laravel::db;
 use laravel::model::{create, model, update};
 use laravel::time::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::broadcasting::dispatch;
 use crate::events::{
@@ -15,7 +15,10 @@ use crate::models::{
     Attachment, Mention, MessageDeletion, MessageFlag, MessagePin, Participant, Reaction,
 };
 use crate::tables::{self, Sql, prefixed, with_table};
-use crate::{ChatConfig, ChatError, FlaggedCursor, Messageable, ParticipantRef};
+use crate::{
+    ChatConfig, ChatError, Conversation, FlaggedCursor, Messageable, OutgoingMessage,
+    ParticipantRef,
+};
 
 macro_rules! message {
     ($($options:tt)*) => {
@@ -54,6 +57,10 @@ macro_rules! message {
             /// message is unsent.
             #[default]
             pub reply_to_id: Option<i64>,
+            /// Where the message was copied from, when it was made by
+            /// [`save_to_notes`](Self::save_to_notes).
+            #[default]
+            pub saved_from: Option<SavedFrom>,
             /// When the sender last edited the message, if ever.
             #[default]
             pub edited_at: Option<Timestamp>,
@@ -75,6 +82,31 @@ macro_rules! message {
     };
 }
 with_table!("messages", message);
+
+/// Where a message in someone's notes was copied from; see
+/// [`Message::save_to_notes`]. The original may have been edited or unsent
+/// since, and the person may have left its conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+#[non_exhaustive]
+pub struct SavedFrom {
+    /// The conversation the original is in.
+    pub conversation_id: i64,
+    /// The original message's id.
+    pub message_id: i64,
+    /// The kind of participant who sent the original, such as `user`.
+    pub sender_type: String,
+    /// The id of the participant who sent the original.
+    pub sender_id: String,
+    /// When the original was sent.
+    pub sent_at: Timestamp,
+}
+
+impl SavedFrom {
+    /// Who sent the original.
+    pub fn sender(&self) -> ParticipantRef {
+        ParticipantRef::new(self.sender_type.clone(), self.sender_id.as_str())
+    }
+}
 
 /// A message with how many people flagged it, for a moderation queue.
 #[derive(Clone, Debug, Serialize)]
@@ -601,8 +633,8 @@ impl Message {
         Ok(true)
     }
 
-    /// Empties the message for everyone, keeping its row: body, data,
-    /// reactions, attachments (and their files), pins and mentions go.
+    /// Empties the message for everyone, keeping its row: body, data, where
+    /// it was saved from, reactions, attachments (and their files), pins and mentions go.
     /// `removed` also stamps `removed_at`.
     async fn empty(&mut self, removed: bool) -> laravel::Result<()> {
         let attachments = self.attachments().await?;
@@ -615,6 +647,7 @@ impl Message {
                 body: "",
                 is_encrypted: false,
                 data: None::<serde_json::Value>,
+                saved_from: None::<SavedFrom>,
                 unsent_at: unsent_at,
                 removed_at: removed_at,
             })
@@ -724,6 +757,60 @@ impl Message {
                 db::col("messageable_type").eq(who.kind.as_str())
                     & db::col("messageable_id").eq(who.id.as_str()),
             )
+    }
+
+    // ------------------------------------------------------------ save to notes
+
+    /// Copies the message into `who`'s conversation with themselves, which
+    /// is started if needed, and returns the copy. `who` must be able to see
+    /// the message.
+    ///
+    /// The copy is an ordinary message from `who`, with the text, type,
+    /// `data` and files of the original as they are now, and
+    /// [`saved_from`](Self::saved_from) says where it came from. It stays as
+    /// it is when the original is edited, unsent or removed, or when `who`
+    /// leaves that conversation. Nobody else is told. Reactions, mentions
+    /// and the message it replied to aren't copied. Saving again makes
+    /// another copy.
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::NotAParticipant`] for someone outside the conversation,
+    /// [`ChatError::MessageNotFound`] when they can't see the message,
+    /// [`ChatError::MessageUnsent`] when it was unsent, and
+    /// [`ChatError::AlreadyInNotes`] when it is in their notes to begin with.
+    pub async fn save_to_notes(&self, who: &impl Messageable) -> laravel::Result<Message> {
+        let who = who.participant_ref();
+        let conversation = Conversation::find_or_fail(self.conversation_id).await?;
+
+        let Some(original) = conversation.visible_message(&who, self.id).await? else {
+            return Err(ChatError::MessageNotFound.into());
+        };
+        if original.is_unsent() {
+            return Err(ChatError::MessageUnsent.into());
+        }
+        if conversation.direct_key == Some(Conversation::direct_key_for(&who, &who)) {
+            return Err(ChatError::AlreadyInNotes.into());
+        }
+
+        let attachments = original.attachments().await?;
+        let mut notes = Conversation::find_or_start_direct(&who, &who).await?;
+        let participant = notes.require_participation(&who).await?;
+        let files = crate::attachments::copy_all(notes.id, &attachments).await?;
+
+        let saved_from = SavedFrom {
+            conversation_id: original.conversation_id,
+            message_id: original.id,
+            sender_type: original.sender_type,
+            sender_id: original.sender_id,
+            sent_at: original.created_at,
+        };
+        let mut copy = OutgoingMessage::text(original.body).kind(original.kind);
+        copy.data = original.data;
+
+        notes
+            .deliver(&participant, copy, files, Some(saved_from))
+            .await
     }
 
     // ------------------------------------------------------------ flags

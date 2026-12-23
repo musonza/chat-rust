@@ -15,6 +15,13 @@ Each new `laravel-rust` minor version means a new minor version here.
   or send the user's own id to `POST /conversations` with `direct: true`.
   There is one per participant, with one member, and it never counts as
   unread. It used to fail with `ChatError::InvalidDirectParticipants`.
+- `Message::save_to_notes` and
+  `POST /conversations/{id}/messages/{message}/save` copy a message, with its
+  files, into the person's conversation with themselves. The copy outlives
+  the original. `Message::saved_from` (a new nullable JSON column) says which
+  message it was, who sent it and when, and the routes add
+  `saved_from_details` for that sender. New errors:
+  `ChatError::MessageNotFound` (404) and `ChatError::AlreadyInNotes` (422).
 - `CHAT_TABLE_PREFIX` changes what the package's table and index names start
   with, for apps that already have tables named `chat_...`. It is read when
   the app is built, so set it where Cargo sees it (`[env]` in

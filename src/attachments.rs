@@ -4,7 +4,7 @@ use laravel::http::UploadedFile;
 use laravel::storage::{self, Bytes, Disk};
 
 use crate::models::attachment::INLINE_IMAGES;
-use crate::{ChatConfig, ChatError};
+use crate::{Attachment, ChatConfig, ChatError};
 
 /// The most files one message can carry.
 pub const MAX_ATTACHMENTS: usize = 10;
@@ -187,6 +187,45 @@ pub(crate) async fn store_all(
                 return Err(error);
             }
         }
+    }
+
+    Ok(stored)
+}
+
+/// Copies the files of a message for another one in `conversation_id`, each
+/// on the disk it is already on. If one copy fails, the files already copied
+/// are deleted again.
+pub(crate) async fn copy_all(
+    conversation_id: i64,
+    attachments: &[Attachment],
+) -> laravel::Result<Vec<StoredFile>> {
+    let mut stored = Vec::with_capacity(attachments.len());
+
+    for attachment in attachments {
+        let mut path = format!("chat/{conversation_id}/{}", laravel::str::random(40));
+        // Only images are stored with an extension.
+        if let Some((_, extension)) = attachment.path.rsplit_once('.') {
+            path.push('.');
+            path.push_str(extension);
+        }
+
+        let copied = match attachment.storage_disk() {
+            Ok(disk) => disk.copy(&attachment.path, &path).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = copied {
+            remove(&stored).await;
+            return Err(error);
+        }
+
+        stored.push(StoredFile {
+            disk: attachment.disk.clone(),
+            path,
+            name: attachment.name.clone(),
+            mime_type: attachment.mime_type.clone(),
+            size: attachment.size,
+            is_image: attachment.is_image,
+        });
     }
 
     Ok(stored)

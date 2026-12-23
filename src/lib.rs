@@ -48,7 +48,8 @@ pub use errors::ChatError;
 pub use inbox::{InboxEntry, InboxOptions, MAX_UNREAD_COUNT, inbox, total_unread};
 pub use models::{
     Attachment, Conversation, FlaggedMessage, Mention, Message, MessageDeletion, MessageFlag,
-    MessagePin, Participant, Presence, Reaction, ReactionSummary, ReplyPreview, mentions_of,
+    MessagePin, Participant, Presence, Reaction, ReactionSummary, ReplyPreview, SavedFrom,
+    mentions_of,
 };
 pub use models::{
     ConversationChanges, ConversationPage, FlaggedPage, MessagePage, ParticipantPage,

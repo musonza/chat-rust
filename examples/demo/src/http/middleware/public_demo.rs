@@ -53,8 +53,9 @@ enum Limited {
     Typing,
 }
 
-/// Which limit a chat API request counts against: sending or editing a
-/// message (`POST …/messages`, `PATCH …/messages/{id}`), or typing.
+/// Which limit a chat API request counts against: sending, editing or saving
+/// a message (`POST …/messages`, `PATCH …/messages/{id}`,
+/// `POST …/messages/{id}/save`), or typing.
 fn limited(request: &Request) -> Option<Limited> {
     let segments: Vec<&str> = request.path().trim_end_matches('/').rsplit('/').take(2).collect();
     let method = request.method();
@@ -62,6 +63,8 @@ fn limited(request: &Request) -> Option<Limited> {
     match segments.as_slice() {
         ["messages", _] if method == Method::POST => Some(Limited::Messages),
         [id, "messages"] if method == Method::PATCH && id.parse::<i64>().is_ok() => Some(Limited::Messages),
+        // A save writes a new message, and copies its files.
+        ["save", _] if method == Method::POST => Some(Limited::Messages),
         ["typing", _] if method == Method::POST => Some(Limited::Typing),
         _ => None,
     }

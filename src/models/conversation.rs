@@ -5,12 +5,13 @@ use laravel::db::values;
 use laravel::model::{create, model, row, update};
 use laravel::time::Timestamp;
 
+use crate::attachments::StoredFile;
 use crate::broadcasting::dispatch;
 use crate::events::{
     ConversationUpdated, MessageSent, MessagesRead, ParticipantRoleChanged, ParticipantsJoined,
     ParticipantsLeft, ParticipantsMentioned,
 };
-use crate::models::{Attachment, Mention, Message, Participant, ReplyPreview};
+use crate::models::{Attachment, Mention, Message, Participant, ReplyPreview, SavedFrom};
 use crate::tables::{self, Sql, with_table};
 use crate::{
     ChatConfig, ChatError, ConversationCursor, MemberRemoval, Messageable, OutgoingMessage,
@@ -589,16 +590,31 @@ impl Conversation {
             self.ensure_can_reply_to(&participant, parent_id).await?;
         }
 
-        let encrypt = config.encrypt_messages;
-        let stored_body = if encrypt {
-            laravel::crypt::encrypt_string(&message.body)?
-        } else {
-            message.body.clone()
-        };
-
         let files = crate::attachments::store_all(self.id, &message.attachments).await?;
 
+        self.deliver(&participant, message, files, None).await
+    }
+
+    /// Saves a message that has been checked, from `participant`, and
+    /// dispatches its events. `files` are its attachments, already on their
+    /// disk; they are deleted again if saving fails.
+    pub(crate) async fn deliver(
+        &mut self,
+        participant: &Participant,
+        message: OutgoingMessage,
+        files: Vec<StoredFile>,
+        saved_from: Option<SavedFrom>,
+    ) -> laravel::Result<Message> {
+        let sender = participant.who();
+        let encrypt = laravel::config().section::<ChatConfig>().encrypt_messages;
+
         let saved = tables::transaction(async |_| {
+            let stored_body = if encrypt {
+                laravel::crypt::encrypt_string(&message.body)?
+            } else {
+                message.body.clone()
+            };
+
             // One send at a time per conversation, from before the message
             // gets its id until it commits. Otherwise a message could commit
             // after one with a higher id, which leaves `last_message_id` on
@@ -619,6 +635,7 @@ impl Conversation {
                 is_encrypted: encrypt,
                 data: message.data.clone(),
                 reply_to_id: message.reply_to_id,
+                saved_from: saved_from.clone(),
             })
             .await?;
 

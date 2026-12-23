@@ -24,7 +24,7 @@ import { isOnline, lastSeen, type PresenceStatus, useTypingSender } from '../lib
 import Avatar from './Avatar';
 import Composer, { type ComposerHandle, type Mentionable } from './Composer';
 import GroupSettings from './GroupSettings';
-import MessageItem, { type MessageActions } from './MessageItem';
+import MessageItem, { type MessageActions, type SavedLabel } from './MessageItem';
 import PinsPanel from './PinsPanel';
 import ThreadPanel from './ThreadPanel';
 
@@ -61,6 +61,10 @@ interface Props {
     onLeft: () => void;
     /** Mute, pin or name changed: the inbox should refresh. */
     onChanged: () => void;
+    /** Show another conversation, at a message. */
+    onOpen: (conversationId: number, messageId: number) => void;
+    /** The name of a conversation in the inbox. */
+    placeOf: (conversationId: number) => string | undefined;
     /** Online status and last seen, by participant key. */
     presence: Record<string, PresenceStatus>;
     /** Keys of the members typing here now. */
@@ -69,7 +73,19 @@ interface Props {
     now: number;
 }
 
-export default function ConversationPane({ id, me, people, focus, onLeft, onChanged, presence, typists, now }: Props) {
+export default function ConversationPane({
+    id,
+    me,
+    people,
+    focus,
+    onLeft,
+    onChanged,
+    onOpen,
+    placeOf,
+    presence,
+    typists,
+    now,
+}: Props) {
     const [conversation, setConversation] = useState<Conversation | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
     const [hasOlder, setHasOlder] = useState(false);
@@ -81,6 +97,9 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
     const [muteMenu, setMuteMenu] = useState(false);
     const [dragging, setDragging] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    /** The copy of the message just saved to my notes. */
+    const [savedCopy, setSavedCopy] = useState<Message | null>(null);
+    const saving = useRef(false);
     const bottom = useRef<HTMLDivElement>(null);
     const composer = useRef<ComposerHandle>(null);
     const newestId = useRef<number | null>(null);
@@ -481,6 +500,43 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
         }
     };
 
+    const notes = conversation !== null && isNotesToSelf(conversation, conversation.participants);
+
+    /** Copies a message to my notes, once however often it is clicked. */
+    const save = (message: Message) =>
+        run(async () => {
+            if (saving.current) return;
+            saving.current = true;
+            try {
+                setSavedCopy(await api<Message>('POST', `${base}/messages/${message.id}/save`));
+                // The notes may be new, and have moved up either way.
+                onChanged();
+            } finally {
+                saving.current = false;
+            }
+        });
+
+    useEffect(() => {
+        if (!savedCopy) return;
+        const timer = setTimeout(() => setSavedCopy(null), 6000);
+        return () => clearTimeout(timer);
+    }, [savedCopy]);
+
+    const savedLabel = (message: Message): SavedLabel | undefined => {
+        const from = message.saved_from;
+        if (!from) return undefined;
+        const sender = `${from.sender_type}:${from.sender_id}`;
+        const place = placeOf(from.conversation_id);
+        return {
+            sender:
+                sender === meKey
+                    ? 'you'
+                    : (message.saved_from_details?.name ?? people.find((p) => key(p) === sender)?.name ?? 'someone'),
+            place,
+            open: place === undefined ? undefined : () => onOpen(from.conversation_id, from.message_id),
+        };
+    };
+
     const actions: MessageActions = {
         react: (message, reaction) =>
             void run(async () => {
@@ -506,6 +562,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                 setPinned(message.id, !message.pinned);
                 loadPins();
             }),
+        save: notes ? undefined : (message) => void save(message),
         edit: (message, body) =>
             run(async () => {
                 upsert(await api<Message>('PATCH', `${base}/messages/${message.id}`, { body }));
@@ -566,7 +623,6 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
     if (!conversation) return <div className="m-auto text-slate-400">Loading…</div>;
 
     const others = conversation.participants.filter((p) => participantKey(p) !== meKey);
-    const notes = isNotesToSelf(conversation, conversation.participants);
     const hereNow = others.filter((p) => participantKey(p) in here);
     const typingNames = typists.filter((k) => k !== meKey).map((k) => detailsByKey[k]?.name ?? k);
     const humans = others.filter((p) => !p.details?.bot);
@@ -740,6 +796,7 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                             mentionNames={mentionNames}
                             actions={actions}
                             highlighted={highlight === message.id}
+                            saved={savedLabel(message)}
                             seenBy={lastMine?.id === message.id ? seenBy : undefined}
                         />
                     ))}
@@ -777,6 +834,18 @@ export default function ConversationPane({ id, me, people, focus, onLeft, onChan
                             `${typingNames.join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing…`}
                     </div>
                     {error && <p className="mb-2 text-sm text-rose-600">{error}</p>}
+                    {savedCopy && (
+                        <p role="status" className="mb-2 text-sm text-emerald-700">
+                            🔖 Saved to your notes.{' '}
+                            <button
+                                type="button"
+                                onClick={() => onOpen(savedCopy.conversation_id, savedCopy.id)}
+                                className="font-medium underline hover:text-emerald-900"
+                            >
+                                Open notes
+                            </button>
+                        </p>
+                    )}
                     <Composer
                         ref={composer}
                         people={mentionable}

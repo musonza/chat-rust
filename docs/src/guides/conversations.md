@@ -41,6 +41,8 @@ notes.send(&alice, "Book the flights").await?;
 
 Over HTTP, send the user's own id: `POST /conversations` with `{"participant_ids": [1], "direct": true}`. Each participant has one, and Alice is its only member. Her own messages never count as unread and never notify her. Everything else works as in any conversation, including search, attachments and live updates on her other devices.
 
+To copy a message there from another conversation, use [`save_to_notes`](messages.md#saving-to-notes).
+
 To label it in your interface, look for a direct conversation (`direct_key` is set) with a `participant_count` of 1. Members can't leave a direct conversation, so one between two people always has both.
 
 ## Per-member state

@@ -79,6 +79,19 @@ message.restore_for(&bob).await?;   // undo
 
 Everyone else still sees the message. Bob's other devices hear about it on his own channel (`MessageDeletedForParticipant`).
 
+## Saving to notes
+
+```rust
+let copy = message.save_to_notes(&bob).await?;
+let from = copy.saved_from.as_ref();   // conversation_id, message_id, sender() and sent_at of the original
+```
+
+This copies the message into Bob's [conversation with himself](conversations.md#a-conversation-with-yourself), which is started if he doesn't have one. The copy is an ordinary message from Bob with the same text, type, `data` and files. Reactions, mentions and the message it replied to aren't copied.
+
+Bob can save any message he can see, his own included. Nobody else is told. The copy stays as it is when the original is edited, unsent or removed by a moderator, or when Bob leaves that conversation, so don't offer this where people expect an unsent message to be gone for good. Saving again makes another copy, with the text as it is then.
+
+Over HTTP, `POST /conversations/{id}/messages/{message}/save` returns the copy. Its `saved_from_details` holds what your [participant details](participant-details.md) say about whoever sent the original, for a label such as "Saved from Alice".
+
 ## Flagging
 
 One report per person, with an optional reason, never on your own messages:

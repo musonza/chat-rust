@@ -44,6 +44,7 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 - **Search:** type in "Search all messages". Results come from every conversation you're in; click one to jump to it, highlighted.
 - **Mentions:** type `@` in a group to pick someone. They get an `@` badge on the conversation and the message in their Mentions tab, live.
 - **Pins:** hover a message and choose Pin: it's pinned for everyone and shows in the bar under the header. "Pin chat" keeps a conversation at the top of your own inbox.
+- **Save to notes:** hover a message and choose Save. A copy goes to your notes to self, labelled with who wrote it; click the label to go back to the original.
 - **Muting and unread emails:** sign out of Bob's window (or close it), then message him as Alice. A minute later the email he would get lands in the mailbox (✉️ beside New). Mute a conversation with 🔔 and only @mentions email you.
 - **Group admin:** open ⚙ in Launch team as Alice, its admin. Rename it, add or remove people, make Bob an admin; everyone sees the change live. As Carol, a member, the controls are gone and the server refuses the same requests.
 - Write `@ada help` in Launch team, or use New, then "Chat with Ada". Her answer streams in word by word, then becomes an ordinary saved message.

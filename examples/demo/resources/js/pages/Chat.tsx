@@ -409,6 +409,8 @@ export default function Chat({ me, people, bot }: Props) {
                             focus={focus}
                             onLeft={loadInbox}
                             onChanged={loadInbox}
+                            onOpen={open}
+                            placeOf={placeOf}
                             presence={presence}
                             typists={typistsIn(openId)}
                             now={now}

@@ -45,6 +45,7 @@
 - Move `last_read_message_id` only through `Participant::advance_read`, which never moves it back. `Conversation::send` locks the conversation row before it inserts, so message ids commit in order; keep the lock first in that transaction.
 - `chat_messages.flag_count` and `last_flag_id` mirror `chat_message_flags`. Change flags only through `Message::flag` and `Message::unflag`.
 - Write several rows with `Participant::insert(..)` and the `row!` macro, not `create!` in a loop (`create_many` also runs one insert per row).
+- Both `Conversation::send` and `Message::save_to_notes` save through `Conversation::deliver`, which checks nothing about the message. Attachments are owned by one message, which deletes the files when it is unsent, so copy files for another message, never share a path.
 - Unsent messages stay as rows with `unsent_at` set and an empty body. Leave them out of anything counted as unread or shown to bots. Messages a moderator removed (`Message::remove`) also have `unsent_at`, plus `removed_at`, so the same filters cover them.
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.

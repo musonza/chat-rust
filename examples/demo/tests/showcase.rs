@@ -155,3 +155,26 @@ async fn the_seeded_group_shows_a_thread_and_a_pin(app: Application) -> laravel:
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_message_can_be_saved_to_ones_notes(app: Application) -> laravel::Result<()> {
+    let users = seeded(&app).await?;
+    let (alice, bob) = (&users[0], &users[1]);
+    let team = team_id(&app, alice).await;
+
+    let sent = app
+        .post(format!("/api/chat/conversations/{team}/messages"))
+        .acting_as(bob)
+        .json(json!({ "body": "The venue is booked" }))
+        .await;
+    let id = &sent.json()["id"];
+
+    app.post(format!("/api/chat/conversations/{team}/messages/{id}/save"))
+        .acting_as(alice)
+        .await
+        .assert_created()
+        .assert_json_path("body", "The venue is booked")
+        .assert_json_path("saved_from_details.name", "Bob Ncube");
+
+    Ok(())
+}

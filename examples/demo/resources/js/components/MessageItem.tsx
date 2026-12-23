@@ -10,11 +10,21 @@ export interface MessageActions {
     react: (message: Message, reaction: string) => void;
     reply?: (message: Message) => void;
     pin: (message: Message) => void;
+    /** Copy the message to my notes. Left out in the notes themselves. */
+    save?: (message: Message) => void;
     edit: (message: Message, body: string) => Promise<void>;
     unsend: (message: Message) => void;
     deleteForMe: (message: Message) => void;
     /** Jump to the message a reply quotes. */
     jumpTo?: (messageId: number) => void;
+}
+
+/** Where a message in my notes was saved from. */
+export interface SavedLabel {
+    sender: string;
+    /** The original's conversation, when it is still in my inbox. */
+    place?: string;
+    open?: () => void;
 }
 
 interface Props {
@@ -31,6 +41,7 @@ interface Props {
     seenBy?: string[];
     /** Show the quoted message a reply answers. Off inside a thread. */
     quote?: boolean;
+    saved?: SavedLabel;
 }
 
 export default function MessageItem({
@@ -44,6 +55,7 @@ export default function MessageItem({
     highlighted,
     seenBy,
     quote = true,
+    saved,
 }: Props) {
     const [editing, setEditing] = useState<string | null>(null);
     const unsent = Boolean(message.unsent_at);
@@ -129,6 +141,18 @@ export default function MessageItem({
                         ))}
                     </div>
                 )}
+                {saved && !unsent && (
+                    <button
+                        type="button"
+                        disabled={!saved.open}
+                        title={saved.open && 'Go to the original'}
+                        onClick={saved.open}
+                        className="mt-1 max-w-full truncate text-xs text-slate-500 enabled:hover:text-indigo-600 enabled:hover:underline"
+                    >
+                        🔖 Saved from {saved.sender}
+                        {saved.place && saved.place !== saved.sender && ` · ${saved.place}`}
+                    </button>
+                )}
                 <span className="mt-0.5 text-[11px] text-slate-400">
                     {message.pinned && !unsent && <span title="Pinned">📌 </span>}
                     {timeOf(message.created_at)}
@@ -162,6 +186,9 @@ export default function MessageItem({
                         ))}
                         {actions.reply && <Action label="Reply" onClick={() => actions.reply!(message)} />}
                         <Action label={message.pinned ? 'Unpin' : 'Pin'} onClick={() => actions.pin(message)} />
+                        {actions.save && (
+                            <Action label="Save" title="Copy to your notes" onClick={() => actions.save!(message)} />
+                        )}
                         {mine && (
                             <>
                                 {message.body && <Action label="Edit" onClick={() => setEditing(message.body)} />}
@@ -176,9 +203,14 @@ export default function MessageItem({
     );
 }
 
-function Action({ label, onClick }: { label: string; onClick: () => void }) {
+function Action({ label, title, onClick }: { label: string; title?: string; onClick: () => void }) {
     return (
-        <button type="button" onClick={onClick} className="rounded px-1.5 text-xs text-slate-500 hover:bg-slate-200">
+        <button
+            type="button"
+            title={title}
+            onClick={onClick}
+            className="rounded px-1.5 text-xs text-slate-500 hover:bg-slate-200"
+        >
             {label}
         </button>
     );

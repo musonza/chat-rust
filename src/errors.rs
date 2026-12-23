@@ -81,10 +81,23 @@ pub enum ChatError {
     #[status(403)]
     NotYourMessage,
 
-    /// The message was already unsent, so it can't be edited. Status 422.
+    /// The message was unsent, so it can't be edited, replied to or saved.
+    /// Status 422.
     #[error("This message was unsent.")]
     #[status(422)]
     MessageUnsent,
+
+    /// The message to save doesn't exist, or the person can't see it: they
+    /// deleted or cleared it, or joined later. Status 404.
+    #[error("This message can't be found.")]
+    #[status(404)]
+    MessageNotFound,
+
+    /// Someone tried to save a message to their notes from those notes.
+    /// Status 422.
+    #[error("This message is already in your notes.")]
+    #[status(422)]
+    AlreadyInNotes,
 
     /// The message is older than the configured edit window. Status 403.
     #[error("This message is too old to change.")]

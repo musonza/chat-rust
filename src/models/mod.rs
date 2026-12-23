@@ -17,7 +17,7 @@ pub use conversation::{
     Conversation, ConversationChanges, ConversationPage, MessagePage, ParticipantPage,
 };
 pub use mention::{Mention, mentions_of};
-pub use message::{FlaggedMessage, FlaggedPage, Message, ReactionSummary, ReplyPreview};
+pub use message::{FlaggedMessage, FlaggedPage, Message, ReactionSummary, ReplyPreview, SavedFrom};
 pub use message_deletion::MessageDeletion;
 pub use message_flag::MessageFlag;
 pub use message_pin::MessagePin;

@@ -96,6 +96,15 @@ export interface ReplyPreview {
     unsent_at: string | null;
 }
 
+/** Where a message in someone's notes was copied from. */
+export interface SavedFrom {
+    conversation_id: number;
+    message_id: number;
+    sender_type: string;
+    sender_id: string;
+    sent_at: string;
+}
+
 export interface Message {
     id: number;
     conversation_id: number;
@@ -105,6 +114,7 @@ export interface Message {
     body: string;
     data: unknown;
     reply_to_id: number | null;
+    saved_from: SavedFrom | null;
     edited_at: string | null;
     unsent_at: string | null;
     created_at: string;
@@ -115,6 +125,8 @@ export interface Message {
     reply_to?: ReplyPreview | null;
     pinned?: boolean;
     mentions?: Ref[];
+    /** Details for who sent the original of a saved message. */
+    saved_from_details?: Details | null;
 }
 
 // ------------------------------------------------------------------ helpers

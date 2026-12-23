@@ -8,7 +8,7 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
 - **Strangers write things.** Set `DEMO_PUBLIC=true`. Then:
   - **No real uploads.** The chat screen never sends a file. It sends the file's name and size, and everyone sees a placeholder image or file card that says real uploads are off. The chat API refuses uploads outright (422), so nothing a visitor picks is stored or served. People running the demo locally keep real uploads.
   - **Profanity is masked** (`f***`) in message bodies and edits, group names, reactions and placeholder file names, using the [rustrict](https://crates.io/crates/rustrict) filter. It catches common spellings and dodges, not everything.
-  - **Rate limits per person:** `DEMO_MESSAGES_PER_MINUTE` (default 20) for sending and editing messages, and `DEMO_TYPING_PER_MINUTE` (default 30) for typing events. Past the limit the API answers 429 and the chat screen asks the visitor to slow down.
+  - **Rate limits per person:** `DEMO_MESSAGES_PER_MINUTE` (default 20) for sending, editing and saving messages, and `DEMO_TYPING_PER_MINUTE` (default 30) for typing events. Past the limit the API answers 429 and the chat screen asks the visitor to slow down.
 - **Reset the data daily** (`DEMO_RESET_DAILY=true`), so whatever slips through is gone by the next morning.
 - **Claude costs money.** With `ANTHROPIC_API_KEY` set, every question to Ada is a paid API call. Set `ADA_HOURLY_LIMIT` so that, past that many answers in an hour, Ada falls back to her canned answers. Leave the key out and Ada stays canned, for free.
 - **No real email goes out.** The unread-message notifier only writes to the demo's own mailbox page.

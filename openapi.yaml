@@ -616,6 +616,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /conversations/{conversation}/messages/{message}/save:
+    parameters:
+      - $ref: '#/components/parameters/Conversation'
+      - $ref: '#/components/parameters/Message'
+      - $ref: '#/components/parameters/SocketId'
+    post:
+      tags: [Messages]
+      operationId: saveMessage
+      summary: Save a message to my notes
+      description: Copies the message, with its files, into the user's direct conversation with themselves, which is started if needed. The copy stays when the original is edited, unsent or removed. Each call makes another copy.
+      responses:
+        '201':
+          description: The copy, in the user's own conversation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageView' }
+        '400': { $ref: '#/components/responses/BadSocketId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: The message was unsent, or is in the user's notes already.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /conversations/{conversation}/messages/{message}/reactions:
     parameters:
       - $ref: '#/components/parameters/Conversation'
@@ -1209,7 +1234,7 @@ components:
 
     Message:
       type: object
-      required: [id, conversation_id, sender_type, sender_id, type, body, is_encrypted, data, reply_to_id, edited_at, unsent_at, removed_at, created_at, updated_at]
+      required: [id, conversation_id, sender_type, sender_id, type, body, is_encrypted, data, reply_to_id, saved_from, edited_at, unsent_at, removed_at, created_at, updated_at]
       properties:
         id: { type: integer, format: int64 }
         conversation_id: { type: integer, format: int64 }
@@ -1230,6 +1255,9 @@ components:
           description: The message this one replies to, or `null`. Stays set when that message is unsent.
           type: [integer, 'null']
           format: int64
+        saved_from:
+          description: Where the message was copied from, when the user saved it to their notes, or `null`.
+          oneOf: [{ $ref: '#/components/schemas/SavedFrom' }, { type: 'null' }]
         edited_at:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         unsent_at:
@@ -1245,7 +1273,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/Message'
         - type: object
-          required: [sender_details, reactions, flagged, attachments, reply_count, reply_to, pinned, mentions]
+          required: [sender_details, reactions, flagged, attachments, reply_count, reply_to, pinned, mentions, saved_from_details]
           properties:
             sender_details:
               description: What the `ParticipantDetails` hook returns for the sender, or `null`.
@@ -1273,6 +1301,19 @@ components:
               description: Who the message mentions, in the order they were mentioned. Empty once unsent.
               type: array
               items: { $ref: '#/components/schemas/ParticipantRef' }
+            saved_from_details:
+              description: What the `ParticipantDetails` hook returns for the sender in `saved_from`, or `null`.
+
+    SavedFrom:
+      description: The message a saved copy was made from. It may have changed since, and the user may no longer be in its conversation.
+      type: object
+      required: [conversation_id, message_id, sender_type, sender_id, sent_at]
+      properties:
+        conversation_id: { type: integer, format: int64 }
+        message_id: { type: integer, format: int64 }
+        sender_type: { type: string }
+        sender_id: { type: string, description: "The sender's id within their kind, always a string." }
+        sent_at: { $ref: '#/components/schemas/Timestamp' }
 
     AttachmentView:
       type: object

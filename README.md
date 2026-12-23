@@ -121,6 +121,9 @@ mine.unsend(&alice).await?;            // empties it for everyone, keeps its pla
 message.delete_for(&bob).await?;
 message.restore_for(&bob).await?;   // undo
 
+// Save to notes: a copy, files included, in Bob's conversation with himself
+let copy = message.save_to_notes(&bob).await?;    // copy.saved_from says where it came from
+
 // Flagging: one report per person, optional reason, not on your own messages
 message.flag(&bob, Some("spam")).await?;
 message.unflag(&bob).await?;
@@ -517,6 +520,7 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 | POST | `/conversations/{id}/messages/{message}/unsend` | Unsend my message for everyone |
 | DELETE | `/conversations/{id}/messages/{message}` | Delete the message for me only |
 | POST | `/conversations/{id}/messages/{message}/restore` | Undo a delete for me |
+| POST | `/conversations/{id}/messages/{message}/save` | Copy the message, with its files, into my conversation with myself; returns the copy, with `saved_from` and `saved_from_details` |
 | POST / DELETE | `/conversations/{id}/messages/{message}/flag` | Flag (optional `reason`, up to 500 characters) / withdraw my flag |
 
 [`openapi.yaml`](openapi.yaml) describes every route, its inputs, responses and errors as an OpenAPI 3.1 spec, ready for Swagger UI, Redoc or a client generator. Set its server URL to wherever you mount the routes.

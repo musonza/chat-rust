@@ -117,6 +117,13 @@ async fn sending_is_rate_limited_per_person(app: Application) -> laravel::Result
         .await
         .assert_status(429);
 
+    // Saving a message to one's notes writes one too.
+    let sent = app.get(&messages).acting_as(&users[0]).await.json()[0]["id"].clone();
+    app.post(format!("{messages}/{sent}/save"))
+        .acting_as(&users[0])
+        .await
+        .assert_status(429);
+
     // Someone else has their own allowance.
     app.post(&messages)
         .acting_as(&users[1])

@@ -40,9 +40,10 @@ It needs Docker and a few tools, which the script lists, and runs:
   database driver: migrations, a first conversation, the JSON routes and live
   updates
 
-Every line of the summary must say `ok`. Keep it: it starts with the commit
-and has the checksum of the package. Attach `summary.txt` to the GitHub
-release. The full tests on GitHub (the `full tests` label) run most of the
+Each run writes a `summary.txt` in a folder of its own, with the commit and the
+checksum of the package. It must be a full run and end with
+`== ok: every check passed on <commit>`. A run of only some parts says
+`partial run`, and never counts. Attach the summary to the GitHub release. The full tests on GitHub (the `full tests` label) run most of the
 same checks. When GitHub can't run them, say that, and point to the summary
 instead. Never describe a check that didn't run as passed.
 

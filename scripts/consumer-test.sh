@@ -4,8 +4,10 @@
 # Then runs the migrations, a first conversation in Rust, and one over the
 # JSON routes and Reverb.
 #
-#   scripts/consumer-test.sh <file.crate> sqlite
-#   scripts/consumer-test.sh <file.crate> postgres|mysql <url of an empty database>
+#   scripts/consumer-test.sh <file.crate> <commit> sqlite
+#   scripts/consumer-test.sh <file.crate> <commit> postgres|mysql <url of an empty database>
+#
+# Stops when the crate wasn't packaged from <commit>, a full commit id.
 #
 # It proves the package is complete and builds against the newest versions of
 # its dependencies. It is not an install from crates.io: Cargo takes the crate
@@ -14,7 +16,8 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 crate=$(realpath "$1")
-driver=$2
+commit=$2
+driver=$3
 work=$(mktemp -d)
 pids=()
 
@@ -26,7 +29,7 @@ trap cleanup EXIT
 
 case $driver in
     sqlite) url="sqlite://$work/app/storage/app/database.sqlite?mode=rwc" ;;
-    postgres | mysql) url=$3 ;;
+    postgres | mysql) url=$4 ;;
     *) echo "The driver is sqlite, postgres or mysql." >&2; exit 1 ;;
 esac
 
@@ -34,9 +37,15 @@ git clone --quiet --depth 1 https://github.com/laravel/rust "$work/app"
 echo "Skeleton: $(git -C "$work/app" rev-parse HEAD)"
 mkdir "$work/crate"
 tar xzf "$crate" -C "$work/crate" --strip-components 1
-echo "Crate: $(sha256sum "$crate" | cut -d' ' -f1), from $(python3 -I -c '
+echo "Crate: $(sha256sum "$crate" | cut -d' ' -f1)"
+python3 -I - "$work/crate/.cargo_vcs_info.json" "$commit" <<'PYTHON'
 import json, sys
-print(json.load(open(sys.argv[1]))["git"]["sha1"])' "$work/crate/.cargo_vcs_info.json")"
+
+git = json.load(open(sys.argv[1]))["git"]
+if git["sha1"] != sys.argv[2] or git.get("dirty"):
+    sys.exit(f"The crate is from {git}, not from {sys.argv[2]}")
+print("Packaged from", git["sha1"])
+PYTHON
 
 cd "$work/app"
 python3 -I - "$driver" "$url" "$work/crate" <<'PYTHON'
@@ -167,13 +176,13 @@ app=$CARGO_TARGET_DIR/debug/laravel-rust-skeleton
 
 "$app" key:generate
 "$app" migrate
-"$app" reverb:start >"$work/reverb.log" 2>&1 & pids+=($!)
+"$app" reverb:start --host 127.0.0.1 >"$work/reverb.log" 2>&1 & pids+=($!)
 sleep 2
 "$app" chat:try
-"$app" serve --port 8123 >"$work/serve.log" 2>&1 & pids+=($!)
+"$app" serve --host 127.0.0.1 --port 8123 >"$work/serve.log" 2>&1 & pids+=($!)
 "$app" queue:work >"$work/queue.log" 2>&1 & pids+=($!)
 sleep 2
-if ! node "$here/consumer-test.mjs" http://localhost:8123 ws://localhost:8080 test-key; then
+if ! node "$here/consumer-test.mjs" http://127.0.0.1:8123 ws://127.0.0.1:8080 test-key; then
     tail -n 50 "$work"/*.log
     exit 1
 fi

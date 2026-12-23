@@ -265,3 +265,71 @@ async fn unread_counts_stop_at_one_hundred(_app: Application) -> laravel::Result
 
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn unread_counts_are_right_across_many_conversations(
+    _app: Application,
+) -> laravel::Result<()> {
+    let (me, other) = (user(1), user(2));
+    let mut expected = Vec::new();
+
+    // More conversations than are counted at once, each with its own mix.
+    for number in 0..30_u64 {
+        let mut group = NewConversation::group([me.clone(), other.clone()])
+            .start()
+            .await?;
+        let mut unread = 0;
+        let mut mentions = 0;
+
+        if number % 5 != 0 {
+            group.send(&other, "seen").await?;
+            match number % 3 {
+                0 => group.mark_read(&me).await?,
+                1 => group.clear(&me).await?,
+                _ => {
+                    group.send(&me, "mine").await?;
+                }
+            }
+            for index in 0..number % 7 {
+                let mut message = OutgoingMessage::text("new");
+                if index % 2 == 0 {
+                    message = message.mention(&me);
+                }
+                let mut sent = group.send(&other, message).await?;
+                match (number + index) % 4 {
+                    0 => sent.unsend(&other).await?,
+                    1 => {
+                        sent.delete_for(&me).await?;
+                    }
+                    _ => {
+                        unread += 1;
+                        mentions += i64::from(index % 2 == 0);
+                    }
+                }
+            }
+        }
+        expected.push((group.id, unread, mentions));
+    }
+
+    let entries = inbox(
+        &me,
+        InboxOptions {
+            limit: 100,
+            ..Default::default()
+        },
+    )
+    .await?;
+    let mut counts: Vec<_> = entries
+        .iter()
+        .map(|e| (e.conversation.id, e.unread_count, e.unread_mention_count))
+        .collect();
+    counts.sort_unstable();
+
+    assert_eq!(counts, expected);
+    assert_eq!(
+        total_unread(&me).await?,
+        expected.iter().map(|(_, unread, _)| unread).sum::<i64>()
+    );
+
+    Ok(())
+}

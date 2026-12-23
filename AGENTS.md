@@ -50,7 +50,7 @@
 - Bodies may be encrypted at rest. Any code that loads messages with its own query must call `Message::decrypt` or `Message::decrypt_all` before reading `body`.
 - Check `data` from callers with `ChatConfig::check_data_size` before storing it.
 - Drop NUL characters from text that is stored or searched (`crate::text::without_nul`); PostgreSQL refuses them.
-- Unread counts stop at `MAX_UNREAD_COUNT` everywhere. `unread_counts` in `src/inbox.rs` explains why its query is written the way it is; time any change to it on Postgres with long backlogs.
+- Unread counts stop at `MAX_UNREAD_COUNT` everywhere. `unread_counts` in `src/inbox.rs` explains why its query is written the way it is; time any change to it on Postgres with long backlogs. MySQL and MariaDB have a version of their own, `unread_counts_mysql`: they use an index range only for a bound given as a value, not one from an outer query.
 - Every list that can grow has a limit and a way to the next page. Page by id where the order is the id, and by a cursor from `src/cursor.rs` where it isn't: rows move, so a cursor holds the sort values, not just an id.
 - Queries that take the newest rows of one conversation bind their limit (`LIMIT {limit}` in `Sql`). The query builder writes it into the SQL, and PostgreSQL then reuses a plan that reads the whole conversation; see `Conversation::messages_as`. To check a query, set `plan_cache_mode = force_generic_plan`.
 - `NotifyUnread` runs once for the whole group, then queues itself with `membership_ids` for each batch. Load what members share once per batch, not per member.

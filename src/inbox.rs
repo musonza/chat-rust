@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use laravel::db::{self, Condition};
+use laravel::db::{self, Condition, Driver};
 use serde::Serialize;
 
 use crate::tables::{self, Sql, prefixed};
@@ -70,7 +70,7 @@ struct UnreadRow {
 
 /// `who`'s conversations, the ones they pinned first, then by most recent
 /// activity, each with its unread and unread-mention counts, which stop at
-/// [`MAX_UNREAD_COUNT`]. At most four queries, however many conversations
+/// [`MAX_UNREAD_COUNT`]. A handful of queries, however many conversations
 /// there are.
 pub async fn inbox(
     who: &impl Messageable,
@@ -190,11 +190,15 @@ async fn unread_counts(
         return Ok(HashMap::new());
     }
 
-    // The query says 100 where it reaches the limit.
+    // The queries say 100 where they reach the limit.
     const { assert!(MAX_UNREAD_COUNT == 100) };
     let last = MAX_UNREAD_COUNT as i64 - 1;
     let who = who.participant_ref();
     let (kind, id) = (who.kind.as_str(), who.id.as_str());
+
+    if let Driver::MySql | Driver::MariaDb = tables::connection()?.driver() {
+        return unread_counts_mysql(kind, id, memberships).await;
+    }
 
     let rows = Sql::new(
         "SELECT p.conversation_id AS conversation_id,
@@ -261,4 +265,85 @@ async fn unread_counts(
         .into_iter()
         .map(|row| (row.conversation_id, (row.unread, row.mentions)))
         .collect())
+}
+
+#[derive(Debug, db::FromRow)]
+struct BehindRow {
+    conversation_id: i64,
+    seen: i64,
+}
+
+/// How many conversations one query counts on MySQL.
+const COUNTED_AT_ONCE: usize = 25;
+
+/// [`unread_counts`] on MySQL and MariaDB, which use an index range only for
+/// a bound they know beforehand. With each membership's read position taken
+/// from the outer query, they read every conversation from its first message.
+/// So this looks the positions up first, and then counts each conversation
+/// with its own as a plain value. Conversations read to the end, usually
+/// most of them, are left out of the second step, and of the result.
+async fn unread_counts_mysql(
+    kind: &str,
+    id: &str,
+    memberships: Vec<i64>,
+) -> laravel::Result<HashMap<i64, (i64, i64)>> {
+    let behind = Sql::new(
+        "SELECT * FROM (
+            SELECT p.conversation_id AS conversation_id,
+                   GREATEST(COALESCE(p.last_read_message_id, 0),
+                            COALESCE(p.cleared_through_message_id, 0)) AS seen,
+                   (SELECT m.id FROM chat_messages m
+                    WHERE m.conversation_id = p.conversation_id
+                    ORDER BY m.conversation_id DESC, m.id DESC
+                    LIMIT 1) AS newest
+            FROM chat_participants p
+            WHERE p.id IN ({...memberships})) positions
+         WHERE newest > seen",
+    )
+    .bind_list("memberships", memberships)
+    .query()?
+    .select_as::<BehindRow>()
+    .await?;
+
+    let mut counts = HashMap::with_capacity(behind.len());
+    for chunk in behind.chunks(COUNTED_AT_ONCE) {
+        let selects = chunk.iter().map(|row| {
+            Sql::new(
+                "SELECT CAST({conversation} AS SIGNED) AS conversation_id,
+                        (SELECT COUNT(*) FROM (
+                            SELECT 1 FROM chat_messages m
+                            WHERE m.conversation_id = {conversation}
+                              AND m.id > {seen}
+                              AND m.unsent_at IS NULL
+                              AND NOT (m.sender_type = {kind} AND m.sender_id = {id})
+                              AND m.id NOT IN (
+                                SELECT d.message_id FROM chat_message_deletions d
+                                WHERE d.messageable_type = {kind} AND d.messageable_id = {id})
+                            LIMIT 100) counted) AS unread,
+                        (SELECT COUNT(*) FROM (
+                            SELECT 1 FROM chat_mentions x JOIN chat_messages m ON m.id = x.message_id
+                            WHERE x.messageable_type = {kind} AND x.messageable_id = {id}
+                              AND x.conversation_id = {conversation}
+                              AND x.message_id > {seen}
+                              AND m.conversation_id = {conversation}
+                              AND m.unsent_at IS NULL
+                              AND NOT (m.sender_type = {kind} AND m.sender_id = {id})
+                              AND m.id NOT IN (
+                                SELECT d.message_id FROM chat_message_deletions d
+                                WHERE d.messageable_type = {kind} AND d.messageable_id = {id})
+                            LIMIT 100) counted) AS mentions",
+            )
+            .bind("conversation", row.conversation_id)
+            .bind("seen", row.seen)
+            .bind("kind", kind)
+            .bind("id", id)
+        });
+        let rows = Sql::union_all(selects)?.select_as::<UnreadRow>().await?;
+        counts.extend(
+            rows.into_iter()
+                .map(|row| (row.conversation_id, (row.unread, row.mentions))),
+        );
+    }
+
+    Ok(counts)
 }

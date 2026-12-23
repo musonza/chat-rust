@@ -205,9 +205,17 @@ impl<'a> Sql<'a> {
     /// The query, on the package's connection.
     #[track_caller]
     pub(crate) fn query(self) -> laravel::Result<Query<'static>> {
+        Self::union_all([self])
+    }
+
+    /// One query for the rows of all of these, on the package's connection.
+    #[track_caller]
+    pub(crate) fn union_all(
+        selects: impl IntoIterator<Item = Self>,
+    ) -> laravel::Result<Query<'static>> {
         let connection = connection()?;
         let numbered = connection.driver() == Driver::Postgres;
-        let (sql, values) = self.compile(numbered)?;
+        let (sql, values) = Self::compile_all(selects, numbered)?;
 
         Ok(values
             .into_iter()
@@ -215,10 +223,30 @@ impl<'a> Sql<'a> {
     }
 
     /// The SQL with a placeholder for each value, and the values in order.
-    fn compile(&self, numbered: bool) -> laravel::Result<(String, Vec<Value<'a>>)> {
-        let template = with_prefix(self.template);
-        let mut sql = String::with_capacity(template.len());
+    fn compile_all(
+        selects: impl IntoIterator<Item = Self>,
+        numbered: bool,
+    ) -> laravel::Result<(String, Vec<Value<'a>>)> {
+        let mut sql = String::new();
         let mut bound = Vec::new();
+
+        for select in selects {
+            if !sql.is_empty() {
+                sql.push_str(" UNION ALL ");
+            }
+            select.compile(numbered, &mut sql, &mut bound)?;
+        }
+
+        Ok((sql, bound))
+    }
+
+    fn compile(
+        &self,
+        numbered: bool,
+        sql: &mut String,
+        bound: &mut Vec<Value<'a>>,
+    ) -> laravel::Result<()> {
+        let template = with_prefix(self.template);
         let mut rest = &*template;
 
         while let Some((before, after)) = rest.split_once('{') {
@@ -251,7 +279,7 @@ impl<'a> Sql<'a> {
         }
         sql.push_str(rest);
 
-        Ok((sql, bound))
+        Ok(())
     }
 }
 
@@ -277,22 +305,33 @@ mod tests {
 
     #[test]
     fn values_become_placeholders_in_order() {
-        let sql = Sql::new("a = {id} AND b IN ({...ids}) AND c = {id}")
-            .bind("id", 7_i64)
-            .bind_list("ids", [1_i64, 2]);
+        let sql = || {
+            Sql::new("a = {id} AND b IN ({...ids}) AND c = {id}")
+                .bind("id", 7_i64)
+                .bind_list("ids", [1_i64, 2])
+        };
 
-        let (numbered, values) = sql.compile(true).unwrap();
+        let (numbered, values) = Sql::compile_all([sql()], true).unwrap();
         assert_eq!(numbered, "a = $1 AND b IN ($2, $3) AND c = $4");
         assert_eq!(values.len(), 4);
 
-        let (plain, _) = sql.compile(false).unwrap();
+        let (plain, _) = Sql::compile_all([sql()], false).unwrap();
         assert_eq!(plain, "a = ? AND b IN (?, ?) AND c = ?");
     }
 
     #[test]
+    fn a_union_keeps_counting_its_placeholders() {
+        let select = |id: i64| Sql::new("SELECT {id}").bind("id", id);
+
+        let (sql, values) = Sql::compile_all([select(1), select(2)], true).unwrap();
+        assert_eq!(sql, "SELECT $1 UNION ALL SELECT $2");
+        assert_eq!(values.len(), 2);
+    }
+
+    #[test]
     fn missing_values_and_empty_lists_are_errors() {
-        assert!(Sql::new("a = {id}").compile(true).is_err());
+        assert!(Sql::compile_all([Sql::new("a = {id}")], true).is_err());
         let empty = Sql::new("a IN ({...ids})").bind_list("ids", Vec::<i64>::new());
-        assert!(empty.compile(true).is_err());
+        assert!(Sql::compile_all([empty], true).is_err());
     }
 }

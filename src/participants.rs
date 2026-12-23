@@ -51,8 +51,12 @@
 //!
 //! People can disappear from the app after they joined. The
 //! `chat:missing-participants` console command lists the members of
-//! conversations their resolver no longer finds.
+//! conversations their resolver no longer finds, and
+//! `chat:clean-up-participants` removes them from their groups or makes them
+//! anonymous. [`anonymize`] does the latter for people you name.
 
+mod anonymize;
+mod clean_up;
 mod missing;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -69,6 +73,8 @@ use crate::models::Participant;
 use crate::tables::{self, prefixed};
 use crate::{Bots, ChatConfig, ChatError, ParticipantId, ParticipantRef};
 
+pub use anonymize::{ANONYMIZED_KIND, anonymize};
+pub(crate) use clean_up::CleanUpParticipants;
 pub(crate) use missing::MissingParticipants;
 
 /// What a resolver found: each id that exists, with its details, such as

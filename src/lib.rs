@@ -89,7 +89,8 @@ impl ServiceProvider for ChatServiceProvider {
     /// Adds the migrations, and binds [`NoDetails`] as the
     /// [`ParticipantDetails`] hook. The application replaces it by binding
     /// its own in `with_services`, which runs after providers. Also adds the
-    /// `chat:missing-participants` console command.
+    /// `chat:missing-participants` and `chat:clean-up-participants` console
+    /// commands.
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
         app.instance_as::<dyn ParticipantDetails>(std::sync::Arc::new(NoDetails));
@@ -110,7 +111,9 @@ impl ServiceProvider for ChatServiceProvider {
         // Bind the notifier slot even when the application sets none.
         app.builder::<UnreadNotifications>();
         app.events().listen(notifications::on_message_sent);
-        app.commands().add::<participants::MissingParticipants>();
+        app.commands()
+            .add::<participants::MissingParticipants>()
+            .add::<participants::CleanUpParticipants>();
     }
 
     /// Refuses to start with an unknown `CHAT_MEMBER_REMOVAL` value, a

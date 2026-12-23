@@ -189,18 +189,19 @@ impl IndexAllMessages {
     }
 }
 
-/// Queues [`IndexMessages`] for a message that just changed, when the
-/// application has an engine. The change is already saved, so a failure is
-/// reported rather than returned, which would also skip other listeners.
-async fn changed(engine: &RegisteredEngine, message_id: i64) -> laravel::Result<()> {
-    if engine.enabled()?.is_none() {
+/// Queues [`IndexMessages`] for messages that just changed, at most a few
+/// hundred, when the application has an engine. The change is already saved,
+/// so a failure is reported rather than returned, which would also skip other
+/// listeners.
+pub(crate) async fn changed(
+    engine: &RegisteredEngine,
+    message_ids: Vec<i64>,
+) -> laravel::Result<()> {
+    if engine.enabled()?.is_none() || message_ids.is_empty() {
         return Ok(());
     }
 
-    let job = IndexMessages {
-        message_ids: vec![message_id],
-    };
-    if let Err(error) = laravel::queue::dispatch(job).await {
+    if let Err(error) = laravel::queue::dispatch(IndexMessages { message_ids }).await {
         laravel::report(error);
     }
 
@@ -211,26 +212,26 @@ pub(crate) async fn on_message_sent(
     event: Event<MessageSent>,
     engine: Inject<RegisteredEngine>,
 ) -> laravel::Result<()> {
-    changed(&engine, event.message_id).await
+    changed(&engine, vec![event.message_id]).await
 }
 
 pub(crate) async fn on_message_edited(
     event: Event<MessageEdited>,
     engine: Inject<RegisteredEngine>,
 ) -> laravel::Result<()> {
-    changed(&engine, event.message_id).await
+    changed(&engine, vec![event.message_id]).await
 }
 
 pub(crate) async fn on_message_unsent(
     event: Event<MessageUnsent>,
     engine: Inject<RegisteredEngine>,
 ) -> laravel::Result<()> {
-    changed(&engine, event.message_id).await
+    changed(&engine, vec![event.message_id]).await
 }
 
 pub(crate) async fn on_message_removed(
     event: Event<MessageRemoved>,
     engine: Inject<RegisteredEngine>,
 ) -> laravel::Result<()> {
-    changed(&engine, event.message_id).await
+    changed(&engine, vec![event.message_id]).await
 }

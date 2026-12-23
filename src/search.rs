@@ -35,7 +35,8 @@ pub(crate) use engine::{RegisteredEngine, check_engine};
 pub use framework::LaravelSearch;
 pub use indexing::{IndexAllMessages, IndexMessages};
 pub(crate) use indexing::{
-    on_message_edited, on_message_removed, on_message_sent, on_message_unsent,
+    changed as messages_changed, on_message_edited, on_message_removed, on_message_sent,
+    on_message_unsent,
 };
 
 /// The most words a search matches on MySQL and SQLite; later words are

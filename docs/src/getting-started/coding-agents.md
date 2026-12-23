@@ -35,6 +35,7 @@ Chat uses `musonza-chat` on `laravel-rust`. Both are new, and their APIs differ 
 - Go through the crate's methods (`Conversation::send`, `mark_read`, `add_participants_as` and so on). Never write to the `chat_*` tables directly: that skips the membership checks, events and broadcasts.
 - A participant is a kind and an id. Keep each model's `kind` string (such as `"user"`) forever: it is stored on every row.
 - `ParticipantId` is text. Parse it to get a key back: `User::find(who.id.parse::<i64>()?)`.
+- When someone deletes their account, call `participants::anonymize` from a queued job. It can't be undone. Show participants of the kind `anonymized` as a deleted user.
 - Methods ending in `_as` check that the person may do it. `add_participants`, `remove_participants`, `update_details`, `set_role_unchecked` and `Message::remove` check nothing, so call them only from trusted code or after your own check.
 - `Conversation::send` needs a `mut` conversation, and the sender must be a member.
 - Start direct conversations with `Conversation::find_or_start_direct`. Give groups `.created_by(&user)`, or they have no admin and nobody can rename them.

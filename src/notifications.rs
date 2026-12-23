@@ -32,7 +32,8 @@
 //! One notification covers everything unread, so a burst of messages leads
 //! to one notification, not one per message; the next comes only after
 //! newer messages arrive. Nobody is notified about their own messages,
-//! registered bots are never notified, and members who
+//! registered bots and [anonymized](crate::participants::anonymize) people
+//! are never notified, and members who
 //! [muted](crate::Conversation::mute) the conversation are notified only
 //! about messages that [mention](crate::OutgoingMessage::mention) them.
 //!
@@ -56,6 +57,7 @@ use laravel::time::SignedDuration;
 use crate::bots::Bots;
 use crate::events::MessageSent;
 use crate::models::{Conversation, Message, Participant};
+use crate::participants::ANONYMIZED_KIND;
 use crate::tables::{self, Sql, prefixed};
 use crate::{ChatConfig, DetailsMap, MAX_UNREAD_COUNT, ParticipantRef, participant_details};
 
@@ -389,7 +391,9 @@ impl NotifyUnread {
         }
 
         let mut members = due.get().await?;
-        members.retain(|member| !bots.is_bot(&member.who()));
+        members.retain(|member| {
+            member.messageable_type != ANONYMIZED_KIND && !bots.is_bot(&member.who())
+        });
         let batch = Batch::load(&conversation, &members).await?;
         let mut failure = None;
 

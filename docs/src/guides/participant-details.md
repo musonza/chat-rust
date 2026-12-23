@@ -125,9 +125,48 @@ laravel chat:missing-participants
 Participants checked: 3. Not found: 2.
 ```
 
-The name comes from their snapshot. The command only lists people; what to do about them is up to you. `--kind user` checks one kind, `--json` writes the list as JSON (with the whole snapshot as `meta`), and `--batch-size` sets how many ids a resolver gets at a time (500 unless you say otherwise, 1,000 at most).
+The name comes from their snapshot. This command only lists people; the next section has the one that changes something. `--kind user` checks one kind, `--json` writes the list as JSON (with the whole snapshot as `meta`), and `--batch-size` sets how many ids a resolver gets at a time (500 unless you say otherwise, 1,000 at most).
 
 It asks the resolvers past `cached(..)`, so someone deleted a minute ago is listed too. A resolver of your own that keeps a cache can do the same by implementing `ParticipantResolver::resolve_uncached`. When a resolver fails, nobody it was asked about is listed, also with `fail_open`; the command says so, goes on with the other kinds and exits with status 1. Kinds without a resolver are counted but not checked, and registered bots are left out. People who are no longer in any conversation, but whose messages remain, aren't checked.
+
+### Cleaning them up
+
+Look at the list first: a resolver with a bug, or one that leaves out people who are only suspended, makes them look deleted. Then choose what happens to them:
+
+```sh
+laravel chat:clean-up-participants --remove
+laravel chat:clean-up-participants --anonymize
+```
+
+| | `--remove` | `--anonymize` |
+|---|---|---|
+| Groups | They leave, and `ParticipantsLeft` is sent | They stay a member, as nobody in particular |
+| Direct conversations | Unchanged, since those always keep both people | They stay the other person, as nobody in particular |
+| Their messages, reactions, mentions, pins and flags | Still under their id | Under the new, random id |
+| Their name snapshot and membership settings | Deleted with the memberships | Deleted |
+| When they were last seen | Kept | Deleted |
+| Can be undone | By adding them again | No |
+
+Both show who it is about and ask first. `--force` skips the question, for a scheduled run. When more than 100 people would be cleaned up, nothing changes, because that many can also mean that a resolver is wrong; `--max 500` raises the limit. `--kind` and `--batch-size` work as above, and people whose resolver failed are left alone. The command exits with status 1 when it changed nothing because of the question or the limit, and when a resolver failed.
+
+Someone anonymized becomes a participant of the kind `anonymized` with a random id, the same one everywhere, so a conversation still reads as one between the same people. They have no details, so show a label of your own for that kind, or register a resolver that names them all:
+
+```rust
+app.chat_participants().kind("anonymized", |ids: Vec<ParticipantId>| async move {
+    Ok(ids
+        .into_iter()
+        .map(|id| (id, json!({ "name": "Deleted user" })))
+        .collect::<Resolved>())
+});
+```
+
+Anonymizing doesn't read what people wrote. Message text and `data`, files, conversation names and the reasons given with flags stay, even where they name someone. Backups, logs and your own tables are also yours to deal with.
+
+People who already left every conversation aren't found by either command, and `--remove` makes that so for people who were only in groups. If their messages should become anonymous too, use `--anonymize` instead of `--remove`, not after it. To do it as soon as someone deletes their account, whatever conversations they are in or have left, call it from your own code, in a queued job because it reads the whole messages table:
+
+```rust
+musonza_chat::participants::anonymize(&[ParticipantRef::new("user", user_id)]).await?;
+```
 
 ## The details hook
 

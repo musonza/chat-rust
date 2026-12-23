@@ -56,6 +56,14 @@ Each new `laravel-rust` minor version means a new minor version here.
   conversations that their kind's resolver no longer finds, such as deleted
   users. It changes nothing. It asks past `cached(..)`, through the new
   `ParticipantResolver::resolve_uncached`.
+- The `chat:clean-up-participants` console command cleans up the people that
+  `chat:missing-participants` lists. `--remove` takes them out of their
+  groups; `--anonymize` replaces them everywhere, messages included, with a
+  random id of the kind `anonymized`, and deletes their snapshots, settings
+  and last seen. It asks first unless given `--force`, and changes nothing
+  when there are more than `--max` people (100).
+  `participants::anonymize` does the same for people an app names, such as
+  someone who just deleted their account.
 - The HTTP routes take participants of any kind. `participant_ids` and
   `mentions` accept `{ "kind": "contact", "id": "c_81f2" }` next to plain ids
   (still of the user's own kind), and the routes that remove a member or set

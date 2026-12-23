@@ -1,5 +1,6 @@
-//! `chat:missing-participants`, which lists stored participants the app can
-//! no longer find. It only reads.
+//! Finding stored participants the app can no longer find, and
+//! `chat:missing-participants`, which lists them. This only reads;
+//! `clean_up.rs` has the command that changes something.
 
 use std::collections::HashMap;
 
@@ -7,7 +8,7 @@ use laravel::console::{Console, clap};
 use laravel::db;
 use serde::Serialize;
 
-use super::ParticipantResolver;
+use super::{ANONYMIZED_KIND, ParticipantResolver};
 use crate::models::Participant;
 use crate::tables::{self, prefixed};
 use crate::{Bots, ParticipantId, ParticipantRef};
@@ -36,9 +37,9 @@ pub(crate) struct MissingParticipants {
 
 /// A stored participant no resolver finds.
 #[derive(Serialize)]
-struct Missing {
-    kind: String,
-    id: ParticipantId,
+pub(super) struct Missing {
+    pub(super) kind: String,
+    pub(super) id: ParticipantId,
     /// How many conversations they are a member of.
     conversations: i64,
     /// The snapshot from the last conversation they joined.
@@ -46,6 +47,10 @@ struct Missing {
 }
 
 impl Missing {
+    pub(super) fn who(&self) -> ParticipantRef {
+        ParticipantRef::new(self.kind.as_str(), &self.id)
+    }
+
     /// The name in their snapshot, safe to print to a terminal.
     fn name(&self) -> String {
         self.meta
@@ -61,87 +66,16 @@ impl Missing {
 #[laravel::console::command]
 impl MissingParticipants {
     async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
-        let kinds = super::kinds().await?;
-        if kinds.is_empty() {
-            return Err(laravel::abort_with(
-                500,
-                "No participant resolvers are registered, so there is nothing to check against. \
-                 Register them with `app.chat_participants().kind(..)`.",
-            ));
-        }
-        let bots = laravel::resolve::<Bots>().await?;
-
-        let stored = match &self.kind {
-            Some(kind) => vec![kind.clone()],
-            None => stored_kinds().await?,
-        };
-        let mut missing = Vec::new();
-        let mut checked = 0;
-        let mut failed = false;
-
-        for kind in stored {
-            let resolver = kinds.resolver(&kind);
-            let mut without_resolver = 0;
-            let mut after = None;
-
-            loop {
-                let page = stored_ids(&kind, after.as_ref(), self.batch_size).await?;
-                let is_last = (page.len() as u64) < self.batch_size;
-                after = page.last().cloned();
-
-                // Registered bots need no resolver.
-                let ids: Vec<ParticipantId> = page
-                    .into_iter()
-                    .filter(|id| !bots.is_bot(&ParticipantRef::new(kind.as_str(), id)))
-                    .collect();
-
-                match &resolver {
-                    None => without_resolver += ids.len(),
-                    Some(_) if ids.is_empty() => {}
-                    Some(resolver) => match not_found(resolver.as_ref(), &kind, &ids).await {
-                        Ok(gone) => {
-                            checked += ids.len();
-                            missing.extend(describe(&kind, gone).await?);
-                        }
-                        Err(error) => {
-                            // Whoever it was asked about may well exist, also
-                            // for a kind that fails open.
-                            laravel::report(error);
-                            console.error(format!(
-                                "The resolver for `{kind}` failed, so not all of its participants were checked."
-                            ));
-                            failed = true;
-                            break;
-                        }
-                    },
-                }
-
-                if is_last {
-                    break;
-                }
-            }
-
-            if without_resolver > 0 {
-                console.warn(format!(
-                    "Not checked: {without_resolver} of kind `{kind}`, which has no resolver."
-                ));
-            }
-        }
+        let Found {
+            missing,
+            checked,
+            failed,
+        } = find(self.kind.as_deref(), self.batch_size, console).await?;
 
         if self.json {
             console.line(serde_json::to_string_pretty(&missing)?);
         } else if !missing.is_empty() {
-            console.table(
-                ["Kind", "Id", "Name", "Conversations"],
-                missing.iter().map(|who| {
-                    [
-                        who.kind.clone(),
-                        who.id.to_string(),
-                        who.name(),
-                        who.conversations.to_string(),
-                    ]
-                }),
-            );
+            print_table(&missing, console);
         }
         console.info(format!(
             "Participants checked: {checked}. Not found: {}.",
@@ -150,6 +84,112 @@ impl MissingParticipants {
 
         Ok(u8::from(failed))
     }
+}
+
+/// Lists `missing` for a person to read.
+pub(super) fn print_table(missing: &[Missing], console: &mut Console) {
+    console.table(
+        ["Kind", "Id", "Name", "Conversations"],
+        missing.iter().map(|who| {
+            [
+                who.kind.clone(),
+                who.id.to_string(),
+                who.name(),
+                who.conversations.to_string(),
+            ]
+        }),
+    );
+}
+
+/// What [`find`] found.
+pub(super) struct Found {
+    pub(super) missing: Vec<Missing>,
+    /// How many participants a resolver was asked about.
+    pub(super) checked: usize,
+    /// Whether a resolver failed, so that some weren't checked.
+    pub(super) failed: bool,
+}
+
+/// Asks the resolvers about every member of a conversation, or those of one
+/// `kind`, `batch_size` at a time. Tells `console` about kinds that couldn't
+/// be checked.
+pub(super) async fn find(
+    kind: Option<&str>,
+    batch_size: u64,
+    console: &mut Console,
+) -> laravel::Result<Found> {
+    let kinds = super::kinds().await?;
+    if kinds.is_empty() {
+        return Err(laravel::abort_with(
+            500,
+            "No participant resolvers are registered, so there is nothing to check against. \
+             Register them with `app.chat_participants().kind(..)`.",
+        ));
+    }
+    let bots = laravel::resolve::<Bots>().await?;
+
+    let stored = match kind {
+        Some(kind) => vec![kind.to_owned()],
+        None => stored_kinds().await?,
+    };
+    let mut missing = Vec::new();
+    let mut checked = 0;
+    let mut failed = false;
+
+    for kind in stored {
+        let resolver = kinds.resolver(&kind);
+        let mut without_resolver = 0;
+        let mut after = None;
+
+        loop {
+            let page = stored_ids(&kind, after.as_ref(), batch_size).await?;
+            let is_last = (page.len() as u64) < batch_size;
+            after = page.last().cloned();
+
+            // Registered bots need no resolver.
+            let ids: Vec<ParticipantId> = page
+                .into_iter()
+                .filter(|id| !bots.is_bot(&ParticipantRef::new(kind.as_str(), id)))
+                .collect();
+
+            match &resolver {
+                None => without_resolver += ids.len(),
+                Some(_) if ids.is_empty() => {}
+                Some(resolver) => match not_found(resolver.as_ref(), &kind, &ids).await {
+                    Ok(gone) => {
+                        checked += ids.len();
+                        missing.extend(describe(&kind, gone).await?);
+                    }
+                    Err(error) => {
+                        // Whoever it was asked about may well exist, also
+                        // for a kind that fails open.
+                        laravel::report(error);
+                        console.error(format!(
+                            "The resolver for `{kind}` failed, so not all of its participants were checked."
+                        ));
+                        failed = true;
+                        break;
+                    }
+                },
+            }
+
+            if is_last {
+                break;
+            }
+        }
+
+        if without_resolver > 0 {
+            console.warn(format!(
+                "Not checked: {without_resolver} of kind `{kind}`, which has no resolver."
+            ));
+        }
+    }
+
+    Ok(Found {
+        missing,
+        checked,
+        failed,
+    })
 }
 
 /// The ids among `ids` that exist no longer, as far as the resolver knows.
@@ -172,11 +212,13 @@ struct KindRow {
     messageable_type: String,
 }
 
-/// Every kind with a member in some conversation.
+/// Every kind with a member in some conversation, without the one that stands
+/// for people who were anonymized: nobody can find those.
 async fn stored_kinds() -> laravel::Result<Vec<String>> {
     let rows: Vec<KindRow> = tables::table(prefixed!("participants"))
         .select(["messageable_type"])
         .distinct()
+        .filter(db::col("messageable_type").ne(ANONYMIZED_KIND))
         .order_by("messageable_type")
         .get()
         .await?;

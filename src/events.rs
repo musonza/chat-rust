@@ -21,7 +21,7 @@ pub(crate) fn broadcasting_enabled() -> bool {
 }
 
 /// Whether message bodies are encrypted at rest, from `CHAT_ENCRYPT_MESSAGES`.
-fn encrypting() -> bool {
+pub(crate) fn encrypting() -> bool {
     laravel::config()
         .get::<ChatConfig>()
         .is_some_and(|config| config.encrypt_messages)
@@ -252,7 +252,10 @@ impl MessageSent {
     /// rest. A failed publish is reported rather than returned, since the
     /// message is already saved.
     pub(crate) async fn publish_now(&self) {
-        if !broadcasting_enabled() || !encrypting() {
+        if !broadcasting_enabled()
+            || !encrypting()
+            || crate::broadcasting::would_log_encrypted_text()
+        {
             return;
         }
 

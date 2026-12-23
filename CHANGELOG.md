@@ -53,7 +53,8 @@ the PHP package, musonza/chat. The guides are in [`docs/`](docs).
   SQLite. Apps can plug in an engine of their own (`MessageSearchEngine`), and
   `LaravelSearch`, behind the `laravel-search` feature, uses Meilisearch or
   Typesense.
-- Optional encryption of message bodies at rest (`CHAT_ENCRYPT_MESSAGES`).
+- Optional encryption of message bodies at rest (`CHAT_ENCRYPT_MESSAGES`),
+  which also keeps them out of the queue and the `log` broadcast connection.
 
 ### Live updates and notifications
 

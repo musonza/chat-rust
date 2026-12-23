@@ -109,6 +109,66 @@ fn app() -> Application {
         .create()
 }
 
+fn logging(encrypt: &str) -> Application {
+    common::configure()
+        .with_env("BROADCAST_CONNECTION", "log")
+        .with_env("CHAT_ENCRYPT_MESSAGES", encrypt)
+        .with_services(|app| {
+            app.chat_bots().add(Writer);
+        })
+        .create()
+}
+
+fn logging_encrypted() -> Application {
+    logging("true")
+}
+
+fn logging_plain() -> Application {
+    logging("false")
+}
+
+/// The names of the broadcasts written to the log with a message's text,
+/// after a message, the bot's streamed answer, and an edit.
+async fn logged_with_text() -> laravel::Result<Vec<&'static str>> {
+    let broadcasts = broadcast::fake();
+    let mut dm = Conversation::find_or_start_direct(&user(1), &writer_ref()).await?;
+    let mut question = dm.send(&user(1), "Say hello").await?;
+    question.edit(&user(1), "Say hello again").await?;
+    assert_eq!(broadcasts.broadcast_named("MessageEdited").len(), 1);
+
+    Ok([
+        "MessageSent",
+        "MessageEdited",
+        "BotReplyStarted",
+        "BotReplyStatus",
+        "BotReplyDelta",
+        "BotReplyEnded",
+    ]
+    .into_iter()
+    .filter(|name| {
+        let payloads = json!(payloads(&broadcasts, name)).to_string();
+        payloads.contains("hello") || payloads.contains("Hello")
+    })
+    .collect())
+}
+
+#[laravel::test(app = logging_encrypted)]
+async fn encrypted_text_stays_out_of_the_log(_app: Application) -> laravel::Result<()> {
+    assert!(logged_with_text().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = logging_plain)]
+async fn text_that_is_not_encrypted_is_logged(_app: Application) -> laravel::Result<()> {
+    assert_eq!(
+        logged_with_text().await?,
+        ["MessageSent", "BotReplyDelta", "BotReplyEnded"]
+    );
+
+    Ok(())
+}
+
 fn payloads(broadcasts: &broadcast::BroadcastFake, name: &str) -> Vec<Value> {
     broadcasts
         .broadcast_named(name)

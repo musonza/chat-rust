@@ -656,13 +656,26 @@ pub(crate) fn valid_socket_id(socket: &str) -> bool {
         })
 }
 
+/// Whether publishing a message now would write text that the database keeps
+/// encrypted to the app's log: new apps start with `BROADCAST_CONNECTION=log`,
+/// which logs each broadcast rather than sending it to anyone.
+pub(crate) fn would_log_encrypted_text() -> bool {
+    let broadcasting = &laravel::config().broadcasting;
+
+    crate::events::encrypting()
+        && matches!(
+            broadcasting.connections.get(&broadcasting.default),
+            Some(BroadcastConnection::Log)
+        )
+}
+
 /// Publishes a message that isn't an event on a conversation's channel,
 /// straight away rather than through the queue, such as a bot's streamed
 /// reply. Nothing is sent when `CHAT_BROADCAST` is off. A failed publish is
 /// reported rather than returned: a live preview is never worth failing
 /// the work it previews.
 pub(crate) async fn publish_now(conversation_id: i64, name: &str, payload: impl Serialize + Send) {
-    if !crate::events::broadcasting_enabled() {
+    if !crate::events::broadcasting_enabled() || would_log_encrypted_text() {
         return;
     }
 

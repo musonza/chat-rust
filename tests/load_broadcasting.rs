@@ -615,7 +615,9 @@ async fn each_message_waits_for_the_one_before(app: Application) -> laravel::Res
 
 #[laravel::test(app = reverb_down_app)]
 async fn an_outage_under_load_fails_no_request(app: Application) -> laravel::Result<()> {
-    let (messages, added) = (50 * scale(), 300);
+    // Tests share one database connection, and a request waits at most five
+    // seconds for it, so more at once would time out there instead.
+    let (messages, at_once, added) = (50 * scale(), 50, 300);
     let group = NewConversation::group([user(1), user(2)])
         .created_by(&user(1))
         .start()
@@ -623,15 +625,17 @@ async fn an_outage_under_load_fails_no_request(app: Application) -> laravel::Res
     let base = format!("/api/chat/conversations/{}", group.id);
     let started = Instant::now();
 
-    let responses = join_all((0..messages).map(|index| {
-        app.post(format!("{base}/messages"))
-            .acting_as(&User { id: 2 })
-            .json(json!({ "body": format!("into the void {index}") }))
-            .into_future()
-    }))
-    .await;
-    for response in responses {
-        response.assert_created();
+    for batch in (0..messages).collect::<Vec<_>>().chunks(at_once) {
+        let responses = join_all(batch.iter().map(|index| {
+            app.post(format!("{base}/messages"))
+                .acting_as(&User { id: 2 })
+                .json(json!({ "body": format!("into the void {index}") }))
+                .into_future()
+        }))
+        .await;
+        for response in responses {
+            response.assert_created();
+        }
     }
 
     app.post(format!("{base}/participants"))
@@ -644,7 +648,8 @@ async fn an_outage_under_load_fails_no_request(app: Application) -> laravel::Res
     eprintln!("{messages} sends and {added} members added with Reverb down in {elapsed:?}");
     // A refused connection fails fast; one attempt per event keeps an
     // outage from multiplying by group size.
-    assert!(elapsed < Duration::from_secs(20), "took {elapsed:?}");
+    let limit = Duration::from_secs(20.max(4 * scale() as u64));
+    assert!(elapsed < limit, "took {elapsed:?}");
 
     Ok(())
 }

@@ -6,7 +6,7 @@ use laravel::model::{create, model, row, update};
 use laravel::time::Timestamp;
 
 use crate::attachments::StoredFile;
-use crate::broadcasting::{dispatch, dispatch_people};
+use crate::broadcasting::{Turns, dispatch, dispatch_in_turn, dispatch_people};
 use crate::events::{
     ConversationUpdated, MessageSent, MessagesRead, ParticipantRoleChanged, ParticipantsJoined,
     ParticipantsLeft, ParticipantsMentioned,
@@ -607,6 +607,7 @@ impl Conversation {
     ) -> laravel::Result<Message> {
         let sender = participant.who();
         let encrypt = laravel::config().section::<ChatConfig>().encrypt_messages;
+        let turns = laravel::resolve::<Turns>().await?;
 
         let saved = tables::transaction(async |_| {
             let stored_body = if encrypt {
@@ -638,6 +639,8 @@ impl Conversation {
                 saved_from: saved_from.clone(),
             })
             .await?;
+            // After the insert: on SQLite only a write takes the lock.
+            let turn = turns.take(self.id);
 
             let mut attachments = Vec::with_capacity(files.len());
             for file in &files {
@@ -665,11 +668,11 @@ impl Conversation {
 
             let mentioned = Mention::store(&sent, &message.mentions).await?;
 
-            Ok((sent, attachments, mentioned))
+            Ok((sent, attachments, mentioned, turn))
         })
         .await;
 
-        let (mut sent, attachments, mentioned) = match saved {
+        let (mut sent, attachments, mentioned, mut turn) = match saved {
             Ok(saved) => saved,
             Err(error) => {
                 crate::attachments::remove(&files).await;
@@ -687,8 +690,9 @@ impl Conversation {
             message: sent.clone(),
             attachments,
         };
+        turn.wait().await;
         event.publish_now().await;
-        dispatch(event).await?;
+        dispatch_in_turn(event, Some(turn)).await?;
 
         if !mentioned.is_empty() {
             dispatch_people(&mentioned, |participants| ParticipantsMentioned {

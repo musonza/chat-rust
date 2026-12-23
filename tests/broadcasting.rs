@@ -379,12 +379,18 @@ fn encrypting() -> Application {
 }
 
 #[laravel::test(app = create)]
-async fn new_messages_go_through_the_queue_by_default(_app: Application) -> laravel::Result<()> {
+async fn new_messages_are_published_without_the_queue(_app: Application) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
     let mut conversation = NewConversation::group([user(1), user(2)]).start().await?;
     conversation.send(&user(1), "Hello").await?;
 
-    broadcasts.assert_broadcasted_where::<MessageSent>(|b| b.queued);
+    let published: Vec<_> = broadcasts
+        .broadcast_named("MessageSent")
+        .into_iter()
+        .filter(|b| b.connection == "reverb")
+        .collect();
+    assert_eq!(published.len(), 1);
+    assert!(!published[0].queued);
 
     Ok(())
 }
@@ -460,7 +466,7 @@ async fn a_very_large_group_hears_in_parts(_app: Application) -> laravel::Result
     ] {
         let parts = broadcasts.broadcast_named(name);
         assert!(parts.len() > 1, "{name}: {}", parts.len());
-        assert!(parts.iter().all(|part| part.queued));
+        assert!(parts.iter().all(|part| !part.queued));
 
         let named: Vec<&str> = parts
             .iter()

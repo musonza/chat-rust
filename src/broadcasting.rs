@@ -30,12 +30,17 @@
 //! Set `CHAT_BROADCAST=false` to keep chat events off the broadcast
 //! connection while the app broadcasts its own.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
 use laravel::auth::{Authenticatable, Authenticated};
 use laravel::broadcast::{Broadcast, Channel, Channels, Member};
 use laravel::config::broadcasting::ConnectionConfig as BroadcastConnection;
 use laravel::config::queue::ConnectionConfig as QueueConnection;
 use laravel::prelude::*;
 use serde::Serialize;
+use tokio::sync::Semaphore;
 
 use crate::models::Participant;
 use crate::{ChatConfig, Messageable, ParticipantRef};
@@ -168,30 +173,47 @@ async fn participant<U: Authenticatable + Messageable>(
 /// current request (its `X-Socket-ID` header), which already shows the
 /// change. Outside a request, everyone receives it.
 ///
-/// The change is already saved, so a broadcast that fails must not fail it.
-/// The framework publishes before it runs an event's listeners, and on the
-/// `sync` queue a failed publish is the dispatch's error, which would also
-/// skip the listeners, bots among them. So in that setup this publishes the
-/// event itself, reports a failure, and dispatches the event for its
-/// listeners only. Their errors are still returned.
+/// To Reverb, this publishes the event itself, from the code that made the
+/// change, unless the app gave broadcasts a queue (see [`direct`]): a queued
+/// broadcast is a job to store, claim and delete, and in a busy app they
+/// pile up behind each other. It then dispatches the event for its
+/// listeners only.
+///
+/// The change is already saved, so a broadcast that fails must not fail it,
+/// nor keep the listeners, bots among them, from hearing of it. The
+/// listeners' own errors are still returned.
 pub(crate) async fn dispatch<E: Broadcast>(event: E) -> laravel::Result<()> {
-    let Some(discard) = inline_reverb() else {
+    dispatch_in_turn(event, None).await
+}
+
+/// [`dispatch`], once it is this message's `turn`. The turn ends when the
+/// event is published, before its listeners run, since one of them may send
+/// a message to the same conversation.
+pub(crate) async fn dispatch_in_turn<E: Broadcast>(
+    event: E,
+    turn: Option<Turn>,
+) -> laravel::Result<()> {
+    let Some(direct) = direct() else {
+        drop(turn);
         return laravel::broadcast::event(event).to_others().await;
     };
 
     if event.broadcast_when() {
-        publish_after_commit(vec![Relay::of(&event)?]).await?;
+        publish_after_commit(vec![Relay::of(&event)?], direct.or_queue).await?;
     }
+    drop(turn);
 
     laravel::broadcast::event(event)
         .to_others()
-        .via(discard)
+        .via(direct.discard)
+        .on_connection(direct.inline_queue)
         .await
 }
 
 /// [`dispatch`] for the event `with` makes, which lists `people` and goes to
 /// each one's own channel. When they don't fit in one request to Reverb, it
-/// is broadcast several times, each time with some of them, so everyone still hears about themselves. Listeners get
+/// is broadcast several times, each time with some of them, so everyone
+/// still hears about themselves. Listeners get
 /// the whole event once: it says itself, by [`fits_people`], that it isn't
 /// to be broadcast as it is.
 pub(crate) async fn dispatch_people<E: Broadcast>(
@@ -206,11 +228,13 @@ pub(crate) async fn dispatch_people<E: Broadcast>(
             .map(|people| Relay::of(&with(people.to_vec())))
             .collect::<laravel::Result<Vec<_>>>()?;
 
-        if inline_reverb().is_some() {
-            publish_after_commit(relays).await?;
+        if let Some(direct) = direct() {
+            publish_after_commit(relays, direct.or_queue).await?;
         } else {
             for relay in relays {
-                laravel::broadcast::event(relay).to_others().await?;
+                laravel::broadcast::event(QueuedRelay { relay })
+                    .to_others()
+                    .await?;
             }
         }
     }
@@ -297,46 +321,104 @@ fn parts(people: &[ParticipantRef], max: usize) -> Vec<&[ParticipantRef]> {
     parts
 }
 
-/// When broadcasts go to Reverb from the code that causes them, because
-/// their queue connection is `sync`, the name of a connection that discards
-/// broadcasts. `None` when a worker delivers them, or nothing is sent.
-fn inline_reverb() -> Option<String> {
+/// How to publish without waiting for a queue worker.
+struct Direct {
+    /// The name of a connection that discards broadcasts, for dispatching an
+    /// event to its listeners only.
+    discard: String,
+    /// The name of a `sync` queue connection. Even a broadcast to be
+    /// discarded is a job, which would otherwise be stored for a worker.
+    inline_queue: String,
+    /// Whether a broadcast that fails goes to the app's queue, to be tried
+    /// again, rather than being reported and dropped.
+    or_queue: bool,
+}
+
+/// How to publish straight to Reverb. `None` when broadcasts go elsewhere,
+/// when the app has taken away the connections this needs (`discard` and the
+/// `sync` queue, which the framework defines), or when the app gave them a
+/// queue, with `BROADCAST_QUEUE_CONNECTION` or `BROADCAST_QUEUE`, for a
+/// worker to deliver them from. The `sync` queue has no worker, so that one
+/// is direct too.
+fn direct() -> Option<Direct> {
     let config = laravel::config();
     let broadcasting = &config.broadcasting;
-    let queue = broadcasting
-        .queue_connection
-        .as_ref()
-        .unwrap_or(&config.queue.default);
+    let is_sync = |queue: &String| {
+        matches!(
+            config.queue.connections.get(queue),
+            Some(QueueConnection::Sync)
+        )
+    };
 
-    let inline = matches!(
+    if !matches!(
         broadcasting.connections.get(&broadcasting.default),
         Some(BroadcastConnection::Reverb(_))
-    ) && matches!(
-        config.queue.connections.get(queue),
-        Some(QueueConnection::Sync)
-    );
-    if !inline {
+    ) {
         return None;
     }
 
-    broadcasting
+    let or_queue = match &broadcasting.queue_connection {
+        Some(chosen) if is_sync(chosen) => false,
+        Some(_) => return None,
+        None if is_sync(&config.queue.default) => false,
+        None if broadcasting.queue.is_some() => return None,
+        None => true,
+    };
+
+    let (discard, _) = broadcasting
         .connections
         .iter()
-        .find(|(_, connection)| matches!(connection, BroadcastConnection::Discard))
-        .map(|(name, _)| name.clone())
+        .find(|(_, connection)| matches!(connection, BroadcastConnection::Discard))?;
+    let inline_queue = config.queue.connections.keys().find(|name| is_sync(name))?;
+
+    Some(Direct {
+        discard: discard.clone(),
+        inline_queue: inline_queue.clone(),
+        or_queue,
+    })
 }
+
+/// How long to wait for Reverb before leaving a broadcast to the queue. The
+/// framework's own limit is ten seconds, which is long for the person whose
+/// request is waiting. If Reverb did take it after all, clients hear of it
+/// twice, which they must allow for anyway.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// Publishes these once the current transaction commits, each in as few
 /// requests as Reverb allows (100 channels each), rather than one per
-/// channel, so adding hundreds of members costs a handful of round trips. A
-/// failure is reported, and the rest are left out: Reverb is likely down.
-async fn publish_after_commit(relays: Vec<Relay>) -> laravel::Result<()> {
+/// channel, so adding hundreds of members costs a handful of round trips.
+///
+/// When one fails, Reverb is likely down. With `or_queue`, that one and the
+/// rest go to the queue, whose worker tries again for a while. Otherwise the
+/// failure is reported, and the rest are left out.
+async fn publish_after_commit(relays: Vec<Relay>, or_queue: bool) -> laravel::Result<()> {
     laravel::db::after_commit(move || async move {
-        for relay in relays {
-            if let Err(error) = laravel::broadcast::event(relay).to_others().await {
-                laravel::report(error);
-                break;
+        let mut relays = relays.into_iter();
+
+        while let Some(relay) = relays.next() {
+            if !or_queue {
+                if let Err(error) = laravel::broadcast::event(relay).to_others().await {
+                    laravel::report(error);
+                    break;
+                }
+                continue;
             }
+
+            let publish = laravel::broadcast::event(relay.clone())
+                .to_others()
+                .into_future();
+            if matches!(tokio::time::timeout(PATIENCE, publish).await, Ok(Ok(()))) {
+                continue;
+            }
+
+            for relay in std::iter::once(relay).chain(relays) {
+                let queued = laravel::broadcast::event(QueuedRelay { relay }).to_others();
+                if let Err(error) = queued.await {
+                    laravel::report(error);
+                    break;
+                }
+            }
+            break;
         }
 
         Ok(())
@@ -344,10 +426,10 @@ async fn publish_after_commit(relays: Vec<Relay>) -> laravel::Result<()> {
     .await
 }
 
-/// A chat event's broadcast, published on its own so the event can then be
-/// dispatched to its listeners without publishing it again.
+/// A chat event's broadcast, published on its own, without the queue, so the
+/// event can then be dispatched to its listeners without publishing it again.
 #[derive(Debug, Clone, laravel::event::Event)]
-#[event(broadcast)]
+#[event(broadcast(immediately))]
 struct Relay {
     #[event(skip)]
     channels: Vec<Channel>,
@@ -378,6 +460,100 @@ impl Broadcast for Relay {
 
     fn broadcast_with(&self) -> laravel::Result<serde_json::Value> {
         Ok(self.payload.clone())
+    }
+}
+
+/// A [`Relay`] that a queue worker publishes.
+#[derive(Debug, Clone, laravel::event::Event)]
+#[event(broadcast)]
+struct QueuedRelay {
+    #[event(skip)]
+    relay: Relay,
+}
+
+impl Broadcast for QueuedRelay {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        self.relay.broadcast_on()
+    }
+
+    fn broadcast_as(&self) -> &str {
+        self.relay.broadcast_as()
+    }
+
+    fn broadcast_with(&self) -> laravel::Result<serde_json::Value> {
+        self.relay.broadcast_with()
+    }
+}
+
+/// The newest [`Turn`] taken in each conversation that has one.
+#[derive(Clone, Default)]
+pub(crate) struct Turns(Arc<Mutex<HashMap<i64, Arc<Semaphore>>>>);
+
+impl Turns {
+    /// Takes the next turn in a conversation. Call it once the message is
+    /// inserted and before that commits, or turns won't be in the order of
+    /// the messages' ids.
+    pub(crate) fn take(&self, conversation_id: i64) -> Turn {
+        let done = Arc::new(Semaphore::new(0));
+        let before = self.newest().insert(conversation_id, Arc::clone(&done));
+
+        Turn {
+            turns: self.clone(),
+            conversation_id,
+            before,
+            done,
+        }
+    }
+
+    fn newest(&self) -> MutexGuard<'_, HashMap<i64, Arc<Semaphore>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The longest a message waits for the ones before it to be published.
+const TURN_PATIENCE: Duration = Duration::from_secs(1);
+
+/// A message's place among those being published in its conversation.
+///
+/// Messages get their ids one at a time, under a lock on the conversation,
+/// but are published after the lock is gone, so a message could overtake one
+/// with a lower id. A turn taken while holding the lock keeps their order:
+/// [`wait`](Self::wait) for the one before to end, then publish. Dropping
+/// the turn ends it, also when the message was rolled back or its request
+/// was cancelled.
+///
+/// This holds among the messages one process sends. Two servers can still
+/// publish out of order, so clients sort messages by id.
+pub(crate) struct Turn {
+    turns: Turns,
+    conversation_id: i64,
+    before: Option<Arc<Semaphore>>,
+    /// Never has a permit. It is closed when the turn ends.
+    done: Arc<Semaphore>,
+}
+
+impl Turn {
+    /// Waits until the message before is published, or for a second: a slow
+    /// Reverb must not make everyone in a busy conversation wait for all
+    /// those ahead of them.
+    pub(crate) async fn wait(&mut self) {
+        if let Some(before) = self.before.take() {
+            let _ = tokio::time::timeout(TURN_PATIENCE, before.acquire()).await;
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.done.close();
+
+        let mut newest = self.turns.newest();
+        if newest
+            .get(&self.conversation_id)
+            .is_some_and(|newest| Arc::ptr_eq(newest, &self.done))
+        {
+            newest.remove(&self.conversation_id);
+        }
     }
 }
 
@@ -467,6 +643,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn turns_end_in_the_order_they_were_taken() {
+        let turns = Turns::default();
+        let mut first = turns.take(1);
+        let mut second = turns.take(1);
+        let mut third = turns.take(1);
+        // Another conversation doesn't wait for this one.
+        turns.take(2).wait().await;
+
+        first.wait().await;
+        let early = tokio::time::timeout(Duration::from_millis(20), second.wait()).await;
+        assert!(early.is_err(), "the first turn hasn't ended");
+
+        // Rolled back or cancelled: the third still gets its turn.
+        drop(first);
+        drop(second);
+        tokio::time::timeout(Duration::from_millis(500), third.wait())
+            .await
+            .expect("the turns before have ended");
+
+        drop(third);
+        assert!(turns.newest().is_empty());
     }
 
     #[test]

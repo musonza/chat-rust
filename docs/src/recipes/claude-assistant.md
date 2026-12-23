@@ -151,7 +151,7 @@ use musonza_chat::RegistersBots;
 })
 ```
 
-Replies run in a queued job, so run a queue worker (`laravel queue:work`), or use the `sync` queue while developing. Set `BROADCAST_QUEUE_CONNECTION=sync` so the streamed text isn't stuck behind other jobs.
+Replies run in a queued job, so run a queue worker (`laravel queue:work`), or use the `sync` queue while developing. The streamed text doesn't go through the queue.
 
 ## 4. Let people talk to it
 

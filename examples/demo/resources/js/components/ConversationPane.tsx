@@ -871,7 +871,9 @@ export default function ConversationPane({
                         placeholder={
                             conversation.direct_key
                                 ? 'Message (drop files to attach)'
-                                : 'Message the group: @ to mention someone, @ada for the bot'
+                                : humans.length < others.length
+                                  ? 'Message the group: @ to mention someone, @ada for the bot'
+                                  : 'Message the group: @ to mention someone'
                         }
                     />
                 </footer>

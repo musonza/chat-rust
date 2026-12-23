@@ -1,14 +1,15 @@
 import { useState } from 'react';
 
-import { api, type Conversation, participantKey, type Ref } from '../lib/api';
+import { api, type Conversation, key, memberPath, participantKey, type Ref } from '../lib/api';
 import Avatar from './Avatar';
+import PersonOption from './PersonOption';
 import { SidePanel } from './ThreadPanel';
 
 interface Props {
     base: string;
     conversation: Conversation;
     me: Ref;
-    /** Everyone who could be added. */
+    /** Everyone who could be added, Ada included. */
     people: (Ref & { name: string })[];
     onChanged: (conversation: Conversation) => void;
     onLeft: () => void;
@@ -23,12 +24,12 @@ interface Props {
  */
 export default function GroupSettings({ base, conversation, me, people, onChanged, onLeft, onClose }: Props) {
     const [name, setName] = useState(conversation.name ?? '');
-    const [adding, setAdding] = useState<string[]>([]);
+    const [adding, setAdding] = useState<Ref[]>([]);
     const [error, setError] = useState<string | null>(null);
-    const meKey = `${me.kind}:${me.id}`;
+    const meKey = key(me);
     const admin = conversation.participant.role === 'admin';
     const memberKeys = new Set(conversation.participants.map(participantKey));
-    const addable = people.filter((p) => !memberKeys.has(`${p.kind}:${p.id}`));
+    const addable = people.filter((p) => !memberKeys.has(key(p)));
 
     const run = async (action: () => Promise<void>) => {
         try {
@@ -48,25 +49,26 @@ export default function GroupSettings({ base, conversation, me, people, onChange
 
     const add = () =>
         run(async () => {
-            onChanged(await api<Conversation>('POST', `${base}/participants`, { participant_ids: adding }));
+            const participant_ids = adding.map(({ kind, id }) => ({ kind, id }));
+            onChanged(await api<Conversation>('POST', `${base}/participants`, { participant_ids }));
             setAdding([]);
         });
 
-    const remove = (id: string) =>
+    const remove = (who: Ref) =>
         run(async () => {
-            await api('DELETE', `${base}/participants/${id}`);
+            await api('DELETE', memberPath(base, who));
             await reload();
         });
 
-    const setRole = (id: string, role: 'admin' | 'member') =>
+    const setRole = (who: Ref, role: 'admin' | 'member') =>
         run(async () => {
-            await api('PUT', `${base}/participants/${id}/role`, { role });
+            await api('PUT', memberPath(base, who, '/role'), { role });
             await reload();
         });
 
     const leave = () =>
         run(async () => {
-            await api('DELETE', `${base}/participants/${me.id}`);
+            await api('DELETE', memberPath(base, me));
             onLeft();
         });
 
@@ -109,7 +111,7 @@ export default function GroupSettings({ base, conversation, me, people, onChange
                     <ul className="space-y-1">
                         {conversation.participants.map((p) => {
                             const isMe = participantKey(p) === meKey;
-                            const isUser = p.messageable_type === me.kind;
+                            const who = { kind: p.messageable_type, id: p.messageable_id };
                             return (
                                 <li
                                     key={p.id}
@@ -125,20 +127,22 @@ export default function GroupSettings({ base, conversation, me, people, onChange
                                             {p.role === 'admin' ? 'Admin' : p.details?.bot ? 'Bot' : 'Member'}
                                         </span>
                                     </span>
-                                    {admin && !isMe && isUser && (
+                                    {admin && !isMe && (
                                         <span className="flex gap-1">
+                                            {!p.details?.bot && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setRole(who, p.role === 'admin' ? 'member' : 'admin')
+                                                    }
+                                                    className="rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-200"
+                                                >
+                                                    {p.role === 'admin' ? 'Remove admin' : 'Make admin'}
+                                                </button>
+                                            )}
                                             <button
                                                 type="button"
-                                                onClick={() =>
-                                                    setRole(p.messageable_id, p.role === 'admin' ? 'member' : 'admin')
-                                                }
-                                                className="rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-200"
-                                            >
-                                                {p.role === 'admin' ? 'Remove admin' : 'Make admin'}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => remove(p.messageable_id)}
+                                                onClick={() => remove(who)}
                                                 className="rounded px-1.5 py-0.5 text-xs text-rose-600 hover:bg-rose-50"
                                             >
                                                 Remove
@@ -156,22 +160,7 @@ export default function GroupSettings({ base, conversation, me, people, onChange
                         <h4 className="mb-2 font-medium text-slate-700">Add people</h4>
                         <ul className="space-y-1">
                             {addable.map((person) => (
-                                <li key={person.id}>
-                                    <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1 py-1 hover:bg-slate-50">
-                                        <input
-                                            type="checkbox"
-                                            checked={adding.includes(person.id)}
-                                            onChange={() =>
-                                                setAdding((current) =>
-                                                    current.includes(person.id)
-                                                        ? current.filter((id) => id !== person.id)
-                                                        : [...current, person.id],
-                                                )
-                                            }
-                                        />
-                                        {person.name}
-                                    </label>
-                                </li>
+                                <PersonOption key={key(person)} person={person} picked={adding} onChange={setAdding} />
                             ))}
                         </ul>
                         <button

@@ -1,9 +1,11 @@
 import { useState } from 'react';
 
-import { api, chat, type Ref } from '../lib/api';
+import { api, chat, key, type Ref } from '../lib/api';
+import PersonOption from './PersonOption';
 
 interface Props {
     me: Ref;
+    /** Everyone to pick from, `bot` included. */
     people: (Ref & { name: string })[];
     bot: Ref & { name: string };
     onClose: () => void;
@@ -11,37 +13,17 @@ interface Props {
 }
 
 export default function NewConversation({ me, people, bot, onClose, onStarted }: Props) {
-    const [picked, setPicked] = useState<string[]>([]);
+    const [picked, setPicked] = useState<Ref[]>([]);
     const [name, setName] = useState('');
     const [error, setError] = useState<string | null>(null);
 
-    const toggle = (id: string) =>
-        setPicked((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));
-
-    const start = async () => {
+    const start = async (picked: Ref[]) => {
         try {
             const direct = picked.length === 1;
             const conversation = await api<{ id: number }>('POST', chat('/conversations'), {
-                participant_ids: picked,
+                participant_ids: picked.map(({ kind, id }) => ({ kind, id })),
                 direct,
                 name: direct ? undefined : name || undefined,
-            });
-            onStarted(conversation.id);
-        } catch (e) {
-            setError((e as Error).message);
-        }
-    };
-
-    const talkToBot = async () => {
-        const conversation = await api<{ id: number }>('POST', '/demo/ada');
-        onStarted(conversation.id);
-    };
-
-    const noteToSelf = async () => {
-        try {
-            const conversation = await api<{ id: number }>('POST', chat('/conversations'), {
-                participant_ids: [me.id],
-                direct: true,
             });
             onStarted(conversation.id);
         } catch (e) {
@@ -56,16 +38,7 @@ export default function NewConversation({ me, people, bot, onClose, onStarted }:
                 <p className="mt-1 text-sm text-slate-500">One person starts a direct message; more start a group.</p>
                 <ul className="mt-4 space-y-1">
                     {people.map((person) => (
-                        <li key={person.id}>
-                            <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-slate-50">
-                                <input
-                                    type="checkbox"
-                                    checked={picked.includes(person.id)}
-                                    onChange={() => toggle(person.id)}
-                                />
-                                {person.name}
-                            </label>
-                        </li>
+                        <PersonOption key={key(person)} person={person} picked={picked} onChange={setPicked} />
                     ))}
                 </ul>
                 {picked.length > 1 && (
@@ -81,14 +54,14 @@ export default function NewConversation({ me, people, bot, onClose, onStarted }:
                     <div className="flex flex-col items-start gap-1">
                         <button
                             type="button"
-                            onClick={talkToBot}
+                            onClick={() => start([bot])}
                             className="text-sm font-medium text-indigo-600 hover:underline"
                         >
                             Chat with {bot.name} ✦
                         </button>
                         <button
                             type="button"
-                            onClick={noteToSelf}
+                            onClick={() => start([me])}
                             className="text-sm font-medium text-indigo-600 hover:underline"
                         >
                             Notes to self
@@ -97,7 +70,7 @@ export default function NewConversation({ me, people, bot, onClose, onStarted }:
                     <button
                         type="button"
                         disabled={picked.length === 0}
-                        onClick={start}
+                        onClick={() => start(picked)}
                         className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
                     >
                         Start

@@ -13,6 +13,17 @@ async fn seeded(app: &Application) -> laravel::Result<Vec<User>> {
     User::query().order_by(User::id).get().await
 }
 
+/// Opens `user`'s direct conversation with Ada, and returns its id.
+async fn chat_with_ada(app: &Application, user: &User) -> i64 {
+    let started = app
+        .post("/api/chat/conversations")
+        .acting_as(user)
+        .json(json!({ "participant_ids": [{ "kind": "bot", "id": "1" }], "direct": true }))
+        .await;
+    started.assert_successful();
+    started.json()["id"].as_i64().unwrap()
+}
+
 #[laravel::test]
 async fn guests_are_sent_to_sign_in(app: Application) {
     app.get("/chat").await.assert_redirect_to("/login");
@@ -60,9 +71,7 @@ async fn ada_streams_her_reply_and_saves_it(app: Application) -> laravel::Result
     let alice = &users[0];
     let broadcasts = laravel::broadcast::fake();
 
-    let started = app.post("/demo/ada").acting_as(alice).await;
-    started.assert_ok();
-    let id = started.json()["id"].as_i64().unwrap();
+    let id = chat_with_ada(&app, alice).await;
 
     app.post(format!("/api/chat/conversations/{id}/messages"))
         .acting_as(alice)
@@ -115,9 +124,7 @@ fn group_claude() -> Application {
 }
 
 async fn ask_ada(app: &Application, alice: &User, body: &str) -> laravel::Result<Conversation> {
-    let started = app.post("/demo/ada").acting_as(alice).await;
-    started.assert_ok();
-    let id = started.json()["id"].as_i64().unwrap();
+    let id = chat_with_ada(app, alice).await;
 
     app.post(format!("/api/chat/conversations/{id}/messages"))
         .acting_as(alice)

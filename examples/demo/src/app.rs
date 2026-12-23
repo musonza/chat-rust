@@ -1,5 +1,6 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
+use musonza_chat::participants::by_anyone;
 use musonza_chat::{
     ChatServiceProvider, RefreshParticipantMeta, RegistersBots, RegistersParticipantKinds, RegistersUnreadNotifier,
 };
@@ -22,7 +23,11 @@ pub fn configure() -> ApplicationBuilder {
         .with_services(|app| {
             app.chat_participants()
                 .kind("user", chat::users)
-                .kind("bot", chat::bots);
+                .kind("bot", chat::bots)
+                // Without this, users can only add other users. Every user
+                // may see who Ada is, so anyone can start a chat with her or
+                // add her to a group.
+                .addable("bot", by_anyone());
             let ada = Ada::from_config(app.config());
             app.chat_bots().add(ada);
             app.chat_notify_unread(chat::notify);

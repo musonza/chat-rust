@@ -178,6 +178,10 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 
 export const chat = (path: string) => `/api/chat${path}`;
 
+/** One member of a conversation, in the routes that remove them or set their role. */
+export const memberPath = (base: string, who: Ref, rest = '') =>
+    `${base}/participants/${encodeURIComponent(who.id)}${rest}?kind=${encodeURIComponent(who.kind)}`;
+
 /**
  * Where an attachment is served to members. Broadcast messages carry files
  * without signed links, so the demo always uses this route, which works for

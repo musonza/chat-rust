@@ -50,13 +50,14 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 - **Muting and unread emails:** sign out of Bob's window (or close it), then message him as Alice. A minute later the email he would get lands in the mailbox (✉️ beside New). Mute a conversation with 🔔 and only @mentions email you.
 - **Group admin:** open ⚙ in Launch team as Alice, its admin. Rename it, add or remove people, make Bob an admin; everyone sees the change live. As Carol, a member, the controls are gone and the server refuses the same requests.
 - Write `@ada help` in Launch team, or use New, then "Chat with Ada". Her answer streams in word by word, then becomes an ordinary saved message.
+- **Add Ada to a group:** use New and pick her along with someone else, or, as a group's admin, add or remove her in ⚙. Then write `@ada hello`. Like any new member, she starts with no earlier messages. She is a participant of another kind (`bot`, not `user`), which users can add because `src/app.rs` allows it with `addable("bot", by_anyone())`.
 - **Ada's tools:** as Alice in Launch team, ask `@ada what did I miss?`, `@ada find checklist` or `@ada what's pinned?`. She looks it up as you, so she never shows you a message you couldn't see yourself.
 
 ## Where things are
 
 | File | What it shows |
 | --- | --- |
-| `src/app.rs` | Registering `ChatServiceProvider`, the participant details hook, and Ada |
+| `src/app.rs` | Registering `ChatServiceProvider`, the participant details hook, and Ada, whom anyone may add to a conversation |
 | `src/routes/web.rs` | Mounting the package's JSON routes behind the session login |
 | `src/routes/channels.rs` | Authorizing the chat channels, including the presence channel |
 | `src/chat/ada.rs` | A bot that streams its reply with `turn.stream()` |

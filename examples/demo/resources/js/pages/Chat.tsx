@@ -34,6 +34,8 @@ const PAGE = 50;
 type Tab = 'chats' | 'mentions';
 
 export default function Chat({ me, people, bot }: Props) {
+    // Who can be in a conversation: Ada joins groups like anyone else.
+    const addable = useMemo(() => [...people, bot], [people, bot]);
     const [inbox, setInbox] = useState<InboxEntry[]>([]);
     const [hasMore, setHasMore] = useState(false);
     const [openId, setOpenId] = useState<number | null>(null);
@@ -405,7 +407,7 @@ export default function Chat({ me, people, bot }: Props) {
                             key={openId}
                             id={openId}
                             me={me}
-                            people={people}
+                            people={addable}
                             focus={focus}
                             onLeft={loadInbox}
                             onChanged={loadInbox}
@@ -423,7 +425,7 @@ export default function Chat({ me, people, bot }: Props) {
             {creating && (
                 <NewConversation
                     me={me}
-                    people={people}
+                    people={addable}
                     bot={bot}
                     onClose={() => setCreating(false)}
                     onStarted={started}

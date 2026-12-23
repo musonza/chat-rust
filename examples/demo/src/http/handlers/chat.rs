@@ -24,14 +24,3 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         },
     ))
 }
-
-/// `POST /demo/ada`: opens a direct conversation with Ada. The package's
-/// routes only start conversations between users of one kind, so the demo
-/// adds this for its bot.
-pub async fn talk_to_ada(
-    Authenticated(user): Authenticated<User>,
-) -> laravel::Result<laravel::prelude::Json<serde_json::Value>> {
-    let conversation = musonza_chat::Conversation::find_or_start_direct(&user, &ada()).await?;
-
-    Ok(laravel::prelude::Json(json!({ "id": conversation.id })))
-}

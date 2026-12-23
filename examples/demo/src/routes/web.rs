@@ -17,7 +17,6 @@ pub fn routes(route: &mut Router) {
         route.get("/chat", chat::show);
         route.get("/mailbox", mailbox::index);
         route.post("/logout", sessions::destroy);
-        route.post("/demo/ada", chat::talk_to_ada);
 
         // The package's JSON API, acting as the logged-in user, behind the
         // session and its CSRF protection. `PublicDemo` adds the guards for

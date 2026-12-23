@@ -94,6 +94,7 @@ impl ServiceProvider for ChatServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
         app.instance_as::<dyn ParticipantDetails>(std::sync::Arc::new(NoDetails));
+        app.instance(broadcasting::Turns::default());
         // Bind the bot list even when the application registers no bots.
         app.builder::<Bots>();
         // Bind the participant kinds even when the application registers none.

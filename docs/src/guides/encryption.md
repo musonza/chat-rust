@@ -6,6 +6,6 @@ Everything the crate returns (`send`, `messages_for`, the HTTP routes) carries p
 
 Only `body` is encrypted. Message `data`, conversation names and data, reactions and flag reasons are stored as sent.
 
-Broadcasts normally go through the queue, which would put each message's plain text in the jobs table. With encryption on, `MessageSent` and `MessageEdited` are published to the broadcast connection straight away instead. If that publish fails (say Reverb is down), the error is reported and the send still succeeds; clients see the message when they next load the conversation.
+A broadcast that goes to the queue, because you gave broadcasts one or because Reverb is down, would put a message's plain text in the jobs table. With encryption on, `MessageSent` and `MessageEdited` never do: they are only ever published straight to the broadcast connection. If that fails, the error is reported and the send still succeeds; clients see the message when they next load the conversation.
 
 The app refuses to boot with encryption on and no usable `APP_KEY`. Keys listed in `APP_PREVIOUS_KEYS` still decrypt older messages after a key rotation, but losing every key that encrypted a message makes it unreadable.

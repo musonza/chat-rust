@@ -156,11 +156,11 @@ impl Broadcast for ParticipantRoleChanged {
 /// bytes, so a message too long for that goes out shortened, with
 /// `truncated: true`; see `CHAT_BROADCAST_MAX_BYTES`.
 ///
-/// Broadcasts normally go through the queue. With `CHAT_ENCRYPT_MESSAGES`
-/// on, this one is published straight to the broadcast connection instead,
-/// so the plain text never lands in the jobs table. If that publish fails,
-/// the error is reported and the send still succeeds; clients see the
-/// message when they next load the conversation.
+/// Broadcasts go to the queue when the app gave them one, or when Reverb is
+/// down. With `CHAT_ENCRYPT_MESSAGES` on, this one never does, so the plain
+/// text never lands in the jobs table. If publishing it fails, the error is
+/// reported and the send still succeeds; clients see the message when they
+/// next load the conversation.
 #[derive(Debug, Clone, Event, Serialize)]
 #[event(broadcast)]
 pub struct MessageSent {

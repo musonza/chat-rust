@@ -116,6 +116,15 @@ Each new `laravel-rust` minor version means a new minor version here.
 
 ### Changed
 
+- Chat events are published to Reverb by the request that makes the change,
+  not by a queue worker, which in a busy group could leave them seconds
+  late. When Reverb is down or slow they go to the queue, to be tried again.
+  Apps that set `BROADCAST_QUEUE_CONNECTION` or `BROADCAST_QUEUE` still have
+  their workers publish them. `broadcast::fake()` records each publish by
+  name, next to the event itself.
+- Messages sent to a conversation at almost the same moment are published in
+  the order of their ids, as long as one server process sends them. Clients
+  should still sort by id.
 - Lists that could grow without limit come in pages:
   - The inbox: `InboxOptions::before` takes the last entry's `cursor()`, and
     `GET /conversations` takes `before`, with a `cursor` on each entry.

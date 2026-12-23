@@ -45,8 +45,6 @@ APP_URL=https://<your-domain>
 SESSION_DRIVER=database
 QUEUE_CONNECTION=database
 BROADCAST_CONNECTION=reverb
-# Broadcast right away instead of waiting behind Ada's jobs on the queue.
-BROADCAST_QUEUE_CONNECTION=sync
 
 CHAT_MEMBER_REMOVAL=admins
 CHAT_NOTIFY_AFTER_MINUTES=1

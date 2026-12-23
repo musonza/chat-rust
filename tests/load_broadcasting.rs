@@ -1,7 +1,7 @@
 //! Load tests for broadcasting: many messages at once, big groups, and a
 //! slow or missing Reverb, through the real publish path (signed HTTP
-//! requests to Reverb's events API) on the `sync` queue, where broadcasts
-//! are published by the request that causes them.
+//! requests to Reverb's events API), and when that path leaves a broadcast to
+//! the queue.
 //!
 //! A small stand-in for Reverb's HTTP API runs in the test process. It
 //! records every publish, refuses requests over 10,000 bytes as Reverb does,
@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use common::{HeaderGuard, User, user};
 use futures_util::future::join_all;
 use laravel::auth::Authenticate;
+use laravel::db;
 use laravel::testing::prelude::*;
 use musonza_chat::NewConversation;
 use serde_json::{Value, json};
@@ -34,6 +35,7 @@ struct Publish {
     channels: Vec<String>,
     data: Value,
     socket_id: Option<String>,
+    at: Instant,
 }
 
 #[derive(Default)]
@@ -180,6 +182,7 @@ async fn serve(stream: tokio::net::TcpStream, reverb: Arc<Reverb>) {
                 .and_then(|data| serde_json::from_str(data).ok())
                 .unwrap_or(Value::Null),
             socket_id: event["socket_id"].as_str().map(str::to_owned),
+            at: Instant::now(),
         };
 
         let delay = reverb.delays.lock().unwrap().get(&app).copied();
@@ -255,10 +258,47 @@ fn slow_reverb_app() -> Application {
     configure("load-slow", Some(Duration::from_millis(50))).create()
 }
 
+fn in_turn_app() -> Application {
+    configure("load-in-turn", Some(Duration::from_millis(50))).create()
+}
+
 fn reverb_down_app() -> Application {
     configure("load-down", None)
         // Nothing listens on port 1, so every publish is refused.
         .with_env("REVERB_PORT", "1")
+        .create()
+}
+
+fn worker_app() -> Application {
+    configure("load-worker", None)
+        .with_env("QUEUE_CONNECTION", "database")
+        .create()
+}
+
+fn broadcast_queue_app() -> Application {
+    configure("load-broadcast-queue", None)
+        .with_env("QUEUE_CONNECTION", "database")
+        .with_env("BROADCAST_QUEUE", "broadcasts")
+        .create()
+}
+
+fn broadcast_connection_app() -> Application {
+    configure("load-broadcast-connection", None)
+        .with_env("QUEUE_CONNECTION", "database")
+        .with_env("BROADCAST_QUEUE_CONNECTION", "database")
+        .create()
+}
+
+fn worker_down_app() -> Application {
+    configure("load-worker-down", None)
+        .with_env("QUEUE_CONNECTION", "database")
+        .with_env("REVERB_PORT", "1")
+        .create()
+}
+
+fn worker_hanging_app() -> Application {
+    configure("load-worker-hanging", Some(Duration::from_secs(9)))
+        .with_env("QUEUE_CONNECTION", "database")
         .create()
 }
 
@@ -435,6 +475,10 @@ async fn a_burst_of_messages_publishes_each_once(app: Application) -> laravel::R
             .is_some_and(|socket| socket.starts_with("1234."))),
         "the sending tab is left out of every publish"
     );
+    assert!(
+        ids.is_sorted(),
+        "published in the order of their ids: {ids:?}"
+    );
     eprintln!(
         "{messages} messages to {members} members in {elapsed:?} ({:.0}/s)",
         messages as f64 / elapsed.as_secs_f64()
@@ -540,6 +584,34 @@ async fn a_slow_reverb_slows_sends_but_loses_nothing(app: Application) -> larave
     Ok(())
 }
 
+#[laravel::test(app = in_turn_app)]
+async fn each_message_waits_for_the_one_before(app: Application) -> laravel::Result<()> {
+    let group = NewConversation::group([user(1), user(2)]).start().await?;
+    let path = format!("/api/chat/conversations/{}/messages", group.id);
+
+    let responses = join_all((0..8).map(|index| {
+        app.post(&path)
+            .acting_as(&User { id: 1 })
+            .json(json!({ "body": format!("at once {index}") }))
+            .into_future()
+    }))
+    .await;
+    for response in responses {
+        response.assert_created().assert_nothing_reported();
+    }
+
+    let sent = reverb().named("load-in-turn", "MessageSent");
+    assert_eq!(sent.len(), 8);
+    assert!(sent.is_sorted_by_key(|publish| publish.data["message_id"].as_i64()));
+    // Reverb takes 50 ms to answer, so none was sent before it had the last.
+    assert!(
+        sent.windows(2)
+            .all(|pair| pair[1].at - pair[0].at >= Duration::from_millis(50))
+    );
+
+    Ok(())
+}
+
 #[laravel::test(app = reverb_down_app)]
 async fn an_outage_under_load_fails_no_request(app: Application) -> laravel::Result<()> {
     let (messages, added) = (50 * scale(), 300);
@@ -572,6 +644,115 @@ async fn an_outage_under_load_fails_no_request(app: Application) -> laravel::Res
     // A refused connection fails fast; one attempt per event keeps an
     // outage from multiplying by group size.
     assert!(elapsed < Duration::from_secs(20), "took {elapsed:?}");
+
+    Ok(())
+}
+
+/// Creates the table that the `database` queue keeps its jobs in.
+#[expect(clippy::disallowed_methods, reason = "the app's own table")]
+async fn create_jobs_table() -> laravel::Result<()> {
+    db::default_connection()?
+        .schema()
+        .create("jobs", |table| {
+            table.id();
+            table.string("queue").index();
+            table.long_text("payload");
+            table.integer("attempts");
+            table.timestamp("reserved_at").nullable();
+            table.timestamp("available_at");
+            table.timestamp("created_at");
+        })
+        .await
+}
+
+/// How many broadcasts wait for a worker to publish them.
+///
+/// In tests the framework sends jobs for any queue to the default one, so
+/// the table also gets the jobs that dispatch an event to its listeners
+/// only. Those are for the `discard` connection, and run inline in an app.
+#[expect(clippy::disallowed_methods, reason = "the app's own table")]
+async fn queued() -> laravel::Result<usize> {
+    let payloads: Vec<String> = db::table("jobs").pluck("payload").await?;
+
+    Ok(payloads
+        .iter()
+        .filter(|payload| !payload.contains("discard"))
+        .count())
+}
+
+#[laravel::test(app = worker_app)]
+async fn broadcasts_do_not_wait_for_a_worker(app: Application) -> laravel::Result<()> {
+    create_jobs_table().await?;
+    let mut group = NewConversation::group([user(1), user(2)]).start().await?;
+
+    app.post(format!("/api/chat/conversations/{}/messages", group.id))
+        .acting_as(&User { id: 1 })
+        .header("x-socket-id", "123.456")
+        .json(json!({ "body": "Now" }))
+        .await
+        .assert_created()
+        .assert_nothing_reported();
+    group.send(&user(2), "And now").await?;
+
+    let sent = reverb().named("load-worker", "MessageSent");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].socket_id.as_deref(), Some("123.456"));
+    assert_eq!(sent[1].data["message"]["body"], "And now");
+    assert_eq!(queued().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = broadcast_queue_app)]
+async fn a_queue_for_broadcasts_is_used(_app: Application) -> laravel::Result<()> {
+    create_jobs_table().await?;
+    NewConversation::group([user(1), user(2)]).start().await?;
+
+    assert_eq!(queued().await?, 1);
+    assert!(reverb().publishes("load-broadcast-queue").is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = broadcast_connection_app)]
+async fn a_queue_connection_for_broadcasts_is_used(_app: Application) -> laravel::Result<()> {
+    create_jobs_table().await?;
+    NewConversation::group([user(1), user(2)]).start().await?;
+
+    assert_eq!(queued().await?, 1);
+    assert!(reverb().publishes("load-broadcast-connection").is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = worker_down_app)]
+async fn broadcasts_that_fail_are_left_to_the_queue(app: Application) -> laravel::Result<()> {
+    create_jobs_table().await?;
+    // Everyone's own channel hears about the group, in four requests. The
+    // rest aren't tried once one has failed.
+    let group = NewConversation::group((1..=350).map(user)).start().await?;
+    assert_eq!(queued().await?, 4);
+
+    app.post(format!("/api/chat/conversations/{}/messages", group.id))
+        .acting_as(&User { id: 1 })
+        .json(json!({ "body": "Later, then" }))
+        .await
+        .assert_created()
+        .assert_nothing_reported();
+    assert_eq!(queued().await?, 5);
+
+    Ok(())
+}
+
+#[laravel::test(app = worker_hanging_app)]
+async fn a_hanging_reverb_is_left_to_the_queue(_app: Application) -> laravel::Result<()> {
+    create_jobs_table().await?;
+    let started = Instant::now();
+    NewConversation::group([user(1), user(2)]).start().await?;
+
+    assert_eq!(queued().await?, 1);
+    let elapsed = started.elapsed();
+    assert!(elapsed < Duration::from_secs(6), "took {elapsed:?}");
 
     Ok(())
 }

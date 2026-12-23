@@ -32,7 +32,7 @@
 - `src/bots.rs`: the `Bot` trait, the `Bots` registry, the `ReplyAsBot` job and `ReplyStream` (streamed replies, published with `broadcasting::publish_now`).
 - `build.rs` and `src/tables.rs`: table names and the database connection, for every query. `build.rs` reads `CHAT_TABLE_PREFIX` and `CHAT_DATABASE_CONNECTION`; `src/tables.rs` has `prefixed!`, `with_table!`, `table`, `transaction`, `connection`, `migrate` and `Sql`.
 - `src/events.rs`: events dispatched after each change commits, and the channels each one broadcasts on.
-- `src/broadcasting.rs`: channel names (including the `chat.presence.{id}` presence channel), subscription authorization, `dispatch`, which leaves out the requesting browser tab, and `publish_now` for one-off broadcasts that skip the queue.
+- `src/broadcasting.rs`: channel names (including the `chat.presence.{id}` presence channel), subscription authorization, `dispatch`, which publishes straight to Reverb (the queue is for apps that name one for broadcasts, and for failures) and leaves out the requesting browser tab, `Turn`, which keeps messages in order, and `publish_now` for one-off broadcasts that skip the queue.
 - `database/migrations/`: one file per table or change, dated (`2026_12_20_00000N`, then later dates for later changes). Never edit a migration that has shipped in a release (none has yet; 0.1.0 is unreleased); add one.
 - `tests/`: one file per feature, sharing `tests/common/mod.rs`. `tests/fuzz_*.rs` draw generated input from `tests/common/fuzz.rs` (`FUZZ_SEED`, `FUZZ_CASES`); `tests/load_broadcasting.rs` runs against a stand-in Reverb (`CHAT_LOAD_SCALE`), one port per test because the framework's HTTP client pools connections across test runtimes.
 

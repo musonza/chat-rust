@@ -69,7 +69,6 @@ Then set up Reverb in `.env`:
 
 ```shell
 BROADCAST_CONNECTION=reverb
-BROADCAST_QUEUE_CONNECTION=sync   # publish from the request; see below
 REVERB_APP_ID=my-app
 REVERB_APP_KEY=my-app-key
 REVERB_APP_SECRET=my-app-secret
@@ -80,7 +79,7 @@ REVERB_SCHEME=http
 
 and run the WebSocket server with `laravel reverb:start`. The [broadcasting guide](https://github.com/laravel/rust-framework/blob/0.x/docs/broadcasting.md) has the details.
 
-Until `BROADCAST_CONNECTION` is set, broadcasts go to `discard`, so nothing breaks while you build. `BROADCAST_QUEUE_CONNECTION=sync` publishes each broadcast from the request that causes it, so live updates never wait behind slower queued work such as a bot's reply; if Reverb is down then, the change still succeeds and the error is reported.
+Until `BROADCAST_CONNECTION` is set, broadcasts go to `discard`, so nothing breaks while you build. Each live update is published by the request that causes it, so it never waits behind slower queued work such as a bot's reply. If Reverb is down then, the change still succeeds; see [Live updates](../guides/live-updates.md).
 
 ## Listen in the browser
 

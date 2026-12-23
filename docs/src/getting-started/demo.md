@@ -75,7 +75,6 @@ Open <http://localhost:8000>, sign in as Alice, and open a private window as Bob
 
 A few settings in `.env.example` matter for a chat app:
 
-- `BROADCAST_QUEUE_CONNECTION=sync` publishes broadcasts from the request that causes them, so live updates never wait behind a bot's reply on the queue.
 - The queue worker runs with `--concurrency 4`, so several bots can answer at once. Unread emails are delayed jobs on the same queue.
 - `CHAT_NOTIFY_AFTER_MINUTES=1` sends unread emails after a minute instead of ten, and `CHAT_CONVERSATION_URL` puts a link back to the conversation in them.
 - `CHAT_MEMBER_REMOVAL=admins` lets only group admins add and remove people.

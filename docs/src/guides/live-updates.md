@@ -22,7 +22,9 @@ That endpoint, `POST /broadcasting/auth`, needs a session. Clients that sign in 
 
 Then set `BROADCAST_CONNECTION=reverb` and the `REVERB_*` variables as in the [broadcasting guide](https://github.com/laravel/rust-framework/blob/0.x/docs/broadcasting.md). Until then broadcasts go to `discard`, the framework's default. Set `CHAT_BROADCAST=false` to keep chat events off a connection the app uses for its own broadcasts.
 
-A queue worker delivers broadcasts by default. With `BROADCAST_QUEUE_CONNECTION=sync` they are published by the request that causes them. If that fails (say Reverb is down), the error is reported and the change still succeeds; clients catch up when they next load the conversation. In a busy app a single worker can fall seconds behind, on MySQL above all, since each queued broadcast is a job to store, claim and delete; use `sync`, or give broadcasts a queue (`BROADCAST_QUEUE`) and workers of their own.
+Live updates don't wait for a queue worker: the request (or job) that makes a change publishes it to Reverb once the change is saved, and messages in a conversation go out in the order they were sent. If Reverb is down, or takes more than two seconds, the change still succeeds, and the update goes to your queue for a worker to try again for a few seconds. With the `sync` queue, which can't try again, the error is reported instead. Either way, clients catch up when they next load the conversation.
+
+If you'd rather have workers publish everything, name a queue for broadcasts with `BROADCAST_QUEUE` or `BROADCAST_QUEUE_CONNECTION`. Give it workers of its own: each update is then a job to store, claim and delete, and in a busy group one worker can fall seconds behind. Several servers or workers can publish two messages in the wrong order, so clients should keep messages sorted by `id`.
 
 In the browser, with Echo configured with `namespace: false`:
 

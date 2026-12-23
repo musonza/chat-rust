@@ -4,6 +4,8 @@ A small [Laravel for Rust](https://laravel.com/rust) app that shows off [`musonz
 
 ![Bob watching Ada's reply stream in](screenshot.png)
 
+It is a web app, but the API behind it isn't only for the web: see [Use it from a mobile app](../../docs/src/getting-started/mobile-apps.md).
+
 It started from the Laravel for Rust skeleton (Inertia, React, TypeScript, Tailwind) and uses the crate from this repository, so it always runs against the current code.
 
 ## Run it

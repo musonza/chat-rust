@@ -160,6 +160,9 @@ Each new `laravel-rust` minor version means a new minor version here.
   emails, app-posted messages, a moderation queue) and reference pages for
   configuration, routes, events and errors. Published to GitHub Pages from
   `main`.
+- A docs page on using the API from a mobile app: token sign-in, channel
+  authorization without a session, push notifications, catching up after
+  the app was in the background, and uploads.
 - `ConversationUpdated` (after a rename or new data) and
   `ParticipantRoleChanged` events, broadcast on the conversation's channel,
   so open pages can show a group's new name and admins live.

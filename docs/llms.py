@@ -14,6 +14,7 @@ ABOUT = {
     'getting-started/installation.md': 'add the crate, register the provider, migrate, implement `Messageable`',
     'getting-started/first-conversation.md': 'start conversations, send, read, page, react, reply and edit from Rust',
     'getting-started/api-and-live-updates.md': 'mount the JSON routes, authorize channels, set up Reverb and Echo, and a fetch helper',
+    'getting-started/mobile-apps.md': 'iOS, Android, Flutter and React Native clients: tokens, channel authorization, push, catching up',
     'getting-started/coding-agents.md': 'rules and common mistakes to paste into an app\'s `AGENTS.md`',
     'getting-started/demo.md': 'run the complete example app, and which of its files shows what',
     'guides/conversations.md': 'direct and group conversations, per-member state, admins, adding and removing members',

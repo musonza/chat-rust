@@ -12,6 +12,8 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 })
 ```
 
+`ApiTokens` stands for a guard you write that finds the user from a token; [Use it from a mobile app](../getting-started/mobile-apps.md#1-issue-tokens) has one. For a web page, mount the routes in `routing.web(...)` behind `Authenticate`, as in [The JSON API and live updates](../getting-started/api-and-live-updates.md#mount-the-routes).
+
 | Method | Path | Does |
 | --- | --- | --- |
 | GET | `/conversations?archived=&before=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts, each conversation's first 10 members and `participant_count`. Pass the last entry's `cursor` as `before` for the next page |

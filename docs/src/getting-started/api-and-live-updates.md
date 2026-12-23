@@ -1,6 +1,6 @@
 # The JSON API and live updates
 
-A chat screen in the browser needs two things from your app: routes to load and send messages, and a WebSocket to hear about changes. The package brings both.
+A chat screen needs two things from your app: routes to load and send messages, and a WebSocket to hear about changes. The package brings both, for web pages and mobile apps alike. This page sets them up for a web page; [Use it from a mobile app](mobile-apps.md) has the version with tokens.
 
 ## Mount the routes
 
@@ -22,7 +22,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-Mounted in the web group, as here, they use the session and its CSRF protection, which suits a single-page front end on the same domain. For a mobile app, mount them in `routing.api(...)` behind token authentication instead.
+Mounted in the web group, as here, they use the session and its CSRF protection, which suits a single-page front end on the same domain. For a mobile app, mount them in `routing.api(...)` behind [token authentication](mobile-apps.md#1-issue-tokens) instead.
 
 Now `GET /api/chat/conversations` returns the inbox, `POST /api/chat/conversations/{id}/messages` sends, and so on. Clients never say who they are: the sender is always the logged-in user, and anyone who isn't a member of a conversation gets a 404. [HTTP routes](../reference/http-routes.md) lists every route, and [`openapi.yaml`](../openapi.yaml) describes them for Swagger UI or a client generator.
 
@@ -49,6 +49,21 @@ pub fn routes(channel: &mut Channels) {
         .channels(routes::channels::routes);
 })
 ```
+
+`routing.channels(...)` answers at `POST /broadcasting/auth` in the web group, so it needs a session. A client that signs in with a token gets a 403 there; give it a route of its own, in `routing.api(...)`:
+
+```rust
+// src/routes/api.rs
+use laravel::broadcast::Channels;
+
+route.middleware(Authenticate::via::<ApiTokens>()).group(|route| {
+    let mut channels = Channels::default();
+    musonza_chat::broadcasting::channels::<User>(&mut channels);
+    route.post("/broadcasting/auth", channels); // POST /api/broadcasting/auth
+});
+```
+
+`ApiTokens` is a guard you write; [Use it from a mobile app](mobile-apps.md#1-issue-tokens) has one.
 
 Then set up Reverb in `.env`:
 

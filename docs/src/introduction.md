@@ -2,6 +2,8 @@
 
 Conversations, participants and messages for [Laravel for Rust](https://laravel.com/rust) apps: direct messages and groups, live updates over Reverb, typing indicators, read receipts, replies, attachments, mentions, pins, search, unread emails, and bots whose replies stream in as they are written.
 
+It runs on your server and works with any client: a web page, or an iOS, Android, Flutter or React Native app. The demo below happens to be a web app; [Use it from a mobile app](getting-started/mobile-apps.md) covers the rest.
+
 ![The demo app: Bob in a group, with Ada the bot's reply streaming in and Alice typing](images/demo.png)
 
 It is a Rust take on the PHP package [musonza/chat](https://github.com/musonza/chat), not a line-by-line port. If you know that package, [Coming from the PHP package](reference/php-package.md) lists what changed.
@@ -21,6 +23,7 @@ It is a Rust take on the PHP package [musonza/chat](https://github.com/musonza/c
 
 - New here? Follow [Installation](getting-started/installation.md), then [Your first conversation](getting-started/first-conversation.md).
 - Want to see it working first? [Run the demo](getting-started/demo.md), a full Laravel for Rust app with a React front end.
+- Building a mobile app? [Use it from a mobile app](getting-started/mobile-apps.md) covers token sign-in, live updates and push notifications.
 - Building a feature? The [recipes](recipes/live-inbox.md) are complete, copyable solutions to common chat features.
 - Working with a coding agent? [Give it these docs](getting-started/coding-agents.md) and the rules on that page.
 - Looking up a setting, route or event? See the [reference](reference/configuration.md).

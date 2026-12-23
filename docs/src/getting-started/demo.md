@@ -4,6 +4,8 @@ The repository has a complete Laravel for Rust app in [`examples/demo`](https://
 
 ![Bob in the Launch team group: presence avatars, "Seen by" receipts, Ada the bot streaming a reply, and Alice typing](../images/demo.png)
 
+The front end is a web page, but it is only one client of the JSON API: an iOS or Android app uses the same routes and live updates, as [Use it from a mobile app](mobile-apps.md) explains.
+
 It has an inbox, group and direct conversations, live messages, typing indicators and who is online, reactions, read receipts, edit and unsend, file and image attachments, threaded replies, search, @mentions, pinned messages and conversations, muting and unread emails, group admin, and Ada, a bot whose replies stream in as she writes them, from Claude when you give it an API key.
 
 ## Run it

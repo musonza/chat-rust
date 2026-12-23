@@ -2,13 +2,15 @@
 
 Conversations, participants and messages for [Laravel for Rust](https://laravel.com/rust) apps. A Rust take on [musonza/chat](https://github.com/musonza/chat), not a line-by-line port.
 
+It runs on your server and works with any client: a web page, or an iOS, Android, Flutter or React Native app, through JSON routes and live updates over WebSockets. See [Use it from a mobile app](docs/src/getting-started/mobile-apps.md).
+
 > Status: early. Built against `laravel-rust` 0.4 (beta), whose APIs may still change. This crate's public API uses `laravel-rust` types, so each new `laravel-rust` minor version means a new minor version of this crate (0.1 → 0.2), and you upgrade the two together.
 
 Needs Rust 1.99 or newer.
 
 **[Read the guide](https://musonza.github.io/chat-rust/)** for getting started, a guide per feature, recipes (a live inbox, read receipts, typing indicators, a Claude assistant, unread emails, a moderation queue and more) and reference pages. Its source is in [`docs/`](docs). For coding agents there is an [`llms.txt`](https://musonza.github.io/chat-rust/llms.txt), and [rules to paste into your app's `AGENTS.md`](docs/src/getting-started/coding-agents.md).
 
-See it running in [the demo app](examples/demo): an inbox, live messages, typing indicators, read receipts, edit and unsend, and a bot whose replies stream in, from Claude when you give it an API key.
+See it running in [the demo app](examples/demo), a web app that is one example of a client: an inbox, live messages, typing indicators, read receipts, edit and unsend, and a bot whose replies stream in, from Claude when you give it an API key.
 
 ![The demo app, with a bot's reply streaming in](examples/demo/screenshot.png)
 
@@ -515,6 +517,8 @@ A JSON API that acts as the logged-in user. Mount it with your own prefix and au
 })
 ```
 
+`ApiTokens` stands for a guard you write that finds the user from a token; [Use it from a mobile app](docs/src/getting-started/mobile-apps.md) has one. For a web page on the same domain, mount the routes in `routing.web(...)` behind `Authenticate` instead.
+
 | Method | Path | Does |
 | --- | --- | --- |
 | GET | `/conversations?archived=&before=&limit=` | Inbox, pinned conversations first, with unread and unread-mention counts, each conversation's first 10 members and `participant_count`. Pass the last entry's `cursor` as `before` for the next page |
@@ -580,6 +584,8 @@ Register the authorization handlers with the app's channels, using the same user
     });
 })
 ```
+
+That endpoint, `POST /broadcasting/auth`, needs a session. Clients that sign in with a token need [a route behind your token guard](docs/src/getting-started/mobile-apps.md#2-mount-the-routes-and-the-channels).
 
 Then set `BROADCAST_CONNECTION=reverb` and the `REVERB_*` variables as in the [broadcasting guide](https://github.com/laravel/rust-framework/blob/0.x/docs/broadcasting.md). Until then broadcasts go to `discard`, the framework's default. Set `CHAT_BROADCAST=false` to keep chat events off a connection the app uses for its own broadcasts.
 

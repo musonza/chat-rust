@@ -44,6 +44,12 @@ Chat uses `musonza-chat` on `laravel-rust`. Both are new, and their APIs differ 
 - Expected failures are `ChatError` values with an HTTP status, so pass them on with `?`. The enum is `#[non_exhaustive]`: match it with a `_` arm.
 - Bot replies and unread notifications are queued jobs, so a queue worker must be running. On the `sync` queue, unread notifications go out at once instead of after their delay.
 
+### Mobile apps and other token clients
+
+- Mount the routes in `routing.api(...)` behind a token guard. `routing.channels(...)` needs a session, so also add a route of your own that takes a `Channels`. Working code: https://musonza.github.io/chat-rust/getting-started/mobile-apps.md.
+- Clients other than Echo need full channel names: `private-chat.conversations.{id}`, `presence-chat.presence.{id}`.
+- The crate doesn't send push notifications. Send them from the notifier given to `chat_notify_unread`.
+
 ### Browser
 
 - Mount the routes behind login. They act as the logged-in user, so never send a sender or "current user" id.

@@ -5,6 +5,10 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
 ## Before you open it to the public
 
 - **Anyone can be anyone.** The sign-in page lists the seeded people and lets a visitor pick one. That is the point of the demo, but it means visitors see and post as each other.
+- **It won't start without its guards.** With any `APP_ENV` other than `local`, every command, including `migrate`, stops with an error unless `DEMO_PUBLIC=true`. Don't get around it by hosting with `APP_ENV=local`.
+- **Don't host with `.env.example` as it is.** It is for your own machine:
+  - `APP_DEBUG=true` shows visitors the details of every server error. Set `APP_DEBUG=false`.
+  - `REVERB_APP_SECRET=chat-demo-secret` is in this public file. Anyone who knows the secret can send fake live updates and listen to every conversation. Laravel Cloud sets its own `REVERB_*`; on any other host, make new ones (see [Elsewhere](#elsewhere)).
 - **Strangers write things.** Set `DEMO_PUBLIC=true`. Then:
   - **No real uploads.** The chat screen never sends a file. It sends the file's name and size, and everyone sees a placeholder image or file card that says real uploads are off. The chat API refuses uploads outright (422), so nothing a visitor picks is stored or served. People running the demo locally keep real uploads.
   - **Profanity is masked** (`f***`) in message bodies and edits, group names, reactions and placeholder file names, using the [rustrict](https://crates.io/crates/rustrict) filter. It catches common spellings and dodges, not everything.
@@ -33,7 +37,9 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
 ### Environment variables
 
 ```shell
-APP_KEY=                    # if Cloud didn't generate one: musonza-chat-demo key:generate --show
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=                    # if Cloud didn't generate one: DEMO_PUBLIC=true musonza-chat-demo key:generate --show
 APP_URL=https://<your-domain>
 
 SESSION_DRIVER=database
@@ -72,5 +78,15 @@ musonza-chat-demo reverb:start    # WebSockets
 musonza-chat-demo queue:work      # Ada and the notifier
 musonza-chat-demo schedule:work   # the daily reset
 ```
+
+Use the environment variables above, plus your own Reverb credentials in place of the ones in `.env.example`:
+
+```shell
+REVERB_APP_ID=              # any name
+REVERB_APP_KEY=             # openssl rand -hex 16
+REVERB_APP_SECRET=          # openssl rand -hex 32
+```
+
+Set them before `npm run build`, which puts the key (never the secret) into the front end as `VITE_REVERB_APP_KEY`.
 
 Run `musonza-chat-demo migrate --force` on each deploy and `db:seed --force` once.

@@ -8,6 +8,8 @@ use crate::models::User;
 pub fn routes(route: &mut Router) {
     route.get("/", async || Redirect::to("/chat"));
 
+    // DEMO ONLY, don't copy: this signs anyone in as anyone, with no password.
+    // A real app uses the starter kit's login.
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login/{user}", sessions::store);

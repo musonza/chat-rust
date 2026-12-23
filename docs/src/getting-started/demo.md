@@ -2,6 +2,8 @@
 
 The repository has a complete Laravel for Rust app in [`examples/demo`](https://github.com/musonza/chat-rust/tree/main/examples/demo) that uses the crate from the same repository. It is the quickest way to see every feature working together, and its code is a worked example of everything in these docs.
 
+> **Demo only.** Anyone can sign in as anyone, without a password. Don't copy the sign-in (`src/http/handlers/sessions.rs` and its routes) into a real app; use the starter kit's login. Outside `APP_ENV=local` the demo won't start unless `DEMO_PUBLIC=true`.
+
 ![Bob in the Launch team group: presence avatars, "Seen by" receipts, Ada the bot streaming a reply, and Alice typing](../images/demo.png)
 
 The front end is a web page, but it is only one client of the JSON API: an iOS or Android app uses the same routes and live updates, as [Use it from a mobile app](mobile-apps.md) explains.
@@ -97,4 +99,4 @@ The [Claude assistant recipe](../recipes/claude-assistant.md) walks through a sm
 
 ## Hosting it
 
-[DEPLOY.md](https://github.com/musonza/chat-rust/blob/main/examples/demo/DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour. The sign-in page lets anyone be anyone, which is fine for a demo and nothing else.
+[DEPLOY.md](https://github.com/musonza/chat-rust/blob/main/examples/demo/DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour. Don't host it with the settings in `.env.example`: they turn on debug mode and have a public Reverb secret.

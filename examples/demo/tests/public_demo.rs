@@ -171,3 +171,32 @@ async fn a_local_demo_keeps_real_uploads_and_words(app: Application) -> laravel:
 
     Ok(())
 }
+
+#[laravel::test]
+async fn hosting_needs_the_public_guards() {
+    for (env, public, starts) in [
+        ("production", "false", false),
+        ("staging", "false", false),
+        ("Local", "false", false),
+        ("production", "true", true),
+        ("local", "false", true),
+    ] {
+        // Not `app::testing`, whose `refresh_database` runs only in `testing`.
+        let app = app::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_envs([
+                ("APP_ENV", env),
+                ("CACHE_STORE", "memory"),
+                ("DATABASE_URL", "sqlite::memory:"),
+                ("DEMO_PUBLIC", public),
+            ])
+            .create();
+
+        let booted = app.boot().await;
+
+        assert_eq!(booted.is_ok(), starts, "APP_ENV={env} DEMO_PUBLIC={public}");
+        if let Err(error) = booted {
+            assert!(format!("{error:#}").contains("unless DEMO_PUBLIC=true"), "{error:#}");
+        }
+    }
+}

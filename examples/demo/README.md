@@ -2,6 +2,8 @@
 
 A small [Laravel for Rust](https://laravel.com/rust) app that shows off [`musonza-chat`](../../README.md): an inbox, group and direct conversations, live messages, typing indicators and who is online, reactions, read receipts, edit and unsend, file and image attachments, threaded replies, search, @mentions, pinned messages and conversations, muting and unread emails, group admin, and Ada, a bot whose replies stream in as she writes them.
 
+> **Demo only.** Anyone can sign in as anyone, without a password. Don't copy the sign-in (`src/http/handlers/sessions.rs` and its routes) into a real app; use the starter kit's login. Outside `APP_ENV=local` the demo won't start unless `DEMO_PUBLIC=true`; read [DEPLOY.md](DEPLOY.md) before hosting it.
+
 ![Bob watching Ada's reply stream in](screenshot.png)
 
 It is a web app, but the API behind it isn't only for the web: see [Use it from a mobile app](../../docs/src/getting-started/mobile-apps.md).
@@ -98,4 +100,4 @@ Without a key, the canned Ada uses the same tools for "find …", "what did I mi
 
 [DEPLOY.md](DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour so strangers can't run up the bill.
 
-The sign-in page lets anyone be anyone, which is fine for a demo and nothing else. A real app would use the starter kit's login.
+The settings in `.env.example` are for your own machine: debug mode is on and the Reverb secret is public. DEPLOY.md has the ones to host with.

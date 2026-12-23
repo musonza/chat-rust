@@ -4,7 +4,7 @@ A full-stack Laravel for Rust application with an Inertia + React + TypeScript +
 
 ## Project Layout
 
-- `src/app.rs` — Application configuration (`Application::configure()`), migrations, auth, routing, and middleware.
+- `src/app.rs` — Application configuration (`Application::configure()`), migrations, auth, routing, and middleware. Refuses to boot outside `local` and `testing` unless `DEMO_PUBLIC` is on, because sign-in has no password.
 - `src/routes/` — Route definitions (`web.rs`, `channels.rs`).
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`, and `PublicDemo`, the `DEMO_PUBLIC` guards on the chat API: no uploads, masked profanity, rate limits).

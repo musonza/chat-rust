@@ -210,10 +210,15 @@ stress() {
 # Every branch, tag and pull request on GitHub, not only this commit's history.
 secrets() {
     rm -rf target/check-mirror
-    check secret-scan sh -c 'git clone --quiet --mirror "$(git remote get-url origin)" target/check-mirror &&
+    if check secret-scan sh -c 'git clone --quiet --mirror "$(git remote get-url origin)" target/check-mirror &&
         git -C target/check-mirror show-ref &&
         gitleaks git target/check-mirror --config .gitleaks.toml --log-opts=--all --redact --no-banner &&
-        gitleaks git . --config .gitleaks.toml --redact --no-banner' || failed=1
+        gitleaks git . --config .gitleaks.toml --redact --no-banner'; then
+        say "    scanned the history of $commit, and $(git -C target/check-mirror rev-list --all --count) commits on GitHub, in:"
+        git -C target/check-mirror for-each-ref --format='    %(objectname:short=9) %(refname)' | tee -a "$summary"
+    else
+        failed=1
+    fi
     rm -rf target/check-mirror
 }
 
@@ -232,7 +237,7 @@ consumer() {
     check consumer-mysql scripts/consumer-test.sh "$crate" "$commit" mysql "${mysql%/*}/consumer" || failed=1
 }
 
-say "== $kind run on $commit"
+say "== $kind local run on $commit, by scripts/release-check.sh, not GitHub Actions"
 say "   $(date -u +%FT%TZ), $(rustc --version), parts: ${parts[*]}"
 case " ${parts[*]} " in
     *" tests "* | *" variants "* | *" stress "* | *" consumer "*)

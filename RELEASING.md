@@ -57,7 +57,8 @@ Then look at what the script can't:
   `openapi.yaml`.
 - The screenshots still look like the demo, and show nothing private.
 - The mobile example passes its test against the demo. See
-  [its README](examples/mobile/README.md#test-it).
+  [its README](examples/mobile/README.md#test-it). Write down the commit, the
+  result and what it ran on, next to the summary: the script doesn't run it.
 
 ## 3. Check what people will see
 

@@ -8,9 +8,11 @@ From the maintainer of [musonza/chat](https://github.com/musonza/chat), the chat
 
 > **Early access.** 0.1 is the first release, and `laravel-rust` itself is in beta. Expect breaking changes between minor versions, and test it against your own needs before you rely on it.
 
-![The demo app: a group chat with read receipts, a typing indicator and a bot's reply streaming in](examples/demo/screenshot.png)
+**[Try the live demo](https://musonza-chat-demo-production-tb3klj.laravel.cloud/login)**: pick a sample person and start chatting, no account needed. You get your own copy of the sample chats, and "Get your private link" gives you a link to open it in an incognito window or send to a friend, to watch messages arrive live. Anyone with that link can read your copy, so keep it to test messages. Everything resets daily at 04:00 UTC.
 
-*The [demo app](examples/demo), built with this crate. It runs on your machine with SQLite and needs no accounts or API keys.*
+[![The demo app: a group chat with read receipts, a typing indicator and a bot's reply streaming in](examples/demo/screenshot.png)](https://musonza-chat-demo-production-tb3klj.laravel.cloud/login)
+
+*The [demo app](examples/demo), built with this crate. It also runs on your machine with SQLite and needs no accounts or API keys.*
 
 ## Quick start
 

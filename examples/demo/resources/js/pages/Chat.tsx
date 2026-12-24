@@ -152,7 +152,7 @@ export default function Chat({ me, people, bot, join_url }: Props) {
     // (below pinned ones) and, unless it's open, add to its unread count.
     const names = inbox.map((entry) => conversationChannel(entry.conversation)).join(' ');
     const channelNames = useMemo(() => (names ? names.split(' ') : []), [names]);
-    const { presence, typistsIn, now } = usePresenceAndTyping(me, channelNames);
+    const { presence, presenceLoaded, typistsIn, now } = usePresenceAndTyping(me, channelNames);
     // Conversations that are moving to a new channel, because of who left or joined.
     const moving = useRef(new Set<number>());
     useEffect(() => {
@@ -271,6 +271,15 @@ export default function Chat({ me, people, bot, join_url }: Props) {
         setCreating(false);
         await loadInbox();
         open(id);
+    };
+
+    /** Opens my chat with Ada, starting it if there is none. */
+    const messageBot = async () => {
+        const { id } = await api<{ id: number }>('POST', chat('/conversations'), {
+            participant_ids: [{ kind: bot.kind, id: bot.id }],
+            direct: true,
+        });
+        await started(id);
     };
 
     const entryFor = (conversationId: number) => inbox.find((entry) => entry.conversation.id === conversationId);
@@ -508,6 +517,9 @@ export default function Chat({ me, people, bot, join_url }: Props) {
                             onOpen={open}
                             placeOf={placeOf}
                             presence={presence}
+                            presenceLoaded={presenceLoaded}
+                            bot={bot}
+                            onMessageBot={messageBot}
                             typists={typistsIn(openId)}
                             now={now}
                         />

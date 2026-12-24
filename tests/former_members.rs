@@ -686,7 +686,8 @@ async fn a_message_still_uploading_when_its_sender_is_removed_is_refused(
 
 /// Bob (2) sends a message with files, and `meanwhile` happens once the
 /// first is stored, so after the first check of who he is. Whether that came
-/// before the message was saved.
+/// before the message was saved. A send refused because he is no member fell
+/// inside `meanwhile`, after he was removed and before he was added back.
 async fn while_uploading(
     disk: &storage::Disk,
     group: &Conversation,
@@ -715,7 +716,14 @@ async fn while_uploading(
         Ok::<_, laravel::Error>(Message::query().count().await? == messages)
     });
 
-    Ok((sent, in_time?))
+    let halfway = sent.as_ref().is_err_and(|error| {
+        matches!(
+            error.downcast_ref::<ChatError>(),
+            Some(ChatError::NotAParticipant(_))
+        )
+    });
+
+    Ok((sent, in_time? && !halfway))
 }
 
 #[laravel::test(app = create)]

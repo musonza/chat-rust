@@ -73,6 +73,7 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 | `src/chat/notify.rs` | The unread notifier: files each email in the demo's mailbox instead of sending it |
 | `src/http/handlers/mailbox.rs` | The mailbox page |
 | `database/seeders/mod.rs` | Starting conversations and sending messages from code |
+| `src/chat/sample.rs`, `src/http/handlers/copies.rs` | A private copy of the sample chats for each visitor of a public demo, and an `addable` rule (in `src/chat/details.rs`) that keeps the copies apart |
 | `resources/js/components/ConversationPane.tsx` | Every live event: messages, edits, unsends, reactions, pins, renames, read receipts, who has it open (the presence channel), typing (sent with `POST /typing`) and streamed bot replies; jumping to a message; mute and pin |
 | `resources/js/components/Composer.tsx` | Sending text and files (`multipart/form-data`), drag and drop, and @-mention autocomplete |
 | `resources/js/components/ThreadPanel.tsx`, `PinsPanel.tsx`, `GroupSettings.tsx` | The side panels: a thread, pinned messages, and group admin |
@@ -101,6 +102,6 @@ Without a key, the canned Ada uses the same tools for "find …", "what did I mi
 
 ## Host it
 
-[DEPLOY.md](DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour so strangers can't run up the bill.
+[DEPLOY.md](DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_PRIVATE_COPIES` gives each visitor their own copy of the sample chats, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour so strangers can't run up the bill.
 
 The settings in `.env.example` are for your own machine: debug mode is on and the Reverb secret is public. DEPLOY.md has the ones to host with.

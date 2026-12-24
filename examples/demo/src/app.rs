@@ -26,6 +26,8 @@ pub fn configure() -> ApplicationBuilder {
             app.chat_participants()
                 .kind("user", chat::users)
                 .kind("bot", chat::bots)
+                // Not people from another visitor's copy of the demo.
+                .addable("user", chat::addable_users)
                 // Without this, users can only add other users. Every user
                 // may see who Ada is, so anyone can start a chat with her or
                 // add her to a group.

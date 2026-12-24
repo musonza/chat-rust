@@ -4,7 +4,11 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
 
 ## Before you open it to the public
 
-- **Anyone can be anyone.** The sign-in page lists the seeded people and lets a visitor pick one. That is the point of the demo, but it means visitors see and post as each other.
+- **Anyone can be anyone.** The sign-in page lists the seeded people and lets a visitor pick one. That is the point of the demo, but it means visitors see and post as each other, unless you give each one their own copy.
+- **Give each visitor their own copy** (`DEMO_PRIVATE_COPIES=true`). Picking someone then makes a new set of the sample people and chats, which other visitors can't see, message or sign in to. "Try it as someone else" in the chat gives a link that opens the same copy in another browser, so people can still try live messages as two people. Anyone with the link can join that copy.
+  - A network can make `DEMO_COPIES_PER_HOUR` copies an hour (default 10), and there can be `DEMO_MAX_COPIES` (default 2000) until the next reset. Past either limit, visitors share the seeded people and the chat says so.
+  - Only the daily reset deletes copies, so turn that on too. A copy is about 11 KB in the database.
+  - The mobile app's sign-in always uses the seeded people, never a copy.
 - **It won't start without its guards.** With any `APP_ENV` other than `local`, every command, including `migrate`, stops with an error unless `DEMO_PUBLIC=true`. Don't get around it by hosting with `APP_ENV=local`.
 - **Don't host with `.env.example` as it is.** It is for your own machine:
   - `APP_DEBUG=true` shows visitors the details of every server error. Set `APP_DEBUG=false`.
@@ -14,7 +18,7 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
   - **Profanity is masked** (`f***`) in message bodies and edits, group names, reactions and placeholder file names, using the [rustrict](https://crates.io/crates/rustrict) filter. It catches common spellings and dodges, not everything.
   - **Rate limits per person:** `DEMO_MESSAGES_PER_MINUTE` (default 20) for sending, editing and saving messages, and `DEMO_TYPING_PER_MINUTE` (default 30) for typing events. Past the limit the API answers 429 and the chat screen asks the visitor to slow down.
 - **Reset the data daily** (`DEMO_RESET_DAILY=true`), so whatever slips through is gone by the next morning.
-- **Claude costs money.** With `ANTHROPIC_API_KEY` set, every question to Ada is a paid API call. Set `ADA_HOURLY_LIMIT` so that, past that many answers in an hour, Ada falls back to her canned answers. Leave the key out and Ada stays canned, for free.
+- **Claude costs money.** With `ANTHROPIC_API_KEY` set, every question to Ada is a paid API call. Set `ADA_HOURLY_LIMIT` so that, past that many answers in an hour, Ada falls back to her canned answers. With private copies, `DEMO_CLAUDE_PER_COPY` (default 5) also limits each copy per day, so one visitor can't use up everyone's hour. Leave the key out and Ada stays canned, for free.
 - **No real email goes out.** The unread-message notifier only writes to the demo's own mailbox page.
 
 ## Laravel Cloud
@@ -56,6 +60,8 @@ DEMO_RESET_DAILY=true
 DEMO_PUBLIC=true
 DEMO_MESSAGES_PER_MINUTE=20
 DEMO_TYPING_PER_MINUTE=30
+# Each visitor gets their own copy of the sample chats.
+DEMO_PRIVATE_COPIES=true
 
 # Optional: Ada with Claude, capped per hour.
 ANTHROPIC_API_KEY=

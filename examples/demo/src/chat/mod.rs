@@ -7,8 +7,9 @@ mod claude;
 mod details;
 mod notify;
 mod push;
+pub mod sample;
 pub mod tools;
 
 pub use ada::{Ada, Claude, ada};
-pub use details::{bots, users};
+pub use details::{addable_users, bots, users};
 pub use notify::notify;

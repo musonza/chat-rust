@@ -3,20 +3,17 @@ use laravel::model::create;
 use musonza_chat::{Conversation, NewConversation, OutgoingMessage};
 
 use crate::chat::ada;
+use crate::chat::sample::PEOPLE;
 use crate::models::User;
 
 /// Four people, a group with Ada in it, a thread, a pinned message and a
 /// mention, and a direct conversation with some history, so the demo has
-/// something to show on first sign-in.
+/// something to show on first sign-in. `src/chat/sample.rs` writes the same for
+/// each visitor of a public demo; change both.
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
     let mut people = Vec::new();
-    for (name, email) in [
-        ("Alice Moyo", "alice@example.com"),
-        ("Bob Ncube", "bob@example.com"),
-        ("Carol Dube", "carol@example.com"),
-        ("Dan Sibanda", "dan@example.com"),
-    ] {
+    for (name, email) in PEOPLE {
         people.push(create!(User::factory() { name: name, email: email }).await?);
     }
     let [alice, bob, carol, dan] = &people[..] else {

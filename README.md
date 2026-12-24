@@ -1,5 +1,7 @@
 # musonza-chat
 
+[![crates.io](https://img.shields.io/crates/v/musonza-chat)](https://crates.io/crates/musonza-chat) [![docs.rs](https://img.shields.io/docsrs/musonza-chat)](https://docs.rs/musonza-chat) [![License: MIT](https://img.shields.io/crates/l/musonza-chat)](LICENSE)
+
 **Add chat to your [Laravel for Rust](https://laravel.com/rust) app.** Direct messages, groups, live updates, attachments, search and bots, stored in your own database and served from your own app.
 
 From the maintainer of [musonza/chat](https://github.com/musonza/chat), the chat package for Laravel in PHP, and redesigned for Rust. It feels like the rest of the framework: a service provider, migrations, events, queued jobs, notifications and Reverb. You bring the users, the login and the interface.

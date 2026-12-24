@@ -135,7 +135,7 @@ export default function GroupSettings({ base, conversation, me, people, onChange
                                                     onClick={() =>
                                                         setRole(who, p.role === 'admin' ? 'member' : 'admin')
                                                     }
-                                                    className="rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-200"
+                                                    className="rounded px-1.5 py-0.5 text-xs pointer-coarse:py-2 text-slate-500 hover:bg-slate-200"
                                                 >
                                                     {p.role === 'admin' ? 'Remove admin' : 'Make admin'}
                                                 </button>
@@ -143,7 +143,7 @@ export default function GroupSettings({ base, conversation, me, people, onChange
                                             <button
                                                 type="button"
                                                 onClick={() => remove(who)}
-                                                className="rounded px-1.5 py-0.5 text-xs text-rose-600 hover:bg-rose-50"
+                                                className="rounded px-1.5 py-0.5 text-xs pointer-coarse:py-2 text-rose-600 hover:bg-rose-50"
                                             >
                                                 Remove
                                             </button>

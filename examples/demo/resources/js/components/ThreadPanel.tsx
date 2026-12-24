@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { api, type Details, type Message, type Ref, senderKey } from '../lib/api';
+import { isTouch } from '../lib/screen';
 import Composer, { type Mentionable } from './Composer';
 import MessageItem, { type MessageActions } from './MessageItem';
 
@@ -67,7 +68,7 @@ export default function ThreadPanel({
 
     return (
         <SidePanel title="Thread" onClose={onClose}>
-            <div className="flex-1 space-y-1 overflow-y-auto px-4 py-3">
+            <div className="flex-1 space-y-1 overflow-y-auto overscroll-contain px-4 py-3">
                 {item(root, false)}
                 <div className="my-3 flex items-center gap-2 text-xs text-slate-400">
                     <span className="h-px flex-1 bg-slate-200" />
@@ -80,7 +81,7 @@ export default function ThreadPanel({
             </div>
             <div className="border-t border-slate-200 p-3">
                 <Composer
-                    autoFocus
+                    autoFocus={!isTouch()}
                     placeholder="Reply…"
                     people={people}
                     onSend={(body, files, mentions) => send(body, files, mentions, root.id)}
@@ -92,14 +93,14 @@ export default function ThreadPanel({
 
 export function SidePanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
     return (
-        <aside className="flex w-96 shrink-0 flex-col border-l border-slate-200 bg-white">
+        <aside className="absolute inset-0 z-20 flex flex-col border-slate-200 bg-white lg:static lg:w-96 lg:shrink-0 lg:border-l">
             <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
                 <h3 className="font-semibold">{title}</h3>
                 <button
                     type="button"
                     aria-label="Close"
                     onClick={onClose}
-                    className="rounded px-2 text-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="rounded px-2 text-lg pointer-coarse:px-4 pointer-coarse:py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
                     ×
                 </button>

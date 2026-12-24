@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { type Details, type Message, summary, timeOf } from '../lib/api';
+import ActionSheet, { type SheetAction } from './ActionSheet';
 import Avatar from './Avatar';
 import MessageBody from './MessageBody';
 
@@ -58,6 +59,7 @@ export default function MessageItem({
     saved,
 }: Props) {
     const [editing, setEditing] = useState<string | null>(null);
+    const [sheet, setSheet] = useState(false);
     const unsent = Boolean(message.unsent_at);
     const replies = message.reply_count ?? 0;
 
@@ -67,6 +69,20 @@ export default function MessageItem({
         setEditing(null);
     };
 
+    const choices: (SheetAction & { title?: string })[] = [
+        ...(actions.reply ? [{ label: 'Reply', onClick: () => actions.reply!(message) }] : []),
+        { label: message.pinned ? 'Unpin' : 'Pin', onClick: () => actions.pin(message) },
+        ...(actions.save
+            ? [{ label: 'Save', title: 'Copy to your notes', onClick: () => actions.save!(message) }]
+            : []),
+        ...(mine && message.body ? [{ label: 'Edit', onClick: () => setEditing(message.body) }] : []),
+        ...(mine ? [{ label: 'Unsend', onClick: () => actions.unsend(message), danger: true }] : []),
+        { label: 'Delete for me', onClick: () => actions.deleteForMe(message), danger: true },
+    ];
+
+    // A sheet has no tooltips, but room for the longer text.
+    const sheetChoices = choices.map((choice) => ({ ...choice, label: choice.title ?? choice.label }));
+
     return (
         <div
             id={`message-${message.id}`}
@@ -74,8 +90,12 @@ export default function MessageItem({
                 grouped ? '' : 'pt-3'
             } ${highlighted ? 'bg-amber-100' : ''}`}
         >
-            <div className="w-8 shrink-0">{!grouped && !mine && <Avatar details={details} size={8} />}</div>
-            <div className={`relative flex max-w-[70%] min-w-0 flex-col ${mine ? 'items-end' : 'items-start'}`}>
+            <div className={`w-8 shrink-0 ${mine ? 'hidden md:block' : ''}`}>
+                {!grouped && !mine && <Avatar details={details} size={8} />}
+            </div>
+            <div
+                className={`relative flex max-w-[80%] md:max-w-[70%] min-w-0 flex-col ${mine ? 'items-end' : 'items-start'}`}
+            >
                 {!grouped && !mine && (
                     <span className="mb-0.5 text-xs font-medium text-slate-500">
                         {details?.name}
@@ -96,7 +116,7 @@ export default function MessageItem({
                     </button>
                 )}
                 {editing !== null ? (
-                    <div className="flex w-80 flex-col gap-1">
+                    <div className="flex w-80 max-w-full flex-col gap-1">
                         <textarea
                             autoFocus
                             value={editing}
@@ -110,7 +130,25 @@ export default function MessageItem({
                             }}
                             className="rounded-xl border border-indigo-300 px-3 py-2 text-sm"
                         />
-                        <span className="text-xs text-slate-400">Enter to save, Esc to cancel</span>
+                        <span className="text-xs text-slate-400 max-md:hidden pointer-coarse:hidden">
+                            Enter to save, Esc to cancel
+                        </span>
+                        <span className="flex justify-end gap-1 text-sm font-medium md:pointer-fine:hidden">
+                            <button
+                                type="button"
+                                onClick={() => setEditing(null)}
+                                className="rounded-lg px-3 py-2 text-slate-500"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => void saveEdit()}
+                                className="rounded-lg bg-indigo-600 px-3 py-2 text-white"
+                            >
+                                Save
+                            </button>
+                        </span>
                     </div>
                 ) : unsent ? (
                     <div className="rounded-2xl border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-400 italic">
@@ -118,7 +156,7 @@ export default function MessageItem({
                     </div>
                 ) : (
                     <div
-                        className={`rounded-2xl px-3 py-2 text-sm break-words whitespace-pre-wrap ${
+                        className={`rounded-2xl max-w-full px-3 py-2 text-sm wrap-anywhere whitespace-pre-wrap ${
                             mine ? 'bg-indigo-600 text-white' : 'bg-white text-slate-900 shadow-sm'
                         }`}
                     >
@@ -132,7 +170,7 @@ export default function MessageItem({
                                 type="button"
                                 key={r.reaction}
                                 onClick={() => actions.react(message, r.reaction)}
-                                className={`rounded-full border px-2 text-xs ${
+                                className={`rounded-full border px-2 text-xs pointer-coarse:py-1 ${
                                     r.reacted ? 'border-indigo-300 bg-indigo-50' : 'border-slate-200 bg-white'
                                 }`}
                             >
@@ -170,7 +208,7 @@ export default function MessageItem({
                 )}
                 {!unsent && editing === null && (
                     <div
-                        className={`invisible absolute -top-4 z-10 flex items-center whitespace-nowrap gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm group-hover:visible ${
+                        className={`invisible absolute -top-4 z-10 hidden items-center md:flex whitespace-nowrap gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm group-hover:visible ${
                             mine ? 'right-0' : 'left-0'
                         }`}
                     >
@@ -184,21 +222,43 @@ export default function MessageItem({
                                 {r}
                             </button>
                         ))}
-                        {actions.reply && <Action label="Reply" onClick={() => actions.reply!(message)} />}
-                        <Action label={message.pinned ? 'Unpin' : 'Pin'} onClick={() => actions.pin(message)} />
-                        {actions.save && (
-                            <Action label="Save" title="Copy to your notes" onClick={() => actions.save!(message)} />
-                        )}
-                        {mine && (
-                            <>
-                                {message.body && <Action label="Edit" onClick={() => setEditing(message.body)} />}
-                                <Action label="Unsend" onClick={() => actions.unsend(message)} />
-                            </>
-                        )}
-                        <Action label="Delete for me" onClick={() => actions.deleteForMe(message)} />
+                        {choices.map(({ label, title, onClick }) => (
+                            <Action key={label} label={label} title={title} onClick={onClick} />
+                        ))}
                     </div>
                 )}
             </div>
+            {!unsent && editing === null && (
+                <button
+                    type="button"
+                    aria-label="Message actions"
+                    aria-haspopup="dialog"
+                    onClick={() => setSheet(true)}
+                    className="h-9 w-9 shrink-0 self-center rounded-full text-lg text-slate-400 active:bg-slate-200 md:pointer-fine:hidden"
+                >
+                    ⋯
+                </button>
+            )}
+            {sheet && (
+                <ActionSheet title="Message actions" actions={sheetChoices} onClose={() => setSheet(false)}>
+                    <div className="flex justify-between px-2 pb-1">
+                        {QUICK_REACTIONS.map((r) => (
+                            <button
+                                type="button"
+                                key={r}
+                                aria-label={`React with ${r}`}
+                                onClick={() => {
+                                    setSheet(false);
+                                    actions.react(message, r);
+                                }}
+                                className="h-12 w-12 rounded-full text-2xl active:bg-slate-100"
+                            >
+                                {r}
+                            </button>
+                        ))}
+                    </div>
+                </ActionSheet>
+            )}
         </div>
     );
 }

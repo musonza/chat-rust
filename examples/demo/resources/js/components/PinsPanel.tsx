@@ -16,7 +16,7 @@ export default function PinsPanel({ pins, detailsByKey, onJump, onUnpin, onClose
         <SidePanel title={`Pinned messages (${pins.length})`} onClose={onClose}>
             {pins.length === 0 ? (
                 <p className="p-4 text-sm text-slate-500">
-                    Nothing pinned yet. Hover a message and choose Pin: it's pinned for everyone here.
+                    Nothing pinned yet. Choose Pin on a message: it's pinned for everyone here.
                 </p>
             ) : (
                 <ul className="flex-1 divide-y divide-slate-100 overflow-y-auto">
@@ -31,7 +31,7 @@ export default function PinsPanel({ pins, detailsByKey, onJump, onUnpin, onClose
                             <button
                                 type="button"
                                 onClick={() => onUnpin(message)}
-                                className="invisible absolute top-2 right-3 rounded bg-white px-1.5 text-xs text-slate-500 shadow-sm group-hover:visible hover:text-slate-800"
+                                className="mb-2 ml-13 rounded px-2 py-1.5 text-xs text-slate-500 hover:text-slate-800 md:pointer-fine:invisible md:pointer-fine:absolute md:pointer-fine:top-2 md:pointer-fine:right-3 md:pointer-fine:m-0 md:pointer-fine:bg-white md:pointer-fine:px-1.5 md:pointer-fine:py-0 md:pointer-fine:shadow-sm md:pointer-fine:group-hover:visible"
                             >
                                 Unpin
                             </button>

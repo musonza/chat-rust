@@ -12,3 +12,11 @@
         'Segoe UI Symbol', 'Noto Color Emoji';
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 }
+
+/* iOS zooms the page in when a field with smaller text gets the focus. */
+@media (pointer: coarse) {
+    input,
+    textarea {
+        font-size: 1rem;
+    }
+}

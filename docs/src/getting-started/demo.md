@@ -44,7 +44,7 @@ Open <http://localhost:8000>, sign in as Alice, and open a private window as Bob
 
 - Start typing as Alice: Bob sees "Alice Moyo is typing…", and both see each other as here now in the header.
 - Send a message, then react to it as Bob. Alice sees the reaction, and "Seen by Bob" under her message.
-- Hover your own message to edit or unsend it. Unsent messages leave a placeholder for everyone.
+- Hover your own message to edit or unsend it. On a phone or tablet, tap the ⋯ beside any message for everything these steps say to hover for. Unsent messages leave a placeholder for everyone.
 - **Attachments:** drag images or files onto a conversation (or paste them, or use 📎). Images show as previews, other files as downloads, for everyone at once.
 - **Replies:** hover a message and choose Reply, or click "2 replies" in Launch team. The thread opens beside the conversation, and replies quote their message in the main timeline.
 - **Search:** type in "Search all messages". Results come from every conversation you're in; click one to jump to it, highlighted.

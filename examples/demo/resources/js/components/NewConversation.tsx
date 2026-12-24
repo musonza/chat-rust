@@ -32,8 +32,14 @@ export default function NewConversation({ me, people, bot, onClose, onStarted }:
     };
 
     return (
-        <div className="fixed inset-0 flex items-center justify-center bg-slate-900/30 p-6" onClick={onClose}>
-            <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div
+            className="fixed inset-0 z-30 flex items-center justify-center bg-slate-900/30 p-4 sm:p-6"
+            onClick={onClose}
+        >
+            <div
+                className="max-h-full w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-5 shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+            >
                 <h2 className="text-lg font-semibold">New conversation</h2>
                 <p className="mt-1 text-sm text-slate-500">One person starts a direct message; more start a group.</p>
                 <ul className="mt-4 space-y-1">

@@ -13,7 +13,7 @@ export default function PersonOption({ person, picked, onChange }: Props) {
 
     return (
         <li>
-            <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-slate-50">
+            <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 pointer-coarse:py-2.5 hover:bg-slate-50">
                 <input
                     type="checkbox"
                     checked={checked}

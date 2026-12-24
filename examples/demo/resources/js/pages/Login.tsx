@@ -8,7 +8,7 @@ export default function Login({ users }: Props) {
     return (
         <>
             <Head title="Sign in" />
-            <div className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
+            <div className="flex min-h-dvh items-center justify-center bg-slate-50 px-6 py-8">
                 <main className="w-full max-w-md">
                     <h1 className="text-3xl font-semibold text-slate-900">musonza-chat demo</h1>
                     <p className="mt-2 text-slate-600">

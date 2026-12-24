@@ -22,6 +22,8 @@ import {
     withMembers,
 } from '../lib/api';
 import { isOnline, lastSeen, type PresenceStatus, useTypingSender } from '../lib/presence';
+import { isTouch, panelCovers } from '../lib/screen';
+import ActionSheet, { type SheetAction } from './ActionSheet';
 import Avatar from './Avatar';
 import Composer, { type ComposerHandle, type Mentionable } from './Composer';
 import GroupSettings from './GroupSettings';
@@ -48,9 +50,9 @@ type Panel = { kind: 'thread'; rootId: number } | { kind: 'pins' } | { kind: 'se
 const PAGE = 30;
 
 const MUTE_CHOICES: { label: string; minutes: number | null }[] = [
-    { label: 'For 1 hour', minutes: 60 },
-    { label: 'For 8 hours', minutes: 480 },
-    { label: 'Until I turn it back on', minutes: null },
+    { label: 'Mute for 1 hour', minutes: 60 },
+    { label: 'Mute for 8 hours', minutes: 480 },
+    { label: 'Mute until I turn it back on', minutes: null },
 ];
 
 interface Props {
@@ -59,6 +61,8 @@ interface Props {
     people: (Ref & { name: string })[];
     /** A message to scroll to and highlight, from search, mentions or a pin. */
     focus: { messageId: number; nonce: number } | null;
+    /** On a phone: show the inbox again. */
+    onBack: () => void;
     onLeft: () => void;
     /** Mute, pin or name changed: the inbox should refresh. */
     onChanged: () => void;
@@ -79,6 +83,7 @@ export default function ConversationPane({
     me,
     people,
     focus,
+    onBack,
     onLeft,
     onChanged,
     onOpen,
@@ -96,6 +101,7 @@ export default function ConversationPane({
     const [panel, setPanel] = useState<Panel>(null);
     const [highlight, setHighlight] = useState<number | null>(null);
     const [muteMenu, setMuteMenu] = useState(false);
+    const [menu, setMenu] = useState(false);
     const [dragging, setDragging] = useState(false);
     const [error, setError] = useState<string | null>(null);
     /** The copy of the message just saved to my notes. */
@@ -670,6 +676,20 @@ export default function ConversationPane({
         onChanged();
     }
 
+    // A phone's keyboard shrinks the list: stay at the newest message.
+    const list = useRef<HTMLDivElement>(null);
+    const atBottom = useRef(true);
+    const loaded = conversation !== null;
+    useEffect(() => {
+        const el = list.current;
+        if (!loaded || !el) return;
+        const observer = new ResizeObserver(() => {
+            if (atBottom.current && !jumping.current) el.scrollTop = el.scrollHeight;
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [loaded]);
+
     // ------------------------------------------------------------ render
 
     if (!conversation) return <div className="m-auto text-slate-400">Loading…</div>;
@@ -699,8 +719,26 @@ export default function ConversationPane({
     const muted = isMuted(mine);
     const threadRoot = panel?.kind === 'thread' ? messages.find((m) => m.id === panel.rootId) : undefined;
 
+    // The header's buttons, where there is no room for them.
+    const menuActions: SheetAction[] = [
+        { label: `Pinned messages (${pins.length})`, onClick: () => setPanel({ kind: 'pins' }) },
+        {
+            label: mine?.pinned_at ? 'Unpin chat from the top' : 'Pin chat to the top',
+            onClick: () => void togglePin(),
+        },
+        ...(muted
+            ? [{ label: 'Unmute', onClick: () => void unmute() }]
+            : MUTE_CHOICES.map((choice) => ({
+                  label: choice.label,
+                  onClick: () => void mute(choice.minutes),
+              }))),
+        ...(conversation.direct_key
+            ? []
+            : [{ label: 'Group settings', onClick: () => setPanel({ kind: 'settings' }) }]),
+    ];
+
     return (
-        <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1">
             <div
                 className="relative flex min-w-0 flex-1 flex-col"
                 onDragOver={(e) => {
@@ -724,13 +762,21 @@ export default function ConversationPane({
                         Drop files to attach them
                     </div>
                 )}
-                <header className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3">
-                    <div className="min-w-0">
+                <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-2 py-3 md:gap-4 md:px-6">
+                    <button
+                        type="button"
+                        aria-label="Back to the inbox"
+                        onClick={onBack}
+                        className="h-10 w-10 shrink-0 rounded-lg text-xl text-slate-500 active:bg-slate-100 md:hidden"
+                    >
+                        ←
+                    </button>
+                    <div className="min-w-0 flex-1">
                         <h2 className="truncate font-semibold">
                             {title(conversation, conversation.participants, me)}
                             {muted && <span title="Muted"> 🔕</span>}
                         </h2>
-                        <p className="text-xs text-slate-500">
+                        <p className="truncate text-xs text-slate-500">
                             {typingNames.length > 0 ? (
                                 <span className="text-indigo-600">
                                     {conversation.direct_key ? 'typing…' : `${typingNames.join(', ')} typing…`}
@@ -741,7 +787,7 @@ export default function ConversationPane({
                         </p>
                     </div>
                     <div className="flex items-center gap-3">
-                        <div className="flex -space-x-2">
+                        <div className="hidden -space-x-2 sm:flex">
                             {others.map((p) => (
                                 <Avatar
                                     key={p.id}
@@ -751,7 +797,23 @@ export default function ConversationPane({
                                 />
                             ))}
                         </div>
-                        <div className="flex items-center gap-1 text-sm">
+                        <button
+                            type="button"
+                            aria-label="Conversation actions"
+                            aria-haspopup="dialog"
+                            onClick={() => setMenu(true)}
+                            className="h-10 w-10 shrink-0 rounded-lg text-xl text-slate-500 hover:bg-slate-100 active:bg-slate-100 lg:hidden"
+                        >
+                            ⋯
+                        </button>
+                        {menu && (
+                            <ActionSheet
+                                title="Conversation actions"
+                                actions={menuActions}
+                                onClose={() => setMenu(false)}
+                            />
+                        )}
+                        <div className="hidden items-center gap-1 text-sm lg:flex">
                             <HeaderButton
                                 active={panel?.kind === 'pins'}
                                 title="Pinned messages"
@@ -789,7 +851,7 @@ export default function ConversationPane({
                                         ) : (
                                             MUTE_CHOICES.map((choice) => (
                                                 <MenuItem key={choice.label} onClick={() => void mute(choice.minutes)}>
-                                                    Mute {choice.label.toLowerCase()}
+                                                    {choice.label}
                                                 </MenuItem>
                                             ))
                                         )}
@@ -813,7 +875,7 @@ export default function ConversationPane({
                     <button
                         type="button"
                         onClick={() => void jumpTo(pins[0].id)}
-                        className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-6 py-1.5 text-left text-xs text-amber-900 hover:bg-amber-100"
+                        className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 md:px-6 text-left text-xs text-amber-900 hover:bg-amber-100"
                     >
                         <span>📌</span>
                         <span className="truncate">
@@ -823,7 +885,14 @@ export default function ConversationPane({
                     </button>
                 )}
 
-                <div className="flex-1 space-y-1 overflow-y-auto px-6 py-4">
+                <div
+                    ref={list}
+                    onScroll={(e) => {
+                        const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+                        atBottom.current = scrollHeight - scrollTop - clientHeight < 40;
+                    }}
+                    className="flex-1 space-y-1 overflow-y-auto overscroll-contain px-3 py-4 md:px-6"
+                >
                     {hasOlder && (
                         <button
                             type="button"
@@ -860,12 +929,12 @@ export default function ConversationPane({
                                 <div className="w-8">
                                     <Avatar details={details} size={8} />
                                 </div>
-                                <div className="flex max-w-[70%] flex-col items-start">
+                                <div className="flex max-w-[80%] min-w-0 flex-col items-start md:max-w-[70%]">
                                     <span className="mb-0.5 text-xs font-medium text-slate-500">
                                         {details?.name ?? 'Bot'}
                                         <span className="ml-1 rounded bg-indigo-100 px-1 text-indigo-700">bot</span>
                                     </span>
-                                    <div className="rounded-2xl bg-white px-3 py-2 text-sm whitespace-pre-wrap text-slate-900 shadow-sm">
+                                    <div className="rounded-2xl bg-white px-3 py-2 text-sm wrap-anywhere whitespace-pre-wrap text-slate-900 shadow-sm">
                                         {stream.text || (
                                             <span className="text-slate-400 italic">{stream.status ?? 'Typing…'}</span>
                                         )}
@@ -880,7 +949,7 @@ export default function ConversationPane({
                     <div ref={bottom} />
                 </div>
 
-                <footer className="border-t border-slate-200 bg-white px-6 py-3">
+                <footer className="border-t border-slate-200 bg-white px-3 pb-3 md:px-6 md:pt-3">
                     <div className="h-5 text-xs text-slate-500">
                         {typingNames.length > 0 &&
                             `${typingNames.join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing…`}
@@ -905,7 +974,9 @@ export default function ConversationPane({
                         onSend={(body, files, mentions) => send(body, files, mentions)}
                         placeholder={
                             conversation.direct_key
-                                ? 'Message (drop files to attach)'
+                                ? isTouch()
+                                    ? 'Message'
+                                    : 'Message (drop files to attach)'
                                 : humans.length < others.length
                                   ? 'Message the group: @ to mention someone, @ada for the bot'
                                   : 'Message the group: @ to mention someone'
@@ -934,7 +1005,10 @@ export default function ConversationPane({
                 <PinsPanel
                     pins={pins}
                     detailsByKey={detailsByKey}
-                    onJump={(messageId) => void jumpTo(messageId)}
+                    onJump={(messageId) => {
+                        if (panelCovers()) setPanel(null);
+                        void jumpTo(messageId);
+                    }}
                     onUnpin={actions.pin}
                     onClose={() => setPanel(null)}
                 />

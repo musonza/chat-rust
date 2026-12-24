@@ -34,7 +34,8 @@ pub async fn database() -> laravel::Result<()> {
     let question = team.send(bob, "Nice. Can I edit messages now?").await?;
     team.send(
         carol,
-        OutgoingMessage::text("Yes, hover one of yours. You can unsend too.").reply_to(question.id),
+        OutgoingMessage::text("Yes, hover one of yours, or tap the ⋯ beside it. You can unsend too.")
+            .reply_to(question.id),
     )
     .await?;
     team.send(bob, OutgoingMessage::text("Found it, thanks!").reply_to(question.id))

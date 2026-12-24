@@ -212,11 +212,13 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                         }
                     }}
                     placeholder={placeholder}
-                    className="min-w-0 flex-1 rounded-xl border border-slate-300 px-4 py-2 text-sm focus:border-indigo-400 focus:outline-none"
+                    className="min-w-0 flex-1 rounded-xl border border-slate-300 px-4 py-2 text-sm text-ellipsis focus:border-indigo-400 focus:outline-none"
                 />
                 <button
                     type="submit"
                     disabled={sending}
+                    // Keeps the focus, and so a phone's keyboard, in the field.
+                    onMouseDown={(e) => e.preventDefault()}
                     className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
                     Send

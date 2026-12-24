@@ -22,6 +22,7 @@ import {
     title,
 } from '../lib/api';
 import { isOnline, lastSeen, usePresenceAndTyping } from '../lib/presence';
+import { isPhone } from '../lib/screen';
 
 interface Props {
     me: Ref & { name: string };
@@ -63,16 +64,27 @@ export default function Chat({ me, people, bot }: Props) {
             (current) =>
                 current ??
                 entries.find((entry) => entry.conversation.id === linked)?.conversation.id ??
-                entries[0]?.conversation.id ??
+                // On a phone the inbox comes first.
+                (isPhone() ? null : entries[0]?.conversation.id) ??
                 null,
         );
     }, []);
 
-    /** After leaving the open conversation: shows the first one left. */
-    const closeLeft = useCallback(() => {
+    /** On a phone, whether going back in the browser's history shows the inbox. */
+    const cameFromInbox = useRef(false);
+    const closeOnPhone = useCallback(() => {
+        cameFromInbox.current = false;
+        router.replace({ url: '/chat', preserveState: true, preserveScroll: true });
         setOpenId(null);
+    }, []);
+    const backToInbox = () => (cameFromInbox.current ? window.history.back() : closeOnPhone());
+
+    /** After leaving the open conversation: shows the first one left, or on a phone the inbox. */
+    const closeLeft = useCallback(() => {
+        if (isPhone()) closeOnPhone();
+        else setOpenId(null);
         void loadInbox();
-    }, [loadInbox]);
+    }, [loadInbox, closeOnPhone]);
 
     const loadMore = async () => {
         const last = inbox[inbox.length - 1];
@@ -228,6 +240,16 @@ export default function Chat({ me, people, bot }: Props) {
     }, [query]);
 
     const open = (id: number, messageId?: number) => {
+        if (isPhone()) {
+            // So the phone's own back button returns to the inbox.
+            const visit = { url: `/chat?conversation=${id}`, preserveState: true, preserveScroll: true };
+            if (openId === null) {
+                cameFromInbox.current = true;
+                router.push(visit);
+            } else {
+                router.replace(visit);
+            }
+        }
         setOpenId(id);
         setFocus(messageId ? { messageId, nonce: Date.now() } : null);
         setInbox((entries) =>
@@ -258,8 +280,10 @@ export default function Chat({ me, people, bot }: Props) {
     return (
         <>
             <Head title="Chat" />
-            <div className="flex h-screen bg-slate-100 text-slate-900">
-                <aside className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white">
+            <div className="flex h-dvh bg-slate-100 text-slate-900">
+                <aside
+                    className={`w-full shrink-0 flex-col border-r border-slate-200 bg-white md:flex md:w-80 ${openId ? 'hidden' : 'flex'}`}
+                >
                     <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
                         <div>
                             <div className="font-semibold">{me.name}</div>
@@ -437,7 +461,7 @@ export default function Chat({ me, people, bot }: Props) {
                         </ul>
                     )}
                 </aside>
-                <main className="flex min-w-0 flex-1 flex-col">
+                <main className={`min-w-0 flex-1 flex-col md:flex ${openId ? 'flex' : 'hidden'}`}>
                     {openId ? (
                         <ConversationPane
                             key={openId}
@@ -445,6 +469,7 @@ export default function Chat({ me, people, bot }: Props) {
                             me={me}
                             people={addable}
                             focus={focus}
+                            onBack={backToInbox}
                             onLeft={closeLeft}
                             onChanged={loadInbox}
                             onOpen={open}

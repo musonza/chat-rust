@@ -2,6 +2,8 @@
 
 The repository has a complete Laravel for Rust app in [`examples/demo`](https://github.com/musonza/chat-rust/tree/main/examples/demo) that uses the crate from the same repository. It is the quickest way to see every feature working together, and its code is a worked example of everything in these docs.
 
+**[Try the live demo](https://musonza-chat-demo-production-tb3klj.laravel.cloud/login)** without installing anything: pick a sample person and start chatting, no account needed. You get your own copy of the sample chats, and "Get your private link" gives you a link to open it in an incognito window or send to a friend, to watch messages arrive live. Anyone with that link can read your copy, so keep it to test messages. Uploads show as placeholders there, and everything resets daily at 04:00 UTC.
+
 > **Demo only.** Anyone can sign in as anyone, without a password. Don't copy the sign-in (`src/http/handlers/sessions.rs` and its routes) into a real app; use the starter kit's login. Outside `APP_ENV=local` the demo won't start unless `DEMO_PUBLIC=true`.
 
 ![Bob in the Launch team group: presence avatars, "Seen by" receipts, Ada the bot streaming a reply, and Alice typing](../images/demo.png)

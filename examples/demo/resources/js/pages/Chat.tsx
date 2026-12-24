@@ -6,7 +6,7 @@ import Avatar from '../components/Avatar';
 import ConversationPane from '../components/ConversationPane';
 import { MessageHit } from '../components/MessageItem';
 import NewConversation from '../components/NewConversation';
-import TryAsSomeoneElse from '../components/TryAsSomeoneElse';
+import PrivateLink from '../components/PrivateLink';
 import {
     api,
     chat,
@@ -41,6 +41,8 @@ type Tab = 'chats' | 'mentions';
 export default function Chat({ me, people, bot, join_url }: Props) {
     // Who can be in a conversation: Ada joins groups like anyone else.
     const addable = useMemo(() => [...people, bot], [people, bot]);
+    // Who the private link suggests being in the second window.
+    const other = people[0]?.name.split(' ')[0] ?? 'someone else';
     const [inbox, setInbox] = useState<InboxEntry[]>([]);
     const [hasMore, setHasMore] = useState(false);
     const [openId, setOpenId] = useState<number | null>(null);
@@ -340,7 +342,13 @@ export default function Chat({ me, people, bot, join_url }: Props) {
                             onClick={() => setSharing(true)}
                             className="border-b border-slate-200 bg-indigo-50 px-4 py-2 text-left text-sm font-medium text-indigo-700 hover:bg-indigo-100"
                         >
-                            Try it as someone else →
+                            Chat with yourself as {other}:{' '}
+                            <span className="whitespace-nowrap">
+                                <span className="underline">Get your private link</span> →
+                            </span>
+                            <span className="mt-0.5 block text-xs font-normal text-balance text-slate-600">
+                                Open it in an incognito window or send it to a friend
+                            </span>
                         </button>
                     )}
                     <div className="border-b border-slate-200 p-3">
@@ -508,7 +516,7 @@ export default function Chat({ me, people, bot, join_url }: Props) {
                     )}
                 </main>
             </div>
-            {sharing && join_url && <TryAsSomeoneElse url={join_url} onClose={() => setSharing(false)} />}
+            {sharing && join_url && <PrivateLink url={join_url} other={other} onClose={() => setSharing(false)} />}
             {creating && (
                 <NewConversation
                     me={me}

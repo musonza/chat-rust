@@ -42,9 +42,10 @@ pub struct Demo {
     pub typing_per_minute: u32,
     /// Gives each visitor their own copy of the sample people and chats, so
     /// strangers don't meet in them. They get a link to open their copy in
-    /// another browser.
-    #[env("DEMO_PRIVATE_COPIES", default = false)]
-    pub private_copies: bool,
+    /// another browser. Unless set, on when `public` is. See
+    /// [`has_private_copies`](Self::has_private_copies).
+    #[env("DEMO_PRIVATE_COPIES")]
+    pub private_copies: Option<bool>,
     /// New copies per hour from one network. Past it, or past `max_copies`,
     /// visitors get the shared people.
     #[env("DEMO_COPIES_PER_HOUR", default = 10)]
@@ -57,6 +58,13 @@ pub struct Demo {
     /// limit.
     #[env("DEMO_CLAUDE_PER_COPY", default = 5)]
     pub claude_per_copy: u32,
+}
+
+impl Demo {
+    /// Whether each visitor gets their own copy of the sample chats.
+    pub fn has_private_copies(&self) -> bool {
+        self.private_copies.unwrap_or(self.public)
+    }
 }
 
 #[derive(Clone, Section)]

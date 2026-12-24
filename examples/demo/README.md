@@ -102,6 +102,6 @@ Without a key, the canned Ada uses the same tools for "find …", "what did I mi
 
 ## Host it
 
-[DEPLOY.md](DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_PRIVATE_COPIES` gives each visitor their own copy of the sample chats, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour so strangers can't run up the bill.
+[DEPLOY.md](DEPLOY.md) has the steps for Laravel Cloud and for any other host, and what to set before opening the demo to the public: `DEMO_PUBLIC` gives each visitor their own copy of the sample chats, swaps uploads for placeholders, masks profanity and rate-limits sending and typing, `DEMO_RESET_DAILY` reseeds the data every day, and `ADA_HOURLY_LIMIT` caps Claude answers per hour so strangers can't run up the bill.
 
 The settings in `.env.example` are for your own machine: debug mode is on and the Reverb secret is public. DEPLOY.md has the ones to host with.

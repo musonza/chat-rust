@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use crate::config::services::Demo;
 
 /// A visitor's own copy of the sample people and chats, when
-/// `DEMO_PRIVATE_COPIES` is on. `chat::sample` makes them.
+/// [`Demo::has_private_copies`] says so. `chat::sample` makes them.
 #[model]
 pub struct DemoCopy {
     pub id: u64,
@@ -23,7 +23,7 @@ impl DemoCopy {
 
     /// The copy with this code, unless private copies are off.
     pub async fn with_code(code: &str) -> laravel::Result<Option<Self>> {
-        if !laravel::config().section::<Demo>().private_copies {
+        if !laravel::config().section::<Demo>().has_private_copies() {
             return Ok(None);
         }
 

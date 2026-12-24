@@ -4,8 +4,8 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
 
 ## Before you open it to the public
 
-- **Anyone can be anyone.** The sign-in page lists the seeded people and lets a visitor pick one. That is the point of the demo, but it means visitors see and post as each other, unless you give each one their own copy.
-- **Give each visitor their own copy** (`DEMO_PRIVATE_COPIES=true`). Picking someone then makes a new set of the sample people and chats, which other visitors can't see, message or sign in to. "Try it as someone else" in the chat gives a link that opens the same copy in another browser, so people can still try live messages as two people. Anyone with the link can join that copy.
+- **Anyone can be anyone.** The sign-in page lists the seeded people and lets a visitor pick one. That is the point of the demo, but it means visitors see and post as each other. With `DEMO_PUBLIC=true`, each visitor does that in a copy of their own.
+- **Each visitor gets their own copy**, unless you set `DEMO_PRIVATE_COPIES=false`. Picking someone then makes a new set of the sample people and chats, which other visitors can't see, message or sign in to. "Try it as someone else" in the chat gives a link that opens the same copy in another browser, so people can still try live messages as two people. Anyone with the link can join that copy.
   - A network can make `DEMO_COPIES_PER_HOUR` copies an hour (default 10), and there can be `DEMO_MAX_COPIES` (default 2000) until the next reset. Past either limit, visitors share the seeded people and the chat says so.
   - Only the daily reset deletes copies, so turn that on too. A copy is about 11 KB in the database.
   - The mobile app's sign-in always uses the seeded people, never a copy.
@@ -60,8 +60,6 @@ DEMO_RESET_DAILY=true
 DEMO_PUBLIC=true
 DEMO_MESSAGES_PER_MINUTE=20
 DEMO_TYPING_PER_MINUTE=30
-# Each visitor gets their own copy of the sample chats.
-DEMO_PRIVATE_COPIES=true
 
 # Optional: Ada with Claude, capped per hour.
 ANTHROPIC_API_KEY=

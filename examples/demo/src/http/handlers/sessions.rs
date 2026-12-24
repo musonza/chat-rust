@@ -11,7 +11,7 @@ use crate::models::{DemoCopy, User};
 /// from. A real app uses the starter kit's login.
 #[laravel::auth::page(login)]
 pub async fn create(request: Request) -> laravel::Result<Page> {
-    let private = laravel::config().section::<Demo>().private_copies;
+    let private = laravel::config().section::<Demo>().has_private_copies();
     let copy = DemoCopy::of(&request).await?;
 
     let people: Vec<_> = if private && copy.is_none() {

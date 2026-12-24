@@ -72,6 +72,11 @@ interface Props {
     placeOf: (conversationId: number) => string | undefined;
     /** Online status and last seen, by participant key. */
     presence: Record<string, PresenceStatus>;
+    /** Until then, someone missing from `presence` may still be online. */
+    presenceLoaded: boolean;
+    /** Who answers when the other person isn't there. */
+    bot: { name: string };
+    onMessageBot: () => Promise<void>;
     /** Keys of the members typing here now. */
     typists: string[];
     /** The clock that "last seen" and online status are judged by. */
@@ -89,6 +94,9 @@ export default function ConversationPane({
     onOpen,
     placeOf,
     presence,
+    presenceLoaded,
+    bot,
+    onMessageBot,
     typists,
     now,
 }: Props) {
@@ -710,6 +718,11 @@ export default function ConversationPane({
           ]
               .filter(Boolean)
               .join(' · ');
+    // Someone trying the demo alone would wait for an answer that never comes.
+    const absent =
+        presenceLoaded && conversation.direct_key && humans[0] && onlineNow.length === 0 && hereNow.length === 0
+            ? humans[0]
+            : undefined;
     const lastMine = [...messages].reverse().find((m) => senderKey(m) === meKey && !m.unsent_at);
     const seenBy = lastMine
         ? others
@@ -966,6 +979,18 @@ export default function ConversationPane({
                                 Open notes
                             </button>
                         </p>
+                    )}
+                    {absent && (
+                        <button
+                            type="button"
+                            onClick={() => void run(onMessageBot)}
+                            className="mb-2 block w-full rounded-lg bg-indigo-50 px-3 py-2 text-left text-sm text-slate-600 hover:bg-indigo-100"
+                        >
+                            {absent.details?.name?.split(' ')[0] ?? 'This person'} isn't online.{' '}
+                            <span className="font-medium text-indigo-700">
+                                <span className="underline">Message {bot.name}</span> for an instant reply
+                            </span>
+                        </button>
                     )}
                     <Composer
                         ref={composer}

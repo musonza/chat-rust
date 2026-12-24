@@ -49,6 +49,7 @@ export function lastSeen(status: PresenceStatus | undefined, now: number): strin
  */
 export function usePresenceAndTyping(me: Ref, channelNames: string[]) {
     const [presence, setPresence] = useState<Record<string, PresenceStatus>>({});
+    const [presenceLoaded, setPresenceLoaded] = useState(false);
     const [typing, setTyping] = useState<TypingMap>({});
     const [now, setNow] = useState(() => Date.now());
     const names = channelNames.join(' ');
@@ -82,9 +83,10 @@ export function usePresenceAndTyping(me: Ref, channelNames: string[]) {
 
     // Everyone I share a conversation with, again when the list changes.
     useEffect(() => {
-        void api<PresenceStatus[]>('GET', chat('/presence?limit=500')).then((list) =>
-            setPresence(Object.fromEntries(list.map((status) => [key(status.participant), status]))),
-        );
+        void api<PresenceStatus[]>('GET', chat('/presence?limit=500')).then((list) => {
+            setPresence(Object.fromEntries(list.map((status) => [key(status.participant), status])));
+            setPresenceLoaded(true);
+        });
     }, [names]);
 
     useEffect(() => {
@@ -147,7 +149,7 @@ export function usePresenceAndTyping(me: Ref, channelNames: string[]) {
 
     const typistsIn = useCallback((conversationId: number) => Object.keys(typing[conversationId] ?? {}), [typing]);
 
-    return { presence, typistsIn, now };
+    return { presence, presenceLoaded, typistsIn, now };
 }
 
 /**

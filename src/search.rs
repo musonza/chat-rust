@@ -132,7 +132,8 @@ pub async fn search_messages(
     };
     condition &= member.clone();
 
-    if let Some(found) = search_with_engine(&me, terms, &search, &condition).await? {
+    let now_visible = condition.clone() & visible_now(&me);
+    if let Some(found) = search_with_engine(&me, terms, &search, &now_visible).await? {
         return Ok(found);
     }
 
@@ -159,6 +160,17 @@ pub async fn search_messages(
                 .await?
         }
     };
+
+    // `member` is from before all that, and an engine that failed late may
+    // have used up a while. Whoever was removed since finds nothing.
+    if !messages.is_empty() {
+        let ids: Vec<i64> = messages.iter().map(|message| message.id).collect();
+        let visible = Message::query()
+            .filter(Message::id.is_in(ids) & visible_now(&me))
+            .pluck(Message::id)
+            .await?;
+        messages.retain(|message| visible.contains(&message.id));
+    }
 
     // Encrypted messages are left out above, but decrypting keeps this
     // query in line with every other read path.
@@ -339,6 +351,29 @@ async fn visible_everywhere(who: &impl Messageable) -> laravel::Result<Condition
     visible.extend(cleared.iter().map(visible_in));
 
     Ok(db::any(visible))
+}
+
+/// Whether `me` is a member of a message's conversation, and didn't clear it
+/// since, at the moment the query runs. [`visible_in`] and
+/// [`visible_everywhere`] use memberships that were loaded before. The
+/// database plans searches better with those, but they don't notice a
+/// removal, so what a search returns has to pass this too.
+fn visible_now(me: &ParticipantRef) -> Condition {
+    db::exists(tables::table(prefixed!("participants")).filter(
+        db::col("messageable_type").eq(me.kind.as_str())
+            & db::col("messageable_id").eq(me.id.as_str())
+            & db::raw!(concat!(
+                prefixed!("participants.conversation_id"),
+                " = ",
+                prefixed!("messages.conversation_id")
+            ))
+            & db::raw!(concat!(
+                prefixed!("messages.id"),
+                " > coalesce(",
+                prefixed!("participants.cleared_through_message_id"),
+                ", 0)"
+            )),
+    ))
 }
 
 /// The condition that matches `terms` on PostgreSQL.

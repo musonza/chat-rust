@@ -554,9 +554,23 @@ impl ReplyAsBot {
 
         match bot.reply(turn.clone()).await {
             Ok(Some(reply)) => {
-                let sent = conversation.send(&self.bot, reply).await;
+                let sent = conversation
+                    .send_answer(&self.bot, reply, Some(self.message_id))
+                    .await;
                 turn.end_stream(sent.as_ref().ok()).await;
-                sent?;
+                if let Err(error) = sent {
+                    // Removed while it was answering, and maybe added back:
+                    // as above, there is nothing left to answer.
+                    if !conversation.has_participant(&self.bot).await?
+                        || conversation
+                            .visible_message(&self.bot, self.message_id)
+                            .await?
+                            .is_none()
+                    {
+                        return Ok(());
+                    }
+                    return Err(error);
+                }
             }
             Ok(None) => turn.end_stream(None).await,
             Err(error) => {

@@ -684,6 +684,81 @@ async fn a_message_still_uploading_when_its_sender_is_removed_is_refused(
     Ok(())
 }
 
+/// Bob (2) sends a message with files, and `meanwhile` happens once the
+/// first is stored, so after the first check of who he is. Whether that came
+/// before the message was saved.
+async fn while_uploading(
+    disk: &storage::Disk,
+    group: &Conversation,
+    reply_to: Option<i64>,
+    meanwhile: impl Future<Output = laravel::Result<()>>,
+) -> laravel::Result<(laravel::Result<Message>, bool)> {
+    let mut upload = OutgoingMessage::text("Late");
+    if let Some(id) = reply_to {
+        upload = upload.reply_to(id);
+    }
+    for n in 0..10 {
+        upload = upload.attach(NewAttachment::bytes(
+            vec![b'x'; 2_000_000],
+            format!("{n}.txt"),
+        ));
+    }
+
+    let (before, bob) = (files(disk).await?.len(), user(2));
+    let mut copy = group.clone();
+    let messages = Message::query().count().await?;
+    let (sent, in_time) = tokio::join!(copy.send(&bob, upload), async {
+        while files(disk).await?.len() == before {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        meanwhile.await?;
+        Ok::<_, laravel::Error>(Message::query().count().await? == messages)
+    });
+
+    Ok((sent, in_time?))
+}
+
+#[laravel::test(app = create)]
+async fn an_upload_from_before_someone_was_added_back_follows_the_new_membership(
+    _app: Application,
+) -> laravel::Result<()> {
+    let disk = storage::fake("local")?;
+    let _broadcasts = broadcast::fake();
+    let mut tried = 0;
+
+    for _ in 0..5 {
+        let mut group = NewConversation::group([user(1), user(2)]).start().await?;
+        let old = group.send(&user(1), "Before").await?;
+        let again = async || {
+            group.remove_participants(&[user(2)]).await?;
+            group.add_participants(&[user(2)]).await
+        };
+
+        // The message it replies to is hidden from him now.
+        let (sent, in_time) = while_uploading(&disk, &group, Some(old.id), again()).await?;
+        if !in_time {
+            continue;
+        }
+        assert!(matches!(
+            sent.expect_err("a reply to a hidden message")
+                .downcast_ref::<ChatError>(),
+            Some(ChatError::InvalidReplyTarget)
+        ));
+
+        // Without a reply it is his first message since.
+        let (sent, in_time) = while_uploading(&disk, &group, None, again()).await?;
+        if !in_time {
+            continue;
+        }
+        let member = group.participation(&user(2)).await?.expect("a member");
+        assert_eq!(member.last_read_message_id, Some(sent?.id));
+        tried += 1;
+    }
+    assert!(tried > 0, "Bob was never added back in time");
+
+    Ok(())
+}
+
 struct Echo;
 
 impl Bot for Echo {
@@ -738,6 +813,83 @@ async fn a_bot_added_back_does_not_answer_what_it_can_no_longer_see(
         .map(|message| message.body)
         .collect();
     assert_eq!(bodies, ["Before", "After", "echo: After"]);
+
+    Ok(())
+}
+
+/// Answers once it is told to, a word at a time.
+#[derive(Clone, Default)]
+struct Thinker {
+    asked: Arc<Notify>,
+    go_on: Arc<Notify>,
+}
+
+impl Bot for Thinker {
+    fn participant(&self) -> ParticipantRef {
+        ParticipantRef::new("bot", 2)
+    }
+
+    fn should_reply(&self, _incoming: &Incoming) -> bool {
+        true
+    }
+
+    async fn reply(&self, turn: BotTurn) -> laravel::Result<Option<OutgoingMessage>> {
+        self.asked.notify_one();
+        self.go_on.notified().await;
+        Ok(Some(format!("thought: {}", turn.message.body).into()))
+    }
+}
+
+fn with_a_thinker() -> Application {
+    configure()
+        .with_services(|app| {
+            let thinker = Thinker::default();
+            app.instance(thinker.clone());
+            app.chat_bots().add(thinker);
+        })
+        .create()
+}
+
+#[laravel::test(app = with_a_thinker)]
+async fn a_bot_changed_while_it_thinks_answers_only_what_it_can_see(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let thinker = laravel::resolve::<Thinker>().await?;
+    let bot = thinker.participant();
+    let mut answered = Vec::new();
+
+    for (removed, added) in [(false, false), (true, false), (true, true)] {
+        let group = NewConversation::group([user(1), bot.clone()])
+            .start()
+            .await?;
+        let mut copy = group.clone();
+        let alice = user(1);
+        // In tests the job runs as part of sending.
+        let (sent, changed) = tokio::join!(copy.send(&alice, "Hello?"), async {
+            thinker.asked.notified().await;
+            if removed {
+                group
+                    .remove_participants(std::slice::from_ref(&bot))
+                    .await?;
+            }
+            if added {
+                group.add_participants(std::slice::from_ref(&bot)).await?;
+            }
+            thinker.go_on.notify_one();
+            Ok::<_, laravel::Error>(())
+        });
+        changed?;
+        // Not an error either: there is just nothing left to answer.
+        sent?;
+        answered.push(
+            Message::query()
+                .filter(Message::conversation_id.eq(group.id) & Message::sender_type.eq("bot"))
+                .exists()
+                .await?,
+        );
+    }
+    assert_eq!(answered, [true, false, false]);
 
     Ok(())
 }

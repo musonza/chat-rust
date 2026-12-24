@@ -16,6 +16,7 @@ use musonza_chat::{
     MessageDocument, MessagePage, MessageSearch, MessageSearchEngine, NewConversation,
     OnSearchError, RegistersMessageSearchEngine, search_messages,
 };
+use tokio::sync::Notify;
 
 /// An engine in memory. It matches anywhere in a word, unlike the database
 /// on PostgreSQL, and its switches make it misbehave.
@@ -34,6 +35,10 @@ struct Inner {
     careless: AtomicBool,
     /// It answers oldest first, twice, and ignores `before`.
     muddled: AtomicBool,
+    /// It says on `asked` that a search came in, and answers after `go_on`.
+    slow: AtomicBool,
+    asked: Notify,
+    go_on: Notify,
     /// Text to set on a message while the engine is writing it.
     edit_while_indexing: Mutex<Option<(i64, String)>>,
 }
@@ -72,6 +77,10 @@ impl Memory {
 impl MessageSearchEngine for Memory {
     async fn search(&self, query: &EngineQuery) -> laravel::Result<Vec<i64>> {
         self.0.queries.lock().unwrap().push(query.clone());
+        if self.0.slow.load(Ordering::SeqCst) {
+            self.0.asked.notify_one();
+            self.0.go_on.notified().await;
+        }
         self.check_up()?;
 
         let careless = self.0.careless.load(Ordering::SeqCst);
@@ -529,6 +538,120 @@ async fn every_message_can_be_indexed_again() -> laravel::Result<()> {
     })
     .await?;
     assert_eq!(memory.ids(), expected[..2]);
+
+    Ok(())
+}
+
+/// What Bob (2) finds with `search` when `meanwhile` happens after the engine
+/// got his question and before it answers.
+async fn found_while(
+    memory: &Memory,
+    search: MessageSearch,
+    meanwhile: impl Future<Output = laravel::Result<()>>,
+) -> laravel::Result<Vec<String>> {
+    memory.set(|inner| &inner.slow, true);
+    let bob = user(2);
+    let (found, happened) = tokio::join!(search_messages(&bob, search), async {
+        memory.0.asked.notified().await;
+        let happened = meanwhile.await;
+        memory.set(|inner| &inner.slow, false);
+        memory.0.go_on.notify_one();
+        happened
+    });
+    happened?;
+
+    Ok(found?.into_iter().map(|message| message.body).collect())
+}
+
+/// Searches one conversation and all of them, with the engine answering and
+/// with the database answering for one that fails late.
+const WAYS: [(bool, bool); 4] = [(true, false), (false, false), (true, true), (false, true)];
+
+/// A group of Alice (1) and Bob (2), who cleared it, and Bob's search for
+/// what was said since.
+async fn searched_group(scoped: bool) -> laravel::Result<(Conversation, MessageSearch)> {
+    let mut group = group(&[1, 2]).await?;
+    group.send(&user(1), "sentinel cleared").await?;
+    group.clear(&user(2)).await?;
+    group.send(&user(1), "sentinel before").await?;
+
+    let search = MessageSearch::new("sentinel");
+    let search = if scoped {
+        search.in_conversation(group.id)
+    } else {
+        search
+    };
+
+    Ok((group, search))
+}
+
+#[laravel::test(app = create)]
+async fn someone_removed_during_a_search_finds_nothing_there() -> laravel::Result<()> {
+    let memory = memory().await?;
+    memory.set(|inner| &inner.careless, true);
+    let mut found = Vec::new();
+
+    for (scoped, fails) in WAYS {
+        let (mut group, search) = searched_group(scoped).await?;
+        found.push(
+            found_while(&memory, search, async {
+                group.remove_participants(&[user(2)]).await?;
+                group.send(&user(1), "sentinel after").await?;
+                memory.set(|inner| &inner.down, fails);
+                Ok(())
+            })
+            .await?,
+        );
+        memory.set(|inner| &inner.down, false);
+    }
+    assert_eq!(found, [const { Vec::<String>::new() }; 4]);
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn someone_added_back_during_a_search_finds_only_what_is_new() -> laravel::Result<()> {
+    let memory = memory().await?;
+    memory.set(|inner| &inner.careless, true);
+
+    for (scoped, fails) in WAYS {
+        let (mut group, search) = searched_group(scoped).await?;
+        let found = found_while(&memory, search, async {
+            group.remove_participants(&[user(2)]).await?;
+            group.send(&user(1), "sentinel away").await?;
+            group.add_participants(&[user(2)]).await?;
+            group.send(&user(1), "sentinel back").await?;
+            memory.set(|inner| &inner.down, fails);
+            Ok(())
+        });
+        assert_eq!(found.await?, ["sentinel back"], "{scoped} {fails}");
+        memory.set(|inner| &inner.down, false);
+        group.remove_participants(&[user(2)]).await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = create)]
+async fn a_member_finds_what_is_sent_during_a_search() -> laravel::Result<()> {
+    let memory = memory().await?;
+    memory.set(|inner| &inner.careless, true);
+
+    for (scoped, fails) in WAYS {
+        let (mut group, search) = searched_group(scoped).await?;
+        let found = found_while(&memory, search, async {
+            group.send(&user(1), "sentinel after").await?;
+            memory.set(|inner| &inner.down, fails);
+            Ok(())
+        });
+        assert_eq!(
+            found.await?,
+            ["sentinel after", "sentinel before"],
+            "{scoped} {fails}"
+        );
+        memory.set(|inner| &inner.down, false);
+        group.remove_participants(&[user(2)]).await?;
+    }
 
     Ok(())
 }

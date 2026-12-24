@@ -753,13 +753,25 @@ impl Conversation {
     /// message.
     ///
     /// If `from` is removed while the attachments are written, the message is
-    /// refused with [`ChatError::NotAParticipant`].
+    /// refused with [`ChatError::NotAParticipant`]. If they were also added
+    /// back, it is sent, but a reply to a message that this hid from them is
+    /// refused with [`ChatError::InvalidReplyTarget`].
     pub async fn send(
         &mut self,
         from: &impl Messageable,
         message: impl Into<OutgoingMessage>,
     ) -> laravel::Result<Message> {
-        let mut message = message.into();
+        self.send_answer(from, message.into(), None).await
+    }
+
+    /// [`send`](Self::send), refused when `from` can no longer see the
+    /// message it `answers`, which it need not be a reply to.
+    pub(crate) async fn send_answer(
+        &mut self,
+        from: &impl Messageable,
+        mut message: OutgoingMessage,
+        answers: Option<i64>,
+    ) -> laravel::Result<Message> {
         message.body = crate::text::without_nul(message.body);
         message.kind = crate::text::without_nul(message.kind);
 
@@ -783,20 +795,21 @@ impl Conversation {
 
         let files = crate::attachments::store_all(self.id, &message.attachments).await?;
 
-        self.deliver(&participant, message, files, None).await
+        self.deliver(sender, message, files, None, answers).await
     }
 
-    /// Saves a message that has been checked, from `participant`, and
-    /// dispatches its events. `files` are its attachments, already on their
-    /// disk; they are deleted again if saving fails.
+    /// Saves a message that has been checked, from `sender`, and dispatches
+    /// its events. `files` are its attachments, already on their disk; they
+    /// are deleted again if saving fails. `sender` must still be a member,
+    /// and still see the message it replies to and the one it `answers`.
     pub(crate) async fn deliver(
         &mut self,
-        participant: &Participant,
+        sender: ParticipantRef,
         message: OutgoingMessage,
         files: Vec<StoredFile>,
         saved_from: Option<SavedFrom>,
+        answers: Option<i64>,
     ) -> laravel::Result<Message> {
-        let sender = participant.who();
         let encrypt = laravel::config().section::<ChatConfig>().encrypt_messages;
         let turns = laravel::resolve::<Turns>().await?;
 
@@ -815,8 +828,22 @@ impl Conversation {
             let channel_version = self.lock().await?.channel_version;
 
             // Storing the attachments can take a while, and the sender may
-            // have been removed since they were checked.
-            Participant::lock_member(self.id, &sender).await?;
+            // have been removed since they were checked, or also added back,
+            // with less to see.
+            let participant = Participant::lock_member(self.id, &sender).await?;
+            if let Some(parent_id) = message.reply_to_id {
+                self.ensure_can_reply_to(&participant, parent_id).await?;
+            }
+            if let Some(id) = answers {
+                let answered = Message::find(id).await?;
+                let sees = match &answered {
+                    Some(answered) => Self::can_see(&participant, answered).await?,
+                    None => false,
+                };
+                if !sees {
+                    return Err(ChatError::InvalidReplyTarget.into());
+                }
+            }
 
             let sent = create!(Message {
                 conversation_id: self.id,

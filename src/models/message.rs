@@ -891,7 +891,6 @@ impl Message {
 
         let attachments = original.attachments().await?;
         let mut notes = Conversation::find_or_start_direct(&who, &who).await?;
-        let participant = notes.require_participation(&who).await?;
         let files = crate::attachments::copy_all(notes.id, &attachments).await?;
 
         let saved_from = SavedFrom {
@@ -905,7 +904,7 @@ impl Message {
         copy.data = original.data;
 
         notes
-            .deliver(&participant, copy, files, Some(saved_from))
+            .deliver(who, copy, files, Some(saved_from), None)
             .await
     }
 

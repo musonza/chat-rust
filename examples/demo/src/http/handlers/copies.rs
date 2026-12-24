@@ -67,8 +67,8 @@ pub async fn show(auth: Auth<User>, Params(code): Params<String>) -> laravel::Re
                 .with(
                     "status",
                     format!(
-                        "You're already {} in this browser. Open the link in a private window or another browser to \
-                         be someone else.",
+                        "You're already {} in this browser. Open the link in an incognito window or another browser \
+                         to be someone else.",
                         me.name
                     ),
                 )

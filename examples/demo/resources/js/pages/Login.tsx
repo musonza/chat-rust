@@ -27,11 +27,17 @@ export default function Login({ users, private: isPrivate, joined }: Props) {
                             ? 'Pick someone to be. Open a second browser (or a private window) as someone else to see messages, typing and read receipts arrive live.'
                             : joined
                               ? 'Pick someone to be in this copy of the demo. To see messages arrive live, be someone who isn’t open in the other window.'
-                              : 'Pick someone to be. You get your own copy of these people and their chats, and a link to open it in a second window as someone else.'}
+                              : 'Pick someone to be. You get your own private copy of these chats, and a private link to chat with yourself as a second person.'}
                     </p>
                     {status && (
                         <p role="status" className="mt-4 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-800">
                             {status}
+                        </p>
+                    )}
+                    {isPrivate && !joined && (
+                        <p className="mt-4 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-800">
+                            <strong className="font-semibold">Joining someone&apos;s chat?</strong> Open the link they
+                            sent you. Signing in here starts a separate copy.
                         </p>
                     )}
                     <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">

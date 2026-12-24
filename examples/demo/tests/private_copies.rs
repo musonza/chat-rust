@@ -346,8 +346,38 @@ async fn past_the_limit_visitors_share_the_seeded_people(app: Application) -> la
     Ok(())
 }
 
+fn public() -> Application {
+    app::testing::configure().with_env("DEMO_PUBLIC", "true").create()
+}
+
+#[laravel::test(app = public)]
+async fn a_public_demo_gives_copies_unless_told_otherwise(app: Application) -> laravel::Result<()> {
+    app.seed(app::seeders::database).await;
+
+    app.post("/copies/alice").await.assert_redirect_to("/chat");
+    assert_eq!(DemoCopy::query().count().await?, 1);
+
+    Ok(())
+}
+
+fn public_and_shared() -> Application {
+    app::testing::configure()
+        .with_env("DEMO_PUBLIC", "true")
+        .with_env("DEMO_PRIVATE_COPIES", "false")
+        .create()
+}
+
+#[laravel::test(app = public_and_shared)]
+async fn a_public_demo_can_keep_the_chats_shared(app: Application) -> laravel::Result<()> {
+    app.seed(app::seeders::database).await;
+
+    app.post("/copies/alice").await.assert_not_found();
+
+    Ok(())
+}
+
 #[laravel::test]
-async fn copies_are_off_by_default(app: Application) -> laravel::Result<()> {
+async fn a_local_demo_shares_the_seeded_people(app: Application) -> laravel::Result<()> {
     app.seed(app::seeders::database).await;
     let alice = User::query().order_by(User::id).first_or_fail().await?;
 

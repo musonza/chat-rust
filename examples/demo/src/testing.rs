@@ -23,7 +23,6 @@ pub fn configure() -> ApplicationBuilder {
             // One database per test. A file is lent to the next test while the
             // last one may still hold its lock ("database is locked").
             ("DATABASE_URL", "sqlite::memory:"),
-            ("DEMO_PRIVATE_COPIES", "false"),
             ("FEATURE_STORE", "memory"),
             ("INERTIA_SSR", "false"),
             ("MAIL_MAILER", "log"),

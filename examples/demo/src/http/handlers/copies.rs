@@ -16,7 +16,7 @@ pub async fn store(auth: Auth<User>, Params(name): Params<String>, request: Requ
     let Some(index) = PEOPLE
         .iter()
         .position(|(_, email)| email.split('@').next() == Some(name.as_str()))
-        .filter(|_| demo.private_copies)
+        .filter(|_| demo.has_private_copies())
     else {
         return Err(laravel::abort(404));
     };

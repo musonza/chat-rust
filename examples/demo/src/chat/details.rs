@@ -1,5 +1,5 @@
-use musonza_chat::{ParticipantId, Resolved};
-use serde_json::json;
+use musonza_chat::{ParticipantId, ParticipantRef, Resolved};
+use serde_json::{Value, json};
 
 use crate::chat::ada;
 use crate::models::User;
@@ -12,6 +12,34 @@ fn initials(name: &str) -> String {
         .take(2)
         .collect::<String>()
         .to_uppercase()
+}
+
+pub(super) fn user_details(user: &User) -> Value {
+    json!({
+        "name": user.name,
+        "initials": initials(&user.name),
+        "color": COLORS[user.id as usize % COLORS.len()],
+        "bot": false,
+    })
+}
+
+/// The `addable` rule for `user` participants: people of the same copy of the
+/// demo, or the shared ones for someone who is shared.
+pub async fn addable_users(me: ParticipantRef, ids: Vec<ParticipantId>) -> laravel::Result<Vec<ParticipantId>> {
+    let Some(me) = User::find(me.id.parse::<u64>()?).await? else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let users = User::query()
+        .filter(User::id.is_in(ids) & User::in_copy(me.demo_copy_id))
+        .get()
+        .await?;
+
+    Ok(users.iter().map(|user| ParticipantId::from(user.id)).collect())
 }
 
 /// The resolver for `user` participants: one query for every user id the
@@ -27,16 +55,7 @@ pub async fn users(ids: Vec<ParticipantId>) -> laravel::Result<Resolved> {
 
     Ok(users
         .into_iter()
-        .map(|user| {
-            let color = COLORS[user.id as usize % COLORS.len()];
-            let details = json!({
-                "name": user.name,
-                "initials": initials(&user.name),
-                "color": color,
-                "bot": false,
-            });
-            (ParticipantId::from(user.id), details)
-        })
+        .map(|user| (ParticipantId::from(user.id), user_details(&user)))
         .collect())
 }
 

@@ -2,16 +2,26 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use laravel::rate_limit::{self, Limit};
 use musonza_chat::{Bot, BotTurn, OutgoingMessage, ParticipantRef};
 
 pub use crate::chat::claude::Claude;
 use crate::chat::tools::{self, Found};
-use crate::config::services::Anthropic;
+use crate::config::services::{Anthropic, Demo};
+use crate::models::User;
 
 /// Ada's place in conversations. She needs no table or model.
 pub fn ada() -> ParticipantRef {
     ParticipantRef::new("bot", 1)
 }
+
+/// Her canned answer to "what can you do?".
+pub(super) const HELP: &str = "Here is what this demo shows off. Messages appear live for everyone in the conversation. \
+     You can see who is online, when people were last seen, who has the conversation open, \
+     and who is typing. Hover a message, or tap the ⋯ beside it, to react, or to edit or \
+     unsend one of yours. Read receipts show who has seen what. And my replies, like this \
+     one, stream in as I write them, then get saved as one ordinary message. Ask me to \
+     \"find\" something, to \"catch me up\", or what's pinned, and I'll look it up.";
 
 /// A demo assistant. She answers every direct message, and in groups when
 /// someone writes `@ada`. With `ANTHROPIC_API_KEY` set she answers with
@@ -104,7 +114,13 @@ impl Bot for Ada {
         let mut stream = turn.stream().await;
         stream.status("Thinking…").await;
 
-        let claude = self.claude.as_ref().filter(|_| self.budget.take());
+        let limit = match &self.claude {
+            None => None,
+            Some(_) if !copy_has_answers_left(&turn).await? => Some("Your copy of the demo has used its answers from"),
+            Some(_) if !self.budget.take() => Some("I've hit this demo's hourly limit for"),
+            Some(_) => None,
+        };
+        let claude = self.claude.as_ref().filter(|_| limit.is_none());
         if let Some(claude) = claude {
             let answer = match claude.answer(&turn, &mut stream).await {
                 Ok(answer) => answer,
@@ -132,11 +148,8 @@ impl Bot for Ada {
             Some(answer) => answer,
             None => compose(&turn),
         };
-        if self.claude.is_some() {
-            answer.insert_str(
-                0,
-                "(I've hit this demo's hourly limit for Claude, so here's my canned answer.) ",
-            );
+        if let Some(limit) = limit {
+            answer.insert_str(0, &format!("({limit} Claude, so here's my canned answer.) "));
         }
         for word in answer.split_inclusive(' ') {
             stream.push(word).await;
@@ -145,6 +158,22 @@ impl Bot for Ada {
 
         Ok(Some(stream.finish().await))
     }
+}
+
+/// Takes one of the day's answers from Claude for the asker's private copy of
+/// the demo, or says there is none left. The shared people have no such limit.
+async fn copy_has_answers_left(turn: &BotTurn) -> laravel::Result<bool> {
+    let per_copy = laravel::config().section::<Demo>().claude_per_copy;
+    if per_copy == 0 {
+        return Ok(true);
+    }
+    let asker = User::find(turn.message.sender().id.parse::<u64>()?).await?;
+    let Some(copy_id) = asker.and_then(|user| user.demo_copy_id) else {
+        return Ok(true);
+    };
+
+    let key = format!("claude-for-copy:{copy_id}");
+    Ok(rate_limit::attempt(&key, Limit::per_day(per_copy)).await?.is_ok())
 }
 
 /// A canned answer from one of Ada's tools, when the question asks for a
@@ -236,13 +265,7 @@ fn compose(turn: &BotTurn) -> String {
     let earlier = turn.transcript().iter().filter(|line| !line.from_bot).count() - 1;
 
     if asked.contains("help") || asked.contains("what can") {
-        return "Here is what this demo shows off. Messages appear live for everyone in the conversation. \
-                You can see who is online, when people were last seen, who has the conversation open, \
-                and who is typing. Hover a message, or tap the ⋯ beside it, to react, or to edit or \
-                unsend one of yours. Read receipts show who has seen what. And my replies, like this \
-                one, stream in as I write them, then get saved as one ordinary message. Ask me to \
-                \"find\" something, to \"catch me up\", or what's pinned, and I'll look it up."
-            .into();
+        return HELP.into();
     }
 
     if asked.contains("stream") {

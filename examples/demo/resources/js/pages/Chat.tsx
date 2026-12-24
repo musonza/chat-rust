@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { echo, useConnectionStatus } from '@laravel/echo-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -6,6 +6,7 @@ import Avatar from '../components/Avatar';
 import ConversationPane from '../components/ConversationPane';
 import { MessageHit } from '../components/MessageItem';
 import NewConversation from '../components/NewConversation';
+import TryAsSomeoneElse from '../components/TryAsSomeoneElse';
 import {
     api,
     chat,
@@ -28,6 +29,8 @@ interface Props {
     me: Ref & { name: string };
     people: (Ref & { name: string })[];
     bot: Ref & { name: string };
+    /** The link to this visitor's own copy of the demo, if they have one. */
+    join_url: string | null;
 }
 
 /** How many conversations the inbox loads at a time. */
@@ -35,7 +38,7 @@ const PAGE = 50;
 
 type Tab = 'chats' | 'mentions';
 
-export default function Chat({ me, people, bot }: Props) {
+export default function Chat({ me, people, bot, join_url }: Props) {
     // Who can be in a conversation: Ada joins groups like anyone else.
     const addable = useMemo(() => [...people, bot], [people, bot]);
     const [inbox, setInbox] = useState<InboxEntry[]>([]);
@@ -46,6 +49,9 @@ export default function Chat({ me, people, bot }: Props) {
         nonce: number;
     } | null>(null);
     const [creating, setCreating] = useState(false);
+    const [sharing, setSharing] = useState(false);
+    const { status: notice } = usePage<{ status: string | null }>().props;
+    const [noticeClosed, setNoticeClosed] = useState(false);
     const [tab, setTab] = useState<Tab>('chats');
     const [query, setQuery] = useState('');
     const [results, setResults] = useState<Message[] | null>(null);
@@ -318,6 +324,25 @@ export default function Chat({ me, people, bot }: Props) {
                             </button>
                         </div>
                     </header>
+                    {notice && !noticeClosed && (
+                        <div className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+                            <p role="status" className="flex-1">
+                                {notice}
+                            </p>
+                            <button type="button" aria-label="Dismiss" onClick={() => setNoticeClosed(true)}>
+                                ✕
+                            </button>
+                        </div>
+                    )}
+                    {join_url && (
+                        <button
+                            type="button"
+                            onClick={() => setSharing(true)}
+                            className="border-b border-slate-200 bg-indigo-50 px-4 py-2 text-left text-sm font-medium text-indigo-700 hover:bg-indigo-100"
+                        >
+                            Try it as someone else →
+                        </button>
+                    )}
                     <div className="border-b border-slate-200 p-3">
                         <input
                             type="search"
@@ -483,6 +508,7 @@ export default function Chat({ me, people, bot }: Props) {
                     )}
                 </main>
             </div>
+            {sharing && join_url && <TryAsSomeoneElse url={join_url} onClose={() => setSharing(false)} />}
             {creating && (
                 <NewConversation
                     me={me}

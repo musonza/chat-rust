@@ -1,10 +1,21 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
+import { useState } from 'react';
 
 interface Props {
-    users: { id: number; name: string; email: string }[];
+    /** `sign_in` is where to post to become them. */
+    users: { name: string; email: string; sign_in: string }[];
+    /** Whether each visitor has their own copy of these people and their chats. */
+    private: boolean;
+    /** Whether this browser is in such a copy already. */
+    joined: boolean;
 }
 
-export default function Login({ users }: Props) {
+export default function Login({ users, private: isPrivate, joined }: Props) {
+    const { status } = usePage<{ status: string | null }>().props;
+    const [signingIn, setSigningIn] = useState(false);
+    const signIn = (url: string) =>
+        router.post(url, {}, { onStart: () => setSigningIn(true), onFinish: () => setSigningIn(false) });
+
     return (
         <>
             <Head title="Sign in" />
@@ -12,20 +23,29 @@ export default function Login({ users }: Props) {
                 <main className="w-full max-w-md">
                     <h1 className="text-3xl font-semibold text-slate-900">musonza-chat demo</h1>
                     <p className="mt-2 text-slate-600">
-                        Pick someone to be. Open a second browser (or a private window) as someone else to see messages,
-                        typing and read receipts arrive live.
+                        {!isPrivate
+                            ? 'Pick someone to be. Open a second browser (or a private window) as someone else to see messages, typing and read receipts arrive live.'
+                            : joined
+                              ? 'Pick someone to be in this copy of the demo. To see messages arrive live, be someone who isn’t open in the other window.'
+                              : 'Pick someone to be. You get your own copy of these people and their chats, and a link to open it in a second window as someone else.'}
                     </p>
+                    {status && (
+                        <p role="status" className="mt-4 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-800">
+                            {status}
+                        </p>
+                    )}
                     <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
                         Demo only: there is no password, so anyone can be anyone. Don&apos;t copy this sign-in into a
                         real app.
                     </p>
                     <ul className="mt-8 space-y-2">
                         {users.map((user) => (
-                            <li key={user.id}>
+                            <li key={user.email}>
                                 <button
                                     type="button"
-                                    onClick={() => router.post(`/login/${user.id}`)}
-                                    className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-indigo-300 hover:shadow"
+                                    disabled={signingIn}
+                                    onClick={() => signIn(user.sign_in)}
+                                    className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-indigo-300 hover:shadow disabled:opacity-60"
                                 >
                                     <span>
                                         <span className="block font-medium text-slate-900">{user.name}</span>

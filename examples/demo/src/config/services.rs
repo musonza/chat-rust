@@ -40,6 +40,23 @@ pub struct Demo {
     /// screen sends at most one every 2.5 seconds, 24 a minute.
     #[env("DEMO_TYPING_PER_MINUTE", default = 30)]
     pub typing_per_minute: u32,
+    /// Gives each visitor their own copy of the sample people and chats, so
+    /// strangers don't meet in them. They get a link to open their copy in
+    /// another browser.
+    #[env("DEMO_PRIVATE_COPIES", default = false)]
+    pub private_copies: bool,
+    /// New copies per hour from one network. Past it, or past `max_copies`,
+    /// visitors get the shared people.
+    #[env("DEMO_COPIES_PER_HOUR", default = 10)]
+    pub copies_per_hour: u32,
+    /// How many copies there may be until the next reset.
+    #[env("DEMO_MAX_COPIES", default = 2000)]
+    pub max_copies: u64,
+    /// How many of Ada's replies in a day may come from Claude in each copy,
+    /// so that one visitor can't use up `ADA_HOURLY_LIMIT`. `0` means no
+    /// limit.
+    #[env("DEMO_CLAUDE_PER_COPY", default = 5)]
+    pub claude_per_copy: u32,
 }
 
 #[derive(Clone, Section)]

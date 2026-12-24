@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{chat, mailbox, sessions};
+use crate::http::handlers::{chat, copies, mailbox, sessions};
 use crate::http::middleware::PublicDemo;
 use crate::models::User;
 
@@ -13,7 +13,11 @@ pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login/{user}", sessions::store);
+        route.post("/copies/{name}", copies::store);
     });
+
+    // Not only for guests: someone signed in may open a link too.
+    route.get("/join/{code}", copies::show);
 
     route.middleware(Authenticate).group(|route| {
         route.get("/chat", chat::show);

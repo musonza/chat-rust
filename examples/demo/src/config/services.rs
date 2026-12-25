@@ -16,9 +16,10 @@ pub struct Anthropic {
     pub model: String,
     /// How many of Ada's replies in an hour may come from Claude, across
     /// everyone, before she falls back to canned answers. `0` means no limit.
-    /// A public demo sets one, so strangers can't run up the API bill.
+    /// A public demo sets one, so strangers can't run up the API bill. The
+    /// allowance refills evenly, so a busy first hour can use up to twice it.
     #[env("ADA_HOURLY_LIMIT", default = 0)]
-    pub hourly_limit: u64,
+    pub hourly_limit: u32,
 }
 
 /// Settings for running the demo in public.

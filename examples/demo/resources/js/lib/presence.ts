@@ -1,6 +1,7 @@
 import { echo } from '@laravel/echo-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { whileActive } from './active';
 import { api, chat, key, type Ref, xsrfToken } from './api';
 
 /** What the package says about someone's online status. */
@@ -43,7 +44,7 @@ export function lastSeen(status: PresenceStatus | undefined, now: number): strin
 }
 
 /**
- * Keeps me online while the page is open, and follows who else is online
+ * Keeps me online while the page is in use, and follows who else is online
  * and who is typing on each of `channelNames`, the conversations' channels,
  * from the package's `PresenceChanged` and `ParticipantTyping` broadcasts.
  */
@@ -54,11 +55,8 @@ export function usePresenceAndTyping(me: Ref, channelNames: string[]) {
     const [now, setNow] = useState(() => Date.now());
     const names = channelNames.join(' ');
 
-    // Heartbeats while the tab is visible; offline when it closes.
+    // Heartbeats while the tab is in use; offline when it closes.
     useEffect(() => {
-        const beat = () => {
-            if (document.visibilityState === 'visible') void api('POST', chat('/presence')).catch(() => {});
-        };
         const leave = () =>
             void fetch(chat('/presence'), {
                 method: 'DELETE',
@@ -70,13 +68,10 @@ export function usePresenceAndTyping(me: Ref, channelNames: string[]) {
                 },
             }).catch(() => {});
 
-        beat();
-        const timer = setInterval(beat, HEARTBEAT_MS);
-        document.addEventListener('visibilitychange', beat);
+        const stop = whileActive(() => void api('POST', chat('/presence')).catch(() => {}), HEARTBEAT_MS);
         window.addEventListener('pagehide', leave);
         return () => {
-            clearInterval(timer);
-            document.removeEventListener('visibilitychange', beat);
+            stop();
             window.removeEventListener('pagehide', leave);
         };
     }, []);

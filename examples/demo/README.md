@@ -78,7 +78,7 @@ Open http://localhost:8000, sign in as Alice, and open a private window as Bob. 
 | `resources/js/components/Composer.tsx` | Sending text and files (`multipart/form-data`), drag and drop, and @-mention autocomplete |
 | `resources/js/components/ThreadPanel.tsx`, `PinsPanel.tsx`, `GroupSettings.tsx` | The side panels: a thread, pinned messages, and group admin |
 | `resources/js/pages/Chat.tsx` | The inbox, search and the mentions feed, kept current from each conversation's channel and the user's own channel |
-| `resources/js/lib/presence.ts` | Heartbeats while the page is open, going offline on close, and following `PresenceChanged` and `ParticipantTyping` for every conversation |
+| `resources/js/lib/presence.ts` | Heartbeats while the page is in use, going offline on close, and following `PresenceChanged` and `ParticipantTyping` for every conversation |
 
 A few settings in `.env.example` matter for a chat app:
 

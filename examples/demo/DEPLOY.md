@@ -27,7 +27,7 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
 2. **Attach resources** to the environment:
    - A **Postgres** database. Cloud sets `DB_CONNECTION` and `DATABASE_URL`. The demo builds with the `database-postgres` feature already.
    - **Reverb** (WebSockets). Cloud sets `REVERB_*` and `VITE_REVERB_*`, which the build bakes into the front end.
-3. **Add a queue worker** on the App cluster running `queue:work`. Ada's replies and the unread-message emails are queued jobs, so without it Ada never answers.
+3. **Add a managed queue** (**Add compute** on the canvas, then **Managed queue**; the smallest Flex size will do). Ada's replies and the unread-message emails are queued jobs, so without it Ada never answers. Cloud sets `QUEUE_CONNECTION=cloud` itself, so don't set it to anything else. Don't run `queue:work` on the App cluster instead: it asks the database for jobs every 3 seconds, which keeps the database awake, and paid for, whenever the app is.
 4. **Turn on the scheduler**, which runs `schedule:work`, for the daily reset.
 5. **Set the deploy command** to
 
@@ -38,6 +38,16 @@ These steps put the demo on [Laravel Cloud](https://cloud.laravel.com), which ru
    and, for the first deploy only, seed the people and conversations with `/var/www/bin/musonza-chat-demo db:seed --force` from the environment's command runner. After that the daily reset reseeds it.
 6. **Set the environment variables** below and deploy.
 
+### Letting it sleep
+
+Nearly all the cost of a quiet demo is time spent awake, so check these:
+
+- **App cluster**: turn on **Scale to zero**, with the shortest sleep timeout.
+- **Postgres**: let it scale to zero after the shortest time offered, and set the smallest compute range, 0.25 to 0.25 compute units.
+- **Reverb** has a flat monthly price. The smallest size is enough.
+
+Every page view wakes the app and the database, a crawler's too, because sessions are in the database. Keep them there: the daily reset starts user ids over, and must end old sessions with them. A tab stops calling the server 5 minutes after its visitor last touched it, and that visitor then shows as offline until they come back.
+
 ### Environment variables
 
 ```shell
@@ -47,7 +57,6 @@ APP_KEY=                    # if Cloud didn't generate one: DEMO_PUBLIC=true mus
 APP_URL=https://<your-domain>
 
 SESSION_DRIVER=database
-QUEUE_CONNECTION=database
 BROADCAST_CONNECTION=reverb
 
 CHAT_MEMBER_REMOVAL=admins
@@ -81,7 +90,7 @@ musonza-chat-demo queue:work      # Ada and the notifier
 musonza-chat-demo schedule:work   # the daily reset
 ```
 
-Use the environment variables above, plus your own Reverb credentials in place of the ones in `.env.example`:
+Use the environment variables above, `QUEUE_CONNECTION=database`, plus your own Reverb credentials in place of the ones in `.env.example`:
 
 ```shell
 REVERB_APP_ID=              # any name

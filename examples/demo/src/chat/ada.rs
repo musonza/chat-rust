@@ -1,6 +1,4 @@
-use std::collections::VecDeque;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use laravel::rate_limit::{self, Limit};
 use musonza_chat::{Bot, BotTurn, OutgoingMessage, ParticipantRef};
@@ -32,56 +30,23 @@ pub(super) const HELP: &str = "Here is what this demo shows off. Messages appear
 /// the demo runs with no key.
 ///
 /// `ADA_HOURLY_LIMIT` caps how many answers in an hour come from Claude;
-/// past it she gives canned answers until the hour rolls on.
+/// past it she gives canned answers until the hour rolls on. The count is in
+/// the cache, because hosted queue workers come and go and there can be
+/// several.
 #[derive(Default)]
 pub struct Ada {
     claude: Option<Claude>,
-    budget: Budget,
-}
-
-/// How many Claude answers Ada may give in any hour. The count lives in
-/// the process that runs bot replies (the queue worker), which is enough
-/// to keep a public demo's API bill bounded.
-#[derive(Default)]
-struct Budget {
     /// `0` means no limit.
-    per_hour: u64,
-    spent: Mutex<VecDeque<Instant>>,
-}
-
-impl Budget {
-    /// Takes one answer from the budget, or says there is none left.
-    fn take(&self) -> bool {
-        if self.per_hour == 0 {
-            return true;
-        }
-
-        let mut spent = self.spent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let now = Instant::now();
-        while spent
-            .front()
-            .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(3600))
-        {
-            spent.pop_front();
-        }
-        if spent.len() as u64 >= self.per_hour {
-            return false;
-        }
-        spent.push_back(now);
-        true
-    }
+    hourly_limit: u32,
 }
 
 impl Ada {
     /// Ada with Claude behind her when the app has an API key, canned otherwise.
     pub fn from_config(config: &laravel::config::Config) -> Self {
-        let per_hour = config.get::<Anthropic>().map_or(0, |anthropic| anthropic.hourly_limit);
+        let hourly_limit = config.get::<Anthropic>().map_or(0, |anthropic| anthropic.hourly_limit);
         Self {
             claude: Claude::from_config(config),
-            budget: Budget {
-                per_hour,
-                ..Budget::default()
-            },
+            hourly_limit,
         }
     }
 
@@ -89,15 +54,25 @@ impl Ada {
     pub fn with_claude(claude: Claude) -> Self {
         Self {
             claude: Some(claude),
-            budget: Budget::default(),
+            hourly_limit: 0,
         }
     }
 
     /// Lets at most `per_hour` answers an hour come from Claude; `0` means
     /// no limit.
-    pub fn hourly_limit(mut self, per_hour: u64) -> Self {
-        self.budget.per_hour = per_hour;
+    pub fn hourly_limit(mut self, per_hour: u32) -> Self {
+        self.hourly_limit = per_hour;
         self
+    }
+
+    /// Takes one of the hour's answers from Claude, or says there is none left.
+    async fn hour_has_answers_left(&self) -> laravel::Result<bool> {
+        if self.hourly_limit == 0 {
+            return Ok(true);
+        }
+
+        let limit = Limit::per_hour(self.hourly_limit);
+        Ok(rate_limit::attempt("claude-for-everyone", limit).await?.is_ok())
     }
 }
 
@@ -117,7 +92,7 @@ impl Bot for Ada {
         let limit = match &self.claude {
             None => None,
             Some(_) if !copy_has_answers_left(&turn).await? => Some("Your copy of the demo has used its answers from"),
-            Some(_) if !self.budget.take() => Some("I've hit this demo's hourly limit for"),
+            Some(_) if !self.hour_has_answers_left().await? => Some("I've hit this demo's hourly limit for"),
             Some(_) => None,
         };
         let claude = self.claude.as_ref().filter(|_| limit.is_none());

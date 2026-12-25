@@ -1,6 +1,8 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
+import { whileActive } from '../lib/active';
+
 interface Person {
     id: number;
     name: string;
@@ -32,10 +34,7 @@ export default function Mailbox({ me, people, emails }: Props) {
     const [openId, setOpenId] = useState<number | null>(null);
 
     // New emails arrive from the queue worker; check for them now and then.
-    useEffect(() => {
-        const timer = setInterval(() => router.reload({ only: ['emails'] }), 5000);
-        return () => clearInterval(timer);
-    }, []);
+    useEffect(() => whileActive(() => router.reload({ only: ['emails'] }), 5000), []);
 
     const theirs = emails.filter((email) => email.user_id === who);
     const opened = theirs.find((email) => email.id === openId) ?? theirs[0];

@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import Avatar from '../components/Avatar';
 import ConversationPane from '../components/ConversationPane';
+import DemoBanner from '../components/DemoBanner';
 import LibraryLinks from '../components/LibraryLinks';
 import { MessageHit } from '../components/MessageItem';
 import NewConversation from '../components/NewConversation';
@@ -297,241 +298,245 @@ export default function Chat({ me, people, bot, join_url }: Props) {
 
     return (
         <>
-            <Head title="Chat" />
-            <div className="flex h-dvh bg-slate-100 text-slate-900">
-                <aside
-                    className={`w-full shrink-0 flex-col border-r border-slate-200 bg-white md:flex md:w-80 ${openId ? 'hidden' : 'flex'}`}
-                >
-                    <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-                        <div>
-                            <div className="font-semibold">{me.name}</div>
-                            <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                                <span
-                                    className={`h-1.5 w-1.5 rounded-full ${status === 'connected' ? 'bg-emerald-500' : 'bg-amber-400'}`}
-                                />
-                                {status === 'connected' ? 'Live' : status}
+            <Head title="Chat demo" />
+            <div className="flex h-dvh flex-col bg-slate-100 text-slate-900">
+                <DemoBanner />
+                <div className="flex min-h-0 flex-1">
+                    <aside
+                        className={`w-full shrink-0 flex-col border-r border-slate-200 bg-white md:flex md:w-80 ${openId ? 'hidden' : 'flex'}`}
+                    >
+                        <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                            <div>
+                                <div className="font-semibold">{me.name}</div>
+                                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                                    <span
+                                        className={`h-1.5 w-1.5 rounded-full ${status === 'connected' ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                                    />
+                                    {status === 'connected' ? 'Live' : status}
+                                </div>
                             </div>
-                        </div>
-                        <div className="flex gap-1">
-                            <button
-                                type="button"
-                                onClick={() => setCreating(true)}
-                                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
-                            >
-                                New
-                            </button>
-                            <Link
-                                href="/mailbox"
-                                title="The emails people get about unread messages"
-                                className="rounded-lg px-2 py-1.5 text-sm text-slate-500 hover:bg-slate-100"
-                            >
-                                ✉️
-                            </Link>
-                            <button
-                                type="button"
-                                onClick={() => router.post('/logout')}
-                                className="rounded-lg px-2 py-1.5 text-sm text-slate-500 hover:bg-slate-100"
-                            >
-                                Sign out
-                            </button>
-                        </div>
-                    </header>
-                    {notice && !noticeClosed && (
-                        <div className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
-                            <p role="status" className="flex-1">
-                                {notice}
-                            </p>
-                            <button type="button" aria-label="Dismiss" onClick={() => setNoticeClosed(true)}>
-                                ✕
-                            </button>
-                        </div>
-                    )}
-                    {join_url && (
-                        <button
-                            type="button"
-                            onClick={() => setSharing(true)}
-                            className="border-b border-slate-200 bg-indigo-50 px-4 py-2 text-left text-sm font-medium text-indigo-700 hover:bg-indigo-100"
-                        >
-                            Chat with yourself as {other}:{' '}
-                            <span className="whitespace-nowrap">
-                                <span className="underline">Get your private link</span> →
-                            </span>
-                            <span className="mt-0.5 block text-xs font-normal text-balance text-slate-600">
-                                Open it in an incognito window or send it to a friend
-                            </span>
-                        </button>
-                    )}
-                    <div className="border-b border-slate-200 p-3">
-                        <input
-                            type="search"
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                            placeholder="Search all messages"
-                            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm focus:border-indigo-400 focus:bg-white focus:outline-none"
-                        />
-                        {results === null && (
-                            <div className="mt-3 flex gap-1 text-sm">
-                                <TabButton active={tab === 'chats'} onClick={() => setTab('chats')}>
-                                    Chats
-                                </TabButton>
-                                <TabButton active={tab === 'mentions'} onClick={() => setTab('mentions')}>
-                                    Mentions
-                                    {mentionBadge > 0 && (
-                                        <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">
-                                            {mentionBadge}
-                                        </span>
-                                    )}
-                                </TabButton>
+                            <div className="flex gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setCreating(true)}
+                                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
+                                >
+                                    New
+                                </button>
+                                <Link
+                                    href="/mailbox"
+                                    title="The emails people get about unread messages"
+                                    className="rounded-lg px-2 py-1.5 text-sm text-slate-500 hover:bg-slate-100"
+                                >
+                                    ✉️
+                                </Link>
+                                <button
+                                    type="button"
+                                    onClick={() => router.post('/logout')}
+                                    className="rounded-lg px-2 py-1.5 text-sm text-slate-500 hover:bg-slate-100"
+                                >
+                                    Sign out
+                                </button>
+                            </div>
+                        </header>
+                        {notice && !noticeClosed && (
+                            <div className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+                                <p role="status" className="flex-1">
+                                    {notice}
+                                </p>
+                                <button type="button" aria-label="Dismiss" onClick={() => setNoticeClosed(true)}>
+                                    ✕
+                                </button>
                             </div>
                         )}
-                    </div>
+                        {join_url && (
+                            <button
+                                type="button"
+                                onClick={() => setSharing(true)}
+                                className="border-b border-slate-200 bg-indigo-50 px-4 py-2 text-left text-sm font-medium text-indigo-700 hover:bg-indigo-100"
+                            >
+                                Chat with yourself as {other}:{' '}
+                                <span className="whitespace-nowrap">
+                                    <span className="underline">Get your private link</span> →
+                                </span>
+                                <span className="mt-0.5 block text-xs font-normal text-balance text-slate-600">
+                                    Open it in an incognito window or send it to a friend
+                                </span>
+                            </button>
+                        )}
+                        <div className="border-b border-slate-200 p-3">
+                            <input
+                                type="search"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                placeholder="Search all messages"
+                                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm focus:border-indigo-400 focus:bg-white focus:outline-none"
+                            />
+                            {results === null && (
+                                <div className="mt-3 flex gap-1 text-sm">
+                                    <TabButton active={tab === 'chats'} onClick={() => setTab('chats')}>
+                                        Chats
+                                    </TabButton>
+                                    <TabButton active={tab === 'mentions'} onClick={() => setTab('mentions')}>
+                                        Mentions
+                                        {mentionBadge > 0 && (
+                                            <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">
+                                                {mentionBadge}
+                                            </span>
+                                        )}
+                                    </TabButton>
+                                </div>
+                            )}
+                        </div>
 
-                    {results !== null ? (
-                        <HitList
-                            empty={`No messages match “${query.trim()}”.`}
-                            heading={`${results.length}${results.length === 30 ? '+' : ''} result${results.length === 1 ? '' : 's'}`}
-                            messages={results}
-                            names={words}
-                            detailsOf={detailsOf}
-                            placeOf={placeOf}
-                            onPick={(message) => open(message.conversation_id, message.id)}
-                        />
-                    ) : tab === 'mentions' ? (
-                        <HitList
-                            empty="Nobody has mentioned you yet. Try @Alice in a group as someone else."
-                            messages={mentions}
-                            names={[`@${me.name.split(' ')[0]}`]}
-                            detailsOf={detailsOf}
-                            placeOf={placeOf}
-                            onPick={(message) => open(message.conversation_id, message.id)}
-                        />
-                    ) : (
-                        <ul className="flex-1 overflow-y-auto">
-                            {inbox.map((entry) => {
-                                const others = entry.participants.filter((p) => participantKey(p) !== key(me));
-                                const name = title(entry.conversation, entry.participants, me);
-                                const active = entry.conversation.id === openId;
-                                const notes = isNotesToSelf(entry.conversation, entry.participants);
-                                const muted = isMuted(entry.participant);
-                                const typingNames = typistsIn(entry.conversation.id).map(
-                                    (who) =>
-                                        others.find((p) => participantKey(p) === who)?.details?.name?.split(' ')[0] ??
-                                        who,
-                                );
-                                const humans = others.filter((p) => !p.details?.bot);
-                                const onlineCount = humans.filter((p) =>
-                                    isOnline(presence[participantKey(p)], now),
-                                ).length;
-                                const other = humans[0];
-                                return (
-                                    <li key={entry.conversation.id}>
-                                        <button
-                                            type="button"
-                                            onClick={() => open(entry.conversation.id)}
-                                            className={`flex w-full items-center gap-3 px-4 py-3 text-left ${active ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}
-                                        >
-                                            {entry.conversation.direct_key ? (
-                                                <Avatar
-                                                    details={(notes ? entry.participants : others)[0]?.details}
-                                                    online={
-                                                        other
-                                                            ? isOnline(presence[participantKey(other)], now)
-                                                            : undefined
-                                                    }
-                                                />
-                                            ) : (
-                                                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
-                                                    #
-                                                </span>
-                                            )}
-                                            <span className="min-w-0 flex-1">
-                                                <span className="block truncate font-medium">
-                                                    {name}
-                                                    {entry.participant.pinned_at && <span title="Pinned"> 📌</span>}
-                                                    {muted && <span title="Muted"> 🔕</span>}
-                                                </span>
-                                                {typingNames.length > 0 ? (
-                                                    <span className="block truncate text-xs font-medium text-indigo-600">
-                                                        {entry.conversation.direct_key
-                                                            ? 'typing…'
-                                                            : `${typingNames.join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing…`}
-                                                    </span>
+                        {results !== null ? (
+                            <HitList
+                                empty={`No messages match “${query.trim()}”.`}
+                                heading={`${results.length}${results.length === 30 ? '+' : ''} result${results.length === 1 ? '' : 's'}`}
+                                messages={results}
+                                names={words}
+                                detailsOf={detailsOf}
+                                placeOf={placeOf}
+                                onPick={(message) => open(message.conversation_id, message.id)}
+                            />
+                        ) : tab === 'mentions' ? (
+                            <HitList
+                                empty="Nobody has mentioned you yet. Try @Alice in a group as someone else."
+                                messages={mentions}
+                                names={[`@${me.name.split(' ')[0]}`]}
+                                detailsOf={detailsOf}
+                                placeOf={placeOf}
+                                onPick={(message) => open(message.conversation_id, message.id)}
+                            />
+                        ) : (
+                            <ul className="flex-1 overflow-y-auto">
+                                {inbox.map((entry) => {
+                                    const others = entry.participants.filter((p) => participantKey(p) !== key(me));
+                                    const name = title(entry.conversation, entry.participants, me);
+                                    const active = entry.conversation.id === openId;
+                                    const notes = isNotesToSelf(entry.conversation, entry.participants);
+                                    const muted = isMuted(entry.participant);
+                                    const typingNames = typistsIn(entry.conversation.id).map(
+                                        (who) =>
+                                            others
+                                                .find((p) => participantKey(p) === who)
+                                                ?.details?.name?.split(' ')[0] ?? who,
+                                    );
+                                    const humans = others.filter((p) => !p.details?.bot);
+                                    const onlineCount = humans.filter((p) =>
+                                        isOnline(presence[participantKey(p)], now),
+                                    ).length;
+                                    const other = humans[0];
+                                    return (
+                                        <li key={entry.conversation.id}>
+                                            <button
+                                                type="button"
+                                                onClick={() => open(entry.conversation.id)}
+                                                className={`flex w-full items-center gap-3 px-4 py-3 text-left ${active ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}
+                                            >
+                                                {entry.conversation.direct_key ? (
+                                                    <Avatar
+                                                        details={(notes ? entry.participants : others)[0]?.details}
+                                                        online={
+                                                            other
+                                                                ? isOnline(presence[participantKey(other)], now)
+                                                                : undefined
+                                                        }
+                                                    />
                                                 ) : (
-                                                    <span className="block truncate text-xs text-slate-500">
-                                                        {entry.conversation.direct_key
-                                                            ? other
-                                                                ? (lastSeen(presence[participantKey(other)], now) ??
-                                                                  'Direct message')
-                                                                : notes
-                                                                  ? 'Only you can see this'
-                                                                  : 'Bot'
-                                                            : `${entry.participant_count} members${onlineCount > 0 ? ` · ${onlineCount} online` : ''}`}
+                                                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
+                                                        #
                                                     </span>
                                                 )}
-                                            </span>
-                                            {entry.unread_mention_count > 0 && (
-                                                <span
-                                                    title="Mentions you"
-                                                    className="rounded-full bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-white"
-                                                >
-                                                    @
+                                                <span className="min-w-0 flex-1">
+                                                    <span className="block truncate font-medium">
+                                                        {name}
+                                                        {entry.participant.pinned_at && <span title="Pinned"> 📌</span>}
+                                                        {muted && <span title="Muted"> 🔕</span>}
+                                                    </span>
+                                                    {typingNames.length > 0 ? (
+                                                        <span className="block truncate text-xs font-medium text-indigo-600">
+                                                            {entry.conversation.direct_key
+                                                                ? 'typing…'
+                                                                : `${typingNames.join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing…`}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="block truncate text-xs text-slate-500">
+                                                            {entry.conversation.direct_key
+                                                                ? other
+                                                                    ? (lastSeen(presence[participantKey(other)], now) ??
+                                                                      'Direct message')
+                                                                    : notes
+                                                                      ? 'Only you can see this'
+                                                                      : 'Bot'
+                                                                : `${entry.participant_count} members${onlineCount > 0 ? ` · ${onlineCount} online` : ''}`}
+                                                        </span>
+                                                    )}
                                                 </span>
-                                            )}
-                                            {entry.unread_count > 0 && (
-                                                <span
-                                                    className={`rounded-full px-2 py-0.5 text-xs font-semibold text-white ${
-                                                        muted ? 'bg-slate-400' : 'bg-indigo-600'
-                                                    }`}
-                                                >
-                                                    {entry.unread_count > 99 ? '99+' : entry.unread_count}
-                                                </span>
-                                            )}
+                                                {entry.unread_mention_count > 0 && (
+                                                    <span
+                                                        title="Mentions you"
+                                                        className="rounded-full bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-white"
+                                                    >
+                                                        @
+                                                    </span>
+                                                )}
+                                                {entry.unread_count > 0 && (
+                                                    <span
+                                                        className={`rounded-full px-2 py-0.5 text-xs font-semibold text-white ${
+                                                            muted ? 'bg-slate-400' : 'bg-indigo-600'
+                                                        }`}
+                                                    >
+                                                        {entry.unread_count > 99 ? '99+' : entry.unread_count}
+                                                    </span>
+                                                )}
+                                            </button>
+                                        </li>
+                                    );
+                                })}
+                                {hasMore && (
+                                    <li>
+                                        <button
+                                            type="button"
+                                            onClick={() => void loadMore()}
+                                            className="w-full px-4 py-3 text-sm font-medium text-indigo-600 hover:bg-slate-50"
+                                        >
+                                            Show more
                                         </button>
                                     </li>
-                                );
-                            })}
-                            {hasMore && (
-                                <li>
-                                    <button
-                                        type="button"
-                                        onClick={() => void loadMore()}
-                                        className="w-full px-4 py-3 text-sm font-medium text-indigo-600 hover:bg-slate-50"
-                                    >
-                                        Show more
-                                    </button>
-                                </li>
-                            )}
-                        </ul>
-                    )}
-                    <footer className="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-1 text-xs text-slate-500">
-                        <span className="whitespace-nowrap">Built with musonza-chat</span>
-                        <LibraryLinks />
-                    </footer>
-                </aside>
-                <main className={`min-w-0 flex-1 flex-col md:flex ${openId ? 'flex' : 'hidden'}`}>
-                    {openId ? (
-                        <ConversationPane
-                            key={openId}
-                            id={openId}
-                            me={me}
-                            people={addable}
-                            focus={focus}
-                            onBack={backToInbox}
-                            onLeft={closeLeft}
-                            onChanged={loadInbox}
-                            onOpen={open}
-                            placeOf={placeOf}
-                            presence={presence}
-                            presenceLoaded={presenceLoaded}
-                            bot={bot}
-                            onMessageBot={messageBot}
-                            typists={typistsIn(openId)}
-                            now={now}
-                        />
-                    ) : (
-                        <div className="m-auto text-slate-500">Pick a conversation, or start a new one.</div>
-                    )}
-                </main>
+                                )}
+                            </ul>
+                        )}
+                        <footer className="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-1 text-xs text-slate-500">
+                            <span className="whitespace-nowrap">Built with musonza-chat</span>
+                            <LibraryLinks />
+                        </footer>
+                    </aside>
+                    <main className={`min-w-0 flex-1 flex-col md:flex ${openId ? 'flex' : 'hidden'}`}>
+                        {openId ? (
+                            <ConversationPane
+                                key={openId}
+                                id={openId}
+                                me={me}
+                                people={addable}
+                                focus={focus}
+                                onBack={backToInbox}
+                                onLeft={closeLeft}
+                                onChanged={loadInbox}
+                                onOpen={open}
+                                placeOf={placeOf}
+                                presence={presence}
+                                presenceLoaded={presenceLoaded}
+                                bot={bot}
+                                onMessageBot={messageBot}
+                                typists={typistsIn(openId)}
+                                now={now}
+                            />
+                        ) : (
+                            <div className="m-auto text-slate-500">Pick a conversation, or start a new one.</div>
+                        )}
+                    </main>
+                </div>
             </div>
             {sharing && join_url && <PrivateLink url={join_url} other={other} onClose={() => setSharing(false)} />}
             {creating && (

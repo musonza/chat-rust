@@ -1,6 +1,8 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import LibraryLinks from '../components/LibraryLinks';
+
 interface Props {
     /** `sign_in` is where to post to become them. */
     users: { name: string; email: string; sign_in: string }[];
@@ -23,6 +25,12 @@ export default function Login({ users, private: isPrivate, joined }: Props) {
                 <main className="w-full max-w-md">
                     <h1 className="text-3xl font-semibold text-slate-900">musonza-chat demo</h1>
                     <p className="mt-2 text-slate-600">
+                        A sample app built with musonza-chat, a crate that adds chat to Laravel for Rust apps.
+                    </p>
+                    <div className="mt-1 text-sm">
+                        <LibraryLinks />
+                    </div>
+                    <p className="mt-3 text-slate-600">
                         {!isPrivate
                             ? 'Pick someone to be. Open a second browser (or a private window) as someone else to see messages, typing and read receipts arrive live.'
                             : joined

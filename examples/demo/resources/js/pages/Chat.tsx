@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import Avatar from '../components/Avatar';
 import ConversationPane from '../components/ConversationPane';
+import LibraryLinks from '../components/LibraryLinks';
 import { MessageHit } from '../components/MessageItem';
 import NewConversation from '../components/NewConversation';
 import PrivateLink from '../components/PrivateLink';
@@ -502,6 +503,10 @@ export default function Chat({ me, people, bot, join_url }: Props) {
                             )}
                         </ul>
                     )}
+                    <footer className="flex items-center justify-between gap-2 border-t border-slate-200 px-4 py-1 text-xs text-slate-500">
+                        <span className="whitespace-nowrap">Built with musonza-chat</span>
+                        <LibraryLinks />
+                    </footer>
                 </aside>
                 <main className={`min-w-0 flex-1 flex-col md:flex ${openId ? 'flex' : 'hidden'}`}>
                     {openId ? (
